@@ -36,8 +36,8 @@ test('f08 casa a) O que falta: uma linha por item (nome, situação em texto, a�
   const { d } = payload();
   const app = carregarApp();
   const tela = app.abaCasa(d, 'falta', '', '');
-  assert.deepEqual(rotulos(tela), ['O que falta', 'Onde comprar', 'Compras']);
-  assert.deepEqual(ROTULO_ABA(tela).map((t) => t.replace(/\d+$/, '')), ['O que falta']);
+  assert.deepEqual(rotulos(tela), ['Lista', 'Pedidos']);
+  assert.deepEqual(ROTULO_ABA(tela).map((t) => t.replace(/\d+$/, '')), ['Lista']);
   const linhas = comClasse(tela, 'casa-linha-item');
   assert.equal(linhas.length, ESTOQUE.length, 'um elemento por item do estoque');
   const visiveis = linhas.filter((l) => !l.hidden);
@@ -76,7 +76,7 @@ test('f08 casa c) Onde comprar: por padrão só as ofertas dos itens em falta, a
   const app = carregarApp('#casa/onde-comprar');
   const tela = app.abaCasa(d, 'onde-comprar', '', '');
   const t = texto(tela);
-  assert.deepEqual(ROTULO_ABA(tela).map((x) => x.replace(/\d+$/, '')), ['Onde comprar']);
+  assert.deepEqual(ROTULO_ABA(tela).map((x) => x.replace(/\d+$/, '')), ['Lista']);
   assert.match(t, /Para os itens em falta/);
   assert.match(t, /Melhor equivalente/);
   assert.match(t, /Leite Teste 1L/i, 'a melhor oferta do item em falta');
@@ -123,7 +123,7 @@ test('f08 casa e) Compras: entregas no topo; Lista para comprar recolhida, sem o
   const app = carregarApp('#casa/compras');
   app.definir('painelCompras = { dados: ' + JSON.stringify(CARRINHO()) + ', erro: false, id: "" }');
   const tela = app.abaCasa(d, 'compras', '', '');
-  assert.deepEqual(ROTULO_ABA(tela), ['Compras']);
+  assert.deepEqual(ROTULO_ABA(tela), ['Pedidos']);
   const t = texto(tela);
   assert.match(t, /Encomendas e entregas/);
   const lista = dobras(tela).find((x) => tituloDaDobra(x) === 'Lista para comprar');
@@ -165,7 +165,7 @@ test('f08 casa g) pedido e encomenda abertos seguem como registros dentro de Com
   const [aba, parte, id, apelido] = app.destinoAtual();
   assert.deepEqual([aba, parte, id], ['casa', 'carrinho', 'aaaaaaaaaa']);
   const tela = app.abaCasa(d, parte, id, apelido);
-  assert.deepEqual(ROTULO_ABA(tela), ['Compras']);
+  assert.deepEqual(ROTULO_ABA(tela), ['Pedidos']);
   assert.match(texto(tela), /Pedido/);
   const enc = carregarApp('#casa/encomendas/4').abaCasa(d, 'encomendas', '4', '');
   assert.match(texto(enc), /Todas as encomendas|Esta encomenda saiu da lista/);

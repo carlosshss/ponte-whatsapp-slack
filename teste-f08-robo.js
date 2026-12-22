@@ -11,7 +11,7 @@ for (const [parte, esperado] of [
   const tela = app.ctx.abaRobo({ opcoes: [], avisos: [], auditoria: [], vigiaFontes: [
     { chave: 'banco-saldo', nome: 'Banco teste', estado: 'atrasada' },
     { chave: 'apps', nome: 'Extrato teste', estado: 'sem_leitura' }] }, ...app.destinoAtual().slice(1));
-  assert.match(texto(tela), /Conexão.*Histórico.*Configurações/s);
+  assert.match(texto(tela), /Estado.*Atividade.*Ajustes/s);
   assert.match(texto(tela), esperado);
   assert.deepEqual(doTipo(tela, 'details').filter(n => n.open).map(n => n.dataset.dobra), ['robo-' + parte]);
 });

@@ -111,7 +111,7 @@ function visaoDinheiro(d, conteudo) {
 function dinheiroComAtalhos(d, parte, id, apelido) {
   if (parte === 'gastos' && id) return gastoSelecionado(id);
   if (parte === 'contas' && id) return contaSelecionada(d, id);
-  if (parte === 'extrato' && id) return [cabecalho('Dinheiro', 'Tudo o que entrou e saiu'), el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', 'mes', TELAS_DINHEIRO), secao('extrato', 'Extrato consolidado', abaExtrato()))];
+  if (parte === 'extrato' && id) return [cabecalho('Dinheiro', 'Tudo o que entrou e saiu'), el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', 'extrato', TELAS_DINHEIRO), secao('extrato', 'Extrato consolidado', abaExtrato()))];
   return telaDinheiro(d, APELIDOS_DESTINO.dinheiro[parte] || parte, apelido || parte);
 }
 

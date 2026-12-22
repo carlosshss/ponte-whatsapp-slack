@@ -519,7 +519,8 @@ function resumoChecagem(r) {
 
 function abaRobo(d, parte, id, apelido) {
   const grupo = APELIDOS_DESTINO.robo[parte] || parte;
-  const nav = subsecoes('robo', grupo, [['conexao', 'Conexão'], ['historico', 'Histórico'], ['configuracoes', 'Configurações']]);
+  // f11-1: Estado, Atividade e Ajustes (os blocos de dentro são os de Conexão, Histórico e Configurações)
+  const nav = subsecoes('robo', subAbaPublica('robo', parte, id, apelido), SUBABAS.robo);
   nav.classList.add('casa-nav');
   const o = [cabecalho('Robô'), nav];
   const bloco = (chave, nome, ...nos) => {
@@ -577,19 +578,28 @@ function abaRobo(d, parte, id, apelido) {
   bloco('fontes', 'Fontes e checagem diária', fontesDoRobo(d));
   bloco('diagnostico', 'Diagnóstico', diagnosticoRobo(d));
   bloco('integracoes', 'Integrações e Mercado Livre', abaIntegracoes(d));
+  bloco('leituras', 'Quando os dados foram lidos', leiturasDoPainel(d));
   return o;
+}
+
+/** "Tela atualizada hoje às 18:08": a hora do navegador. O topo só mostra "Atualizado às 18:08"; o detalhe fica aqui, em Robô › Estado. */
+const textoLeituraTela = () => ultimaLeitura ? 'Tela atualizada ' + quandoLeitura(ultimaLeitura.getTime()) : 'Sem leitura completa confirmada';
+/** As informações que saíram do cabeçalho de todas as telas: hora da tela, leitura de cada fonte, dados da casa, atualização da seção e versão no ar. */
+function leiturasDoPainel(d) {
+  const versao = d.dia?.assistente?.versao, noAr = (pubVivo.dados || d.acompanhamento)?.noAr;
+  const textoVersao = versao?.commit ? 'Versão no ar: ' + versao.commit + (versao.quem ? ' · publicada por ' + versao.quem : '') + (versao.em ? ' · ' + horaSP(versao.em) : '')
+    : noAr?.commit ? 'Versão no ar: ' + noAr.commit + (noAr.em ? ', desde ' + quandoLeitura(Date.parse(noAr.em)) : '') : '';
+  return [el('p', { class: 'suave', id: 'leitura-tela', role: 'status' }, textoLeituraTela()),
+    el('p', { class: 'suave', id: 'leitura-fontes' }, textoLeituraPorFonte(d)),
+    d.dia?.lidoEm ? el('p', { class: 'suave', role: 'status' }, 'Dados da casa lidos ' + quandoLeitura(d.dia.lidoEm) + '.') : null,
+    el('p', { class: 'suave', id: 'leitura-secao', hidden: true }),
+    textoVersao ? el('p', { class: 'suave' }, textoVersao) : null];
 }
 
 function segurancaDoPainel() {
   const o = [];
   o.push(cartaoSenha());
-  o.push(el('button', { type: 'button', class: 'leve', 'data-foco': 'sair', onclick: async () => {
-    try { await api('/api/sair', {}); abrirLogin(); }
-    catch (e) {
-      if (e.status === 401) abrirLogin();
-      else avisar('Não consegui encerrar a sessão. Tente novamente.', true);
-    }
-  } }, 'Sair do painel'));
+  o.push(el('button', { type: 'button', class: 'leve', 'data-foco': 'sair', onclick: sairDoPainel }, 'Sair do painel'));
   return o;
 }
 

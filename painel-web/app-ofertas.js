@@ -166,13 +166,13 @@ function abaCasa(d, parte, id, apelido) {
     semInfoCasa ? semInfoCasa + (semInfoCasa === 1 ? ' pedido sem status' : ' pedidos sem status') : null].filter(Boolean).join(' · ');
   const cab = cabecalho('Casa', resumoCasa); cab.classList.add('casa-cabecalho');
   cab.setAttribute('aria-description', DESCRICAO_CASA);
-  const o = [cab, nav,
-    x.lidoEm ? el('p', { class: 'suave', role: 'status' }, 'Dados da casa lidos ' + quandoLeitura(x.lidoEm) + '.') : null];
+  // f11-1: "Dados da casa lidos…" saiu do cabeçalho; mora em Robô › Estado
+  const o = [cab, nav, null];
   // f08: a Casa tem 3 telas (O que falta, Onde comprar, Compras). As partes antigas abaixo seguem aceitas por quem chama abaCasa direto;
   // no painel, destinoAtual() já traduz cada hash antigo para uma das 3 telas (o nome antigo chega em `apelido`).
   if (['falta', 'onde-comprar', 'compras'].includes(parte) || ((parte === 'carrinho' || parte === 'encomendas') && id)) {
-    const tres = subsecoes('casa', ['carrinho', 'encomendas'].includes(parte) ? 'compras' : parte,
-      [['falta', 'O que falta', cc ? cc.emFalta.total : 0], ['onde-comprar', 'Onde comprar', cc ? cc.ofertas.comConfirmada : 0], ['compras', 'Compras']]);
+    // f11-1: as sub-abas da Casa são Lista (O que falta + Onde comprar) e Pedidos (as antigas Compras)
+    const tres = subsecoes('casa', subAbaPublica('casa', parte, id, apelido), [['lista', 'Lista', cc ? cc.emFalta.total : 0], ['pedidos', 'Pedidos']]);
     tres.classList.add('casa-nav'); tres.setAttribute('aria-label', 'Telas da Casa');
     const cabecalhoTres = [cab, tres, o[2]];
     if (parte === 'compras' || id) return [...cabecalhoTres, telaCompras(d, { parte, id, apelido })];
@@ -710,7 +710,7 @@ function assistenteDaCasa(a) {
         + (p.primeiraRespostaMs != null ? ' · 1ª resposta ' + Math.round(p.primeiraRespostaMs / 100) / 10 + ' s' : '') + (p.totalMs != null ? ' · total ' + Math.round(p.totalMs / 100) / 10 + ' s' : '')
         + (p.motivo ? ' · ' + p.motivo : '') + (p.etapas && p.etapas.length ? ' · etapas: ' + p.etapas.map((e) => e.etapa).filter((e, i, a) => a.indexOf(e) === i).join(' → ') : ''))))
       : el('p', { class: 'suave' }, 'Nenhum pedido recente.'),
-    s.versao ? el('p', { class: 'suave' }, 'Versão no ar: ' + s.versao.commit + (s.versao.quem ? ' · publicada por ' + s.versao.quem : '') + (s.versao.em ? ' · ' + horaSP(s.versao.em) : '')) : null,
+    // f11-1: a versão no ar mora em Robô › Estado
     el('h3', { class: 'casa-titulo' }, 'Notificações'),
     el('p', { class: 'suave' }, (s.tipos || []).map((t) => (t.ligado ? '🔔 ' : '🔕 ') + t.chave).join(' · ') || 'sem tipos'),
     el('div', { class: 'acao-secao' }, botao('Desligar todos os avisos', { acao: 'avisosDesligar' }), botao('Ligar todos os avisos', { acao: 'avisosLigar' })));

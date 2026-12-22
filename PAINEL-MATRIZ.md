@@ -13,6 +13,7 @@ Gerada por `node painel-matriz.js --md` a partir de `painel-matriz.js`. O teste 
 | Documentos autorizados (documentos.js) | `documentos` | `/api/dados` | `hoje/documentos` | resumo | só metadados e itens autorizados; o cofre fica fora |
 | Documentos autorizados (documentos.js) | `relatório em PDF/CSV` | `/api/documentos/relatorio` | `hoje/documentos` | resumo | só relatórios que o catálogo autoriza |
 | Gastos anotados e do banco (estado.extras.gastos) | `resumo` | `/api/dados` | `dinheiro/resumo` | completa |  |
+| Totais únicos do painel (totais-painel.js) | `totais` | `/api/dados` | — | nenhuma | ainda sem tela: Hoje, Dinheiro e Casa passam a ler este mesmo cálculo nas etapas f11-2 a f11-4 |
 | Gastos anotados e do banco (estado.extras.gastos) | `meses` | `/api/dados` | `dinheiro/gastos` | completa |  |
 | Gastos anotados e do banco (estado.extras.gastos) | `porCategoria` | `/api/dados` | `dinheiro/gastos` | completa |  |
 | Gastos anotados e do banco (estado.extras.gastos) | `combustivel` | `/api/dados` | `dinheiro/gastos` | completa |  |

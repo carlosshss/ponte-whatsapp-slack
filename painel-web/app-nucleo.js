@@ -4,6 +4,14 @@ const raiz = document.getElementById('raiz'), recado = document.getElementById('
 let atualizacaoPedida = false;
 let csrf = '', D = null, emAcao = false, acessoRemotoAtivo = false;
 const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['aspirador', '🧹', 'Aspirador'], ['arvore', '🌳', 'Publicações'], ['robo', '⚙︎', 'Robô']];
+// f11-1: o menu tem 5 abas (Publicações entrou em Robô › Atividade). ABAS acima segue valendo só para ler endereços antigos.
+const MENU = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['aspirador', '🧹', 'Aspirador'], ['robo', '⚙︎', 'Robô']];
+// Sub-abas de cada aba: [endereço, nome]. Hoje e Aspirador não têm.
+const SUBABAS = {
+  dinheiro: [['mes', 'Mês'], ['contas', 'Contas'], ['extrato', 'Extrato'], ['longo-prazo', 'Longo prazo']],
+  casa: [['lista', 'Lista'], ['pedidos', 'Pedidos']],
+  robo: [['estado', 'Estado'], ['atividade', 'Atividade'], ['ajustes', 'Ajustes']],
+};
 // Tema do painel: 'auto' segue o sistema; 'claro' e 'escuro' fixam a escolha do dono.
 const TEMAS = [['auto', 'Automático', '◐'], ['claro', 'Claro', '☀'], ['escuro', 'Escuro', '☾']];
 function temaSalvo() {
@@ -23,13 +31,13 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos', 'agora', 'mes', 'longo-prazo'], casa: ['resumo', 'assistente', 'lista', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'links', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar', 'falta', 'onde-comprar'],
-  aspirador: [], arvore: ['geral'], robo: ['conexao', 'assistente', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes', 'configuracoes', 'fontes'],
+  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos', 'agora', 'mes', 'longo-prazo'], casa: ['resumo', 'assistente', 'lista', 'pedidos', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'links', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar', 'falta', 'onde-comprar'],
+  aspirador: [], arvore: ['geral'], robo: ['estado', 'atividade', 'ajustes', 'conexao', 'assistente', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes', 'configuracoes', 'fontes'],
 };
 // Os nomes são os mesmos das seções; o caminho não depende de dados financeiros ou de conteúdo privado.
 const NOMES_SECOES = {
   atalhos:'Atalhos', pendencias:'Pendências', agenda:'Agenda', tarefas:'Central de tarefas', documentos:'Documentos', conversas:'Atendimentos',
-  agora: 'Agora', mes: 'O mês', 'longo-prazo': 'Longo prazo',
+  agora: 'Agora', mes: 'O mês', 'longo-prazo': 'Longo prazo', pedidos: 'Pedidos', estado: 'Estado', atividade: 'Atividade', ajustes: 'Ajustes',
   resumo:'Visão geral', projecao:'Próximo mês', contas:'Contas', cartoes:'Cartões', gastos:'Gastos', extrato:'Extrato consolidado', banco:'Banco', financiamentos:'Financiamentos',
   assistente:'Assistente', lista:'Lista e estoque', faturas:'Faturas da casa', estoque:'Lista e estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Compras',
   carrinho:'Carrinho', links:'Links para comprar', encomendas:'Encomendas', equipamentos:'Casa e manutenção', gestao:'Gestão da casa', lotes:'Lotes e validade', recorrencia:'Compras recorrentes', orcamento:'Orçamento', economia:'Economia', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
@@ -43,9 +51,9 @@ const NOMES_SECOES = {
 const APELIDOS_DESTINO = {
   casa: { '': 'falta', resumo: 'falta', lista: 'falta', estoque: 'falta', lotes: 'falta', recorrencia: 'falta', equipamentos: 'falta',
     ofertas: 'onde-comprar', precos: 'onde-comprar',
-    carrinho: 'compras', links: 'compras', encomendas: 'compras', orcamento: 'compras', gestao: 'compras', economia: 'compras',
+    pedidos: 'compras', carrinho: 'compras', links: 'compras', encomendas: 'compras', orcamento: 'compras', gestao: 'compras', economia: 'compras',
     faturas: 'dinheiro/contas', 'bem-estar': 'hoje/bem-estar', assistente: 'robo/assistente' },
-  dinheiro: { '': 'agora', resumo: 'agora', contas: 'mes', cartoes: 'mes', gastos: 'mes', extrato: 'mes', banco: 'mes', financiamentos: 'longo-prazo', projecao: 'longo-prazo' }, robo: { '': 'conexao', diagnostico: 'conexao', integracoes: 'conexao', fontes: 'conexao',
+  dinheiro: { '': 'agora', resumo: 'agora', contas: 'mes', cartoes: 'mes', gastos: 'mes', extrato: 'mes', banco: 'mes', financiamentos: 'longo-prazo', projecao: 'longo-prazo' }, robo: { '': 'conexao', estado: 'conexao', atividade: 'historico', ajustes: 'configuracoes', diagnostico: 'conexao', integracoes: 'conexao', fontes: 'conexao',
     desempenho: 'historico', notificacoes: 'historico', auditoria: 'historico', autorizacoes: 'historico',
     assistente: 'configuracoes', preferencias: 'configuracoes', memoria: 'configuracoes' },
 };
@@ -61,6 +69,8 @@ function caminhoPainel(aba, parte, id) {
   }
   return caminho;
 }
+// f11-1: guarda o nome antigo de um link trocado pelo endereço novo ({ para: 'robo/ajustes', apelido: 'memoria' }); some na próxima navegação.
+let apelidoDeEntrada = null;
 function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
   if (aba === 'busca') return ['busca', ''];
@@ -80,7 +90,9 @@ function destinoAtual() {
   // quarto item: o nome antigo que foi traduzido ('' se o hash já era o nome novo)
   const apelido = novo !== valida ? valida : '';
   if (novo.includes('/')) return [...novo.split('/'), ''];
-  return [aba, novo, pedido, apelido];
+  // f11-1: o link antigo foi trocado pelo endereço novo (normalizarRota); o nome antigo segue valendo para abrir o bloco certo
+  const lembrado = apelidoDeEntrada && location.hash === '#' + apelidoDeEntrada.para ? apelidoDeEntrada.apelido : '';
+  return [aba, novo, pedido, lembrado || apelido];
 }
 const reais = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format;
 const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -292,7 +304,11 @@ function limparCampos(...campos) {
 }
 const secao = (id, titulo, ...itens) => el('section', { class: 'secao', id, 'aria-labelledby': id + '-titulo' },
   el('h2', { id: id + '-titulo', tabindex: '-1' }, titulo), ...itens);
-const cabecalho = (titulo, detalhe) => el('div', { class: 'titulo-pagina' }, el('h1', { tabindex: '-1' }, titulo), detalhe ? el('p', { class: 'suave' }, detalhe) : null);
+/** f11-1: "Atualizado às 18:08" (a única indicação de leitura do topo); sem leitura confirmada, diz isso. */
+const textoAtualizado = () => ultimaLeitura ? 'Atualizado às ' + ultimaLeitura.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'Sem leitura confirmada';
+// No celular a hora vem embaixo do título (no computador ela fica na barra de cima).
+const cabecalho = (titulo, detalhe) => el('div', { class: 'titulo-pagina' }, el('h1', { tabindex: '-1' }, titulo), detalhe ? el('p', { class: 'suave' }, detalhe) : null,
+  el('p', { class: 'suave atualizado-texto atualizado-titulo' }, textoAtualizado()));
 
 let exigeSegundoFator = false;
 let pedeUsuario = false;

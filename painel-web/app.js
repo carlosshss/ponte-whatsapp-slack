@@ -4,14 +4,16 @@ function marcaPainel() {
     el('span', {}, 'Painel da ponte'));
 }
 function montarPainel() {
-  const links = ABAS.map(([k, ic, titulo]) => el('a', { href: '#' + k, 'data-aba': k },
+  const links = MENU.map(([k, ic, titulo]) => el('a', { href: '#' + k, 'data-aba': k },
     icone(ic), el('span', {}, titulo), k === 'hoje' ? el('b', { id: 'contagem', hidden: true, 'aria-hidden': 'true' }) : null));
+  // f11-1: barra de cima igual em todas as telas: busca, estado do WhatsApp, "Atualizado às HH:MM", atualizar e o menu ⋯ (tema, ajustes, sair).
   const topo = el('header', { class: 'topo' }, el('div', { class: 'topo-interno' },
     marcaPainel(),
-    el('div', { class: 'acoes-topo' }, atalho('busca', [icone('⌕'), el('span', {}, 'Buscar')], 'bt busca-painel'), el('p', { class: 'conexao', id: 'whatsapp', role: 'status' }),
-      el('button', { id: 'atualizar', class: 'atualizar', type: 'button', onclick: () => {
-        if (!emAcao) { atualizacaoPedida = true; carregar(); }
-      } }, icone('↻'), el('span', {}, 'Atualizar')))));
+    atalho('busca', [icone('⌕'), el('span', {}, 'Buscar em tudo (contas, produtos, agenda…)')], 'busca-topo busca-painel'),
+    el('div', { class: 'acoes-topo' }, el('p', { class: 'conexao', id: 'whatsapp', role: 'status' }),
+      el('time', { id: 'leitura-painel', class: 'atualizado-texto atualizado-topo' }),
+      el('button', { id: 'atualizar', class: 'icone-topo atualizar', type: 'button', onclick: atualizarAgora }, icone('↻'), el('span', {}, 'Atualizar')),
+      menuMais())));
   raiz.replaceChildren(el('div', { class: 'painel' },
     el('a',{class:'pular-conteudo',href:'#conteudo',onclick:ev=>{
       ev.preventDefault();
@@ -19,12 +21,8 @@ function montarPainel() {
       principal?.focus({preventScroll:true});
       principal?.scrollIntoView({block:'start'});
     }},'Pular para o conteúdo'),
-    el('aside', { class: 'lateral' }, marcaPainel(), el('nav', { class: 'nav-principal', 'aria-label': 'Áreas do painel' }, links, el('button', { type: 'button', class: 'nav-mais', 'aria-expanded': 'false', onclick: (ev) => { const aberto = ev.currentTarget.parentElement.classList.toggle('mais-aberto'); ev.currentTarget.setAttribute('aria-expanded', String(aberto)); } }, el('span', { class: 'simbolo', 'aria-hidden': 'true' }, '⋯'), el('span', {}, 'Mais')))),
+    el('aside', { class: 'lateral' }, marcaPainel(), el('nav', { class: 'nav-principal', 'aria-label': 'Áreas do painel' }, links)),
     el('div', { class: 'area' }, topo, el('div', { class: 'pagina' },
-      el('div', { class: 'contexto-pagina' },
-        el('div', { class: 'contexto-local' }, el('nav', { id: 'local-painel', class:'caminho-painel', 'aria-label':'Caminho de navegação' }),
-          el('time', { id: 'leitura-painel', class: 'suave' }),el('span',{id:'leitura-fontes',class:'suave'}),el('span',{id:'leitura-secao',class:'suave',hidden:true})),
-        botaoTema()),
       el('p', { id: 'falha-leitura', class: 'destaque', role: 'status', hidden: true }),
       el('main', { id: 'conteudo', tabindex:'-1' })))));
 }
@@ -40,14 +38,18 @@ function atualizarCabecalho() {
     whatsapp.className = 'conexao ' + tipo;
     whatsapp.textContent = texto;
   }
+  // f11-1: o topo só diz "Atualizado às HH:MM". Leitura por fonte, dados da casa, atualização da seção e versão no ar ficam em Robô › Estado.
   const leitura = document.getElementById('leitura-painel');
   if (leitura) {
-    leitura.textContent = ultimaLeitura ? 'Tela atualizada ' + quandoLeitura(ultimaLeitura.getTime()) : 'Sem leitura completa confirmada';
-    const porFonte = document.getElementById('leitura-fontes');
-    if (porFonte) porFonte.textContent = D ? textoLeituraPorFonte(D) : '';
     if (ultimaLeitura) leitura.dateTime = ultimaLeitura.toISOString(); else leitura.removeAttribute('datetime');
     leitura.classList.toggle('leitura-desatualizada', falhaLeitura);
   }
+  for (const no of document.querySelectorAll('.atualizado-texto')) no.textContent = textoAtualizado();
+  if (leitura) leitura.textContent = textoAtualizado();
+  const telaLeitura = document.getElementById('leitura-tela');
+  if (telaLeitura) telaLeitura.textContent = textoLeituraTela();
+  const porFonte = document.getElementById('leitura-fontes');
+  if (porFonte) porFonte.textContent = D ? textoLeituraPorFonte(D) : '';
   const [aba, parte, id] = destinoAtual();
   const secaoLida = document.getElementById('leitura-secao');
   if (secaoLida) {
@@ -55,15 +57,6 @@ function atualizarCabecalho() {
     const mostrar = !!leituraParcial && area === leituraParcial.area && !id;
     secaoLida.hidden = !mostrar;
     if (mostrar) secaoLida.textContent = 'Atualização desta seção: ' + quandoLeitura(leituraParcial.em);
-  }
-  const local = document.getElementById('local-painel');
-  if (local) {
-    const caminho = caminhoPainel(aba,parte,id), versao = caminho.map(i=>i.destino).join('|');
-    if (local.dataset.caminho !== versao) {
-      local.dataset.caminho = versao;
-      local.replaceChildren(el('ol',{},caminho.map((i,pos)=>el('li',{},
-        pos === caminho.length-1 ? el('span',{'aria-current':'page'},i.nome) : atalho(i.destino,i.nome,'caminho-link')))));
-    }
   }
   const falha = document.getElementById('falha-leitura');
   falha.hidden = !falhaLeitura;
@@ -91,7 +84,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'dinheiro' && parte === 'extrato') return extratoPainel;
   if (aba === 'dinheiro') return [d.vigiaFontes, extratoPainel, parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   // f08: a Casa tem 3 telas; Compras e Onde comprar também mostram o painel de compras (lista, comparar lojas).
-  if (aba === 'casa') return [['carrinho', 'compras', 'onde-comprar'].includes(parte) ? [d.dia?.entregas, painelCompras, cotacaoCompras, sugestoesCompras, d.encomendas, d.maisCompra] : null, !!d.dia, parte === 'assistente' ? d.dia?.assistente : null,
+  if (aba === 'casa') return [['carrinho', 'compras', 'onde-comprar', 'falta'].includes(parte) ? [d.dia?.entregas, painelCompras, cotacaoCompras, sugestoesCompras, d.encomendas, d.maisCompra] : null, !!d.dia, parte === 'assistente' ? d.dia?.assistente : null,
     d.dia?.previsao, d.dia?.filaCasa, d.encomendas, d.dia?.orcamento?.previstosPorMes, d.dia?.orcamento?.divergencias, d.dia?.orcamento?.mes, d.dia?.orcamento?.linhas, d.dia?.orcamento?.semValor, d.dia?.orcamento?.aConferir,
     d.dia?.recorrencia?.configuradas, d.dia?.recorrencia?.sugestoes, d.dia?.lotes?.itens, d.dia?.eventosCasa, d.dia?.monitoramento,
     d.dia?.appsLojas, d.dia?.sugestoesNomes, d.dia?.equipamentos, d.dia?.vencimentosCasa, d.dia?.entregas, d.dia?.economia, d.dia?.precosDaLista, d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos', 'ofertas', 'falta', 'onde-comprar'].includes(parte) ? d.dia?.precos : null,
@@ -99,11 +92,14 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'aspirador') { const a = aspiradorPainel; return [a.dados, a.erro, a.lendoEstado, a.acao, confirmaAspirador && [confirmaAspirador.onde, confirmaAspirador.texto, confirmaAspirador.detalhe], versaoFormAspirador, emAcao]; }
   if (aba === 'arvore') return [d.melhorias, pubVivo.dados || d.acompanhamento, pubVivo.falha >= 2];
   const s = d.servidor || {};
-  return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
+  // f11-1: Robô › Atividade (parte 'historico') também mostra Publicações
+  const publicacoes = aba === 'robo' && parte === 'historico' ? [d.melhorias, pubVivo.dados || d.acompanhamento, pubVivo.falha >= 2] : null;
+  return [publicacoes, s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
     s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro, d.metricasWhatsApp, d.entregaAvisos, d.rotinas, d.integracoes, d.auditoria, d.autorizacoes, d.diagnostico, d.estadoDisco, d.vigiaFontes, d.coerencia, d.dia?.assistente, painelMemoria, conexaoMercadoLivre];
 }
 
 function desenhar({ navegar = false } = {}) {
+  normalizarRota();
   const [aba, parte, id, apelido] = destinoAtual();
   if (!document.getElementById('conteudo')) montarPainel();
   atualizarCabecalho();
@@ -305,6 +301,8 @@ async function iniciar() {
   } catch { mostrarErroInicial(iniciar); }
 }
 addEventListener('hashchange', () => {
+  apelidoDeEntrada = null;
+  normalizarRota();
   for (const chave of rascunhos.keys()) if (/^casa-abriu-(robo|din)-/.test(chave)) rascunhos.delete(chave);
   if (!D || !csrf) return;
   desenhar({ navegar: true });
