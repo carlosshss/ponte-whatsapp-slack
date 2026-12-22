@@ -126,9 +126,13 @@ function criarFontes({ estado, ferramentasCasa = null, contas = () => null, extr
           // (calendário, cartões, etc.) estourava o orçamento da IA e só 3 contas chegavam.
           const fp = require('./totais-painel').calcularTotais({}, new Date(agora()), { contasPainel: p, livre: null }).faltaPagar;
           return { mes: p.mes, faltaPagar: fp, aPagar: p.aPagar || [], aReceber: p.aReceber || [], atrasadasDeMesesAnteriores: (p.atrasadas || []).length,
-            casaForaDaLista: p.totais && p.totais.contasProximos30 ? p.totais.contasProximos30.casaForaDaLista : null,
+            // o que fica FORA do Falta pagar, cada coisa com o seu valor (mesmos números do painel; nada recalculado aqui)
+            casaForaDaLista: p.totais && p.totais.contasProximos30 && p.totais.contasProximos30.casaForaDaLista != null
+              ? { valor: p.totais.contasProximos30.casaForaDaLista, descricao: 'prestação do financiamento da casa (o painel a mostra junto das parceladas, não nas contas)' } : null,
+            faturasCartao: p.cartoes && Number.isFinite(Number(p.cartoes.totalDevido))
+              ? { total: p.cartoes.totalDevido, quantidade: (p.cartoes.lista || []).length, descricao: 'faturas de cartão (total devido do painel, parcelas incluídas)' } : null,
             totais: totaisContas(p.aPagar, p.aReceber),
-            foco: `"Falta pagar" = faltaPagar (${fp.quantidade} conta(s), ${fp.total === null ? 'total indisponível' : 'total ' + fp.total}, ${fp.rotulo}): use esse total e liste TODAS as contas de faltaPagar.contas; a prestação da casa e as faturas de cartão ficam fora desse total.` };
+            foco: `"Falta pagar" = faltaPagar (${fp.quantidade} conta(s), ${fp.total === null ? 'total indisponível' : 'total ' + fp.total}, ${fp.rotulo}): use esse total e liste TODAS as contas de faltaPagar.contas; a prestação da casa (casaForaDaLista) e as faturas de cartão (faturasCartao) ficam fora desse total, cada uma com o seu valor; nunca some os dois numa frase só.` };
         }
         const lista = [...(p.aPagar || []), ...(vencido ? p.atrasadas || [] : [])].filter(aceita);
         const aPagar = [...new Map(lista.map((x) => [chave(x), x])).values()];

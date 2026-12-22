@@ -148,3 +148,22 @@ test('WhatsApp: "contas a pagar" sem período lista TODAS as contas do Falta pag
   assert.deepEqual(rDez.aPagar.map((x) => x.nome), ['Luz']);
   assert.equal(rDez.faltaPagar, undefined);
 });
+
+test('WhatsApp: a fonte contas sem período separa e nomeia o que fica fora do Falta pagar (casa e cartões, cada um com o seu valor)', async () => {
+  // painel fictício com os campos que contas.doPainel() já calcula; a fonte só repassa, não recalcula
+  const painel = { mes: '2026-12', hoje: '2026-12-21', aPagar: [{ n: 1, nome: 'Luz', valor: 100, data: '2026-12-28' }], aReceber: [], atrasadas: [],
+    totais: { contasProximos30: { valor: 100, quantidade: 1, ate: '2027-01-20', casaForaDaLista: 2116.48 } },
+    cartoes: { totalDevido: 1230.87, lista: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], casa: { valor: 2116.48 } } };
+  const fontes = require('./fontes-balcao').criarFontes({ estado: {}, contas: () => ({ doPainel: () => painel }), agora: () => AGORA });
+  const r = await fontes.contas({ periodo: null, filtros: {} });
+  assert.equal(r.casaForaDaLista.valor, 2116.48);
+  assert.match(r.casaForaDaLista.descricao, /prestação do financiamento da casa/);
+  assert.equal(r.faturasCartao.total, 1230.87);
+  assert.equal(r.faturasCartao.quantidade, 3);
+  assert.notEqual(r.casaForaDaLista.valor, r.faturasCartao.total, 'dois valores separados, nunca somados');
+  assert.match(r.foco, /nunca some os dois numa frase só/);
+  assert.equal(r.faltaPagar.total, 100);
+  // sem leitura dos cartões: ausência não é zero
+  const sem = await require('./fontes-balcao').criarFontes({ estado: {}, contas: () => ({ doPainel: () => ({ ...painel, cartoes: null }) }), agora: () => AGORA }).contas({ periodo: null, filtros: {} });
+  assert.equal(sem.faturasCartao, null);
+});
