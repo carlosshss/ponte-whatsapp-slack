@@ -2105,6 +2105,7 @@ async function iniciarSlack() {
     // Jornal/encarte dos mercados são imagens: a foto é lida pela visão da estação de IA (OCR como reserva). Lança quando não leu.
     lerImagem: (caminho, _loja, opcoes) => require('./ofertas').lerImagemParaApps(BASE, caminho, { log, ...opcoes }) });
   const appsCelular = require('./marketplaces/apps-celular').criarAppsCelular({ log, fotos: fotosEncarte, pastaCapturas: path.join(BASE, 'encartes'),
+    trava: require('./tela-trava').criarTravaDaTela({ arquivo: path.join(BASE, 'leitor', 'tela.trava'), quem: 'ponte', log }), // um programa por vez no adb
     arquivoTempoDeTela: path.join(BASE, 's20', 'logs', 'tempo-de-tela.txt'), // para devolver o ajuste do celular se a ponte cair no meio da leitura
     pastaLogs: path.join(BASE, 's20', 'logs'), // diagnóstico da leitura (XML dos folhetos do Fort)
     // digests das páginas de encarte já lidas (estado.appsLojas.paginasLidas): não relê na mesma semana

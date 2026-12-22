@@ -62,6 +62,8 @@ ponte.pid
 *.tmp
 # encartes recebidos (imagem/PDF do mercado): dado em disco, nunca entra no Git
 encartes/
+# leitor dos apps: fila, resultados, fotos, trava e token (o código é leitor.js, na raiz)
+/leitor/
 # chave da memória de preferências (memoria-preferencias.js)
 .chave-memoria
 

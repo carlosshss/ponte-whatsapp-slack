@@ -163,7 +163,7 @@ const CAMINHOS = {
 
 const codificar = (termo) => encodeURIComponent(String(termo || '').trim()).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 
-function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, arquivoTempoDeTela = null, capturarPng = null, limitesEncarte = {}, paginasLidas = null, pastaLogs = null, fotos = null } = {}) {
+function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, arquivoTempoDeTela = null, capturarPng = null, limitesEncarte = {}, paginasLidas = null, pastaLogs = null, fotos = null, trava = null, aoUsar = () => {} } = {}) {
   const falhas = criarFalhasApps({ pasta: pastaLogs ? path.join(pastaLogs, 'falhas-apps') : null, agora, log });
   const limites = { ...LIMITES_ENCARTE, ...limitesEncarte };
   let aparelho = serial, procurando = null;
@@ -183,8 +183,13 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     })().finally(() => { procurando = null; });
     return procurando;
   }
+  /** Com a trava em arquivo (tela-trava.js), só quem está com ela mexe no celular. */
+  function exigirTrava() {
+    if (trava && !trava.ehMinha()) throw Object.assign(new Error('sem a trava da tela: outro programa está com o celular'), { codigo: 'celular' });
+  }
   async function executar(args) {
-    try { return await chamar(args); }
+    if (args[0] !== 'get-state') exigirTrava();
+    try { const r = await chamar(args); aoUsar(); return r; }
     catch (e) {
       const motivo = String((e && (e.stderr || e.message)) || '');
       if (!/device\b.*not found|no devices\/emulators found/i.test(motivo)) throw e;
@@ -222,7 +227,8 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   const pastaImagens = pastaCapturas || path.join(os.tmpdir(), 'ponte-encartes');
   const digest = digestDaPagina;
   let seqImagem = 0;
-  const tirarPrint = capturarPng || (rodar ? async () => Buffer.from('captura-falsa') : () => new Promise((ok, falha) => {
+  const tirarPrint = async () => { exigirTrava(); return fotografar(); };
+  const fotografar = capturarPng || (rodar ? async () => Buffer.from('captura-falsa') : () => new Promise((ok, falha) => {
     execFile(adb, ['-s', aparelho, 'exec-out', 'screencap', '-p'], { encoding: 'buffer', maxBuffer: 32 * 1024 * 1024, timeout: 30000 }, (e, stdout) => e ? falha(e) : ok(Buffer.from(stdout || [])));
   }));
   async function salvarCaptura(loja, buf) {
@@ -260,13 +266,38 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
    */
   async function comTela(fn) {
     if (donoDaTela && contextoTela.getStore() === donoDaTela) return fn();
+    return naVez(() => lerComTela(fn));
+  }
+  /** Um de cada vez neste processo e, com a trava em arquivo, entre os processos. */
+  async function naVez(fn, pegar = () => trava.pegar({ aoEsperar: aoUsar })) {
     const anterior = depoisDaTela;
     let liberar;
     depoisDaTela = new Promise((resolve) => { liberar = resolve; });
     await anterior;
     donoDaTela = {};
-    try { return await contextoTela.run(donoDaTela, () => lerComTela(fn)); }
-    finally { donoDaTela = null; liberar(); }
+    try {
+      const posse = trava ? await pegar() : { herdada: null };
+      if (!posse) return false;
+      return await contextoTela.run(donoDaTela, async () => { await devolverTela(posse.herdada); return fn(); });
+    } finally { if (trava) trava.soltar(); donoDaTela = null; liberar(); }
+  }
+  /** Devolve os ajustes de tela que um processo morto deixou mudados (vêm escritos na trava dele). */
+  async function devolverTela(t) {
+    if (!t) return;
+    try {
+      if (/^\d{4,}$/.test(t.prazo) && t.prazo !== TELA_LEITURA) await sh('settings put system screen_off_timeout ' + t.prazo);
+      if (/^\d{1,3}$/.test(t.brilho)) await sh('settings put system screen_brightness ' + t.brilho);
+      if (/^[01]$/.test(t.modo)) await sh('settings put system screen_brightness_mode ' + t.modo);
+      log('apps: brilho e tempo de tela devolvidos depois de uma leitura interrompida');
+    } catch (e) { log('! apps: não devolvi os ajustes de tela: ' + e.message); }
+  }
+  /** O processo vai sair com uma leitura aberta: devolve a tela agora, apaga e solta a trava. */
+  async function largarTela() {
+    if (!trava || !trava.ehMinha()) return false;
+    await devolverTela(trava.ler()?.tela);
+    try { await sh('input keyevent HOME; input keyevent SLEEP'); } catch { /* o próximo a usar a tela confere */ }
+    trava.soltar();
+    return true;
   }
 
   /** A tela agora: { acesa, trancada, senha }. null = o celular não disse (nunca presumir). */
@@ -310,8 +341,13 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   /** Ao ligar: se a última leitura caiu no meio, devolve o tempo de tela. Sem leitura em curso e sem resto, não faz nada. */
   async function restaurarTela() {
     if (donoDaTela) return false;
+    if (trava) return naVez(conferirPrazo, () => trava.tentar()).catch((e) => { log('! apps: não conferi o tempo de tela: ' + e.message); return false; });
+    return conferirPrazo();
+  }
+  async function conferirPrazo() {
+    const outraLeitura = () => donoDaTela && contextoTela.getStore() !== donoDaTela;
     try {
-      if ((await sh('settings get system screen_off_timeout')).trim() !== TELA_LEITURA || donoDaTela) return false;
+      if ((await sh('settings get system screen_off_timeout')).trim() !== TELA_LEITURA || outraLeitura()) return false;
       await sh('settings put system screen_off_timeout ' + (prazoGuardado() || TELA_NORMAL));
       log('apps: tempo de tela devolvido depois de uma leitura interrompida');
       return true;
@@ -328,10 +364,13 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       // brilho 1 no modo manual é resto de uma leitura interrompida: o normal é o automático
       if (modo === '0' && brilho === '1') modo = '1';
       await sh('settings put system screen_brightness_mode 0; settings put system screen_brightness 1');
+      if (trava) trava.anotar({ modo, brilho, prazo: '' });
       prazo = await esticarTela();
+      if (trava) trava.anotar({ modo, brilho, prazo });
       await liberarTela();
       return await fn();
     } finally {
+      if (trava && !trava.ehMinha()) { log('! apps: outro programa assumiu a tela; ele devolve os ajustes'); prazo = brilho = modo = ''; }
       try { if (prazo) await sh('settings put system screen_off_timeout ' + prazo); } catch (e) { log('! apps: não devolvi o tempo de tela: ' + e.message); }
       try {
         await sh('input keyevent HOME');
@@ -1008,6 +1047,6 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     }
     return itens.slice(0, 20);
   }
-  return { disponivel, restaurarTela, capturarTela, comTela, lerMercado, buscarNaLoja, promocoesDaLoja, ofertasDoApp, pesquisar, pedidos, lerEncarte, marcarLidas, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
+  return { disponivel, restaurarTela, largarTela, capturarTela, comTela, lerMercado, buscarNaLoja, promocoesDaLoja, ofertasDoApp, pesquisar, pedidos, lerEncarte, marcarLidas, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
 }
 module.exports = { criarAppsCelular, indicadorDePagina, digestDaPagina, fotoVazia, LIMITES_ENCARTE, LOJAS_APP, MERCADOS, LOJAS, CAMINHOS, codificar, MAX_TELAS_MERCADO };
