@@ -575,9 +575,9 @@ function secaoPorItem(porItem, ofertas, cartao) {
           el('div', { class: 'grade-precos' }, alt.map((o) => cartao(o))),
           total > alt.length ? el('p', { class: 'suave' }, 'Mostrando as ' + alt.length + ' primeiras de ' + total + '; as demais estão em Todas as ofertas, filtro Alternativas a conferir.') : null) : null);
     }),
-    sem.length ? el('div', { class: 'casa-sem-oferta' },
-      el('h4', {}, 'Sem oferta local'),
-      el('p', {}, 'Sem oferta nos mercados lidos: ' + sem.map(g => maiuscula(g.nome)).join(', '))) : null);
+    // recolhido, uma linha por item (protótipo): a lista inteira não vira um parágrafo
+    sem.length ? Object.assign(dobra('casa-sem-oferta', 'Sem oferta local (' + sem.length + ')',
+      sem.map((g) => linhaItem({ nome: maiuscula(g.nome), apoio: 'Sem oferta nos mercados lidos' }))), { className: 'casa-sem-oferta' }) : null);
 }
 function cartaoPrecoDaLista(i) {
   const tom = ['incompativel', 'anterior', 'falha'].includes(i.estadoCotacao) ? 'atencao'

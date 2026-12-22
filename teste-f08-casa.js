@@ -200,7 +200,7 @@ test('Casa compacta reúne itens sem oferta no fim e recolhe a composição do o
   const tela = app.abaCasa(d, 'onde-comprar', '', '');
   const grupos = comClasse(tela, 'casa-ofertas-por-item')[0];
   assert.ok(grupos.children.at(-1).classList.contains('casa-sem-oferta'));
-  assert.match(grupos.children.at(-1).textContent, /Sem oferta nos mercados lidos: Sal/i);
+  assert.match(grupos.children.at(-1).textContent, /Sem oferta local \(1\)[\s\S]*Sal/i); // 22/12: recolhido, uma linha por item (antes: parágrafo com todos)
   assert.ok(comClasse(grupos, 'casa-oferta-grupo').every(n => n.classList.contains('casa-oferta-compacta')));
   const orc = app.ctx.orcamentoDaCasa({ dia: { orcamento: { mes: '2026-12', total: {}, parcial: true, semValor: 2 } } });
   const como = dobras(orc).find(x => tituloDaDobra(x) === 'Como a conta foi feita');

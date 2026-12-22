@@ -582,7 +582,8 @@ function estoqueDaCasa(estoque, precos = [], locais = [], listaPrecos = [], cont
 function avisosDeCasa(d) {
   const a = d.avisos?.find((o) => o.chave === 'mercado');
   if (!a) return null;
-  return el('div', { class: 'casa-avisos' }, etiqueta(a.ligado ? 'Avisos de mercado ligados' : 'Avisos de mercado desligados', a.ligado ? 'bom' : 'neutro'),
-    atalho('robo/preferencias', 'Ajustar avisos', 'bt'));
+  // uma linha só (protótipo): nome e selo à esquerda, "Ajustar" discreto à direita
+  return el('div', { class: 'casa-avisos' }, linhaItem({ nome: 'Avisos de mercado', selo: selo(a.ligado ? 'Ligados' : 'Desligados', a.ligado ? 'ok' : 'neutro'),
+    acao: atalho('robo/preferencias', 'Ajustar avisos ›', 'btn-link') }));
 }
 
