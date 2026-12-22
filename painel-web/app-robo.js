@@ -534,7 +534,7 @@ function integracoesDoRobo(d) {
   const linhas = (d.integracoes || []).map((i) => {
     const erro = i.falhou || i.teste?.ok === false;
     return linhaRobo({ nome: i.nome, selo: seloRobo(i.teste?.ok === false ? 'Com erro' : i.teste?.ok ? 'Testada' : i.estado, erro ? 'warn' : i.teste?.ok ? 'ok' : 'neutral'),
-      meta: [i.teste ? (i.teste.ok ? 'teste deu certo ' + quandoLeitura(i.teste.em) : 'erro ' + quandoLeitura(i.teste.em) + ': ' + i.teste.erro) : i.testavel ? 'ainda não testada' : '', i.ultimoRecebido ? 'último evento ' + quandoLeitura(i.ultimoRecebido) : '', i.em ? 'último sucesso ' + quandoLeitura(i.em) : ''].filter(Boolean).join(' · '),
+      meta: [i.teste ? (i.teste.ok ? 'teste deu certo ' + quandoLeitura(i.teste.em) : 'erro ' + quandoLeitura(i.teste.em) + ': ' + i.teste.erro) : i.testavel ? 'ainda não testada' : '', i.ultimoRecebido ? 'último evento ' + quandoLeitura(i.ultimoRecebido) : '', i.leitura || (i.em ? 'último sucesso ' + quandoLeitura(i.em) : '')].filter(Boolean).join(' · '),
       extra: i.testavel && erro ? botao('Testar de novo', { nome: i.nome }, { rota: '/api/integracoes/testar', rotuloLongo: 'Testar ' + i.nome, classe: 'btn sm' }) : null });
   });
   return [linhas.length ? el('div', { class: 'robo-lista' }, linhas) : vazio('Não há leitura disponível.'), conexaoDoMercadoLivre(),

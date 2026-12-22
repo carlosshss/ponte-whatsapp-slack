@@ -21,6 +21,9 @@ const M = require('./medida-preco');
 const L = require('./marketplaces/apps-leitores');
 const { MERCADOS, LOJAS } = require('./marketplaces/apps-celular');
 
+const LA = require('./leitura-apps');
+const { criarCicloLojas } = require('./ciclo-lojas');
+
 const DIA = 86400000, HORA = 3600000;
 const PADRAO = { mercados: ['07:00', '12:00', '18:00'], lojas: ['09:00', '14:00', '20:00'] };
 const ROTULO_GRUPO = { mercados: 'Ofertas dos mercados', lojas: 'Preços das lojas' };
@@ -272,6 +275,14 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   const incompativelCom = (item, titulo) => motivoIncompativel(item, titulo, { embalagem: embalagemDe(item) });
   const A = (estado.appsLojas = estado.appsLojas || {});
   for (const k of ['apps', 'horarios', 'feitos', 'historico', 'avisados', 'promocoes']) A[k] = A[k] || {};
+  const diario = LA.criarDiarioDeLeituras({ dados: (A.leituras = A.leituras || {}), agora });
+  const ciclos = criarCicloLojas({ dados: (A.cicloLojas = A.cicloLojas || {}), agora });
+  // leitura aberta no disco = cortada pelo reinício: diz isso no painel em vez de deixar o "Atualizado" antigo
+  for (const loja of diario.fecharCortadas()) {
+    const u = diario.de(loja).ultima;
+    A.apps[loja] = { ...A.apps[loja], motivo: LA.frasePorque(u), parcial: u.situacao === 'parcial' };
+    if (u.pedido === 'dono' && MERCADOS.includes(loja)) diario.marcarRepeticao(loja, agora()); // o horário tem a retomada dele
+  }
   if (estado.ofertasMercado) estado.ofertasMercado.somenteApps = true;
   else estado.ofertasMercado = { somenteApps: true };
 
@@ -327,7 +338,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       while (fila.length) {
         atual = fila.shift();
         let r = null;
-        try { r = await atual.rodar(); }
+        try { r = await atual.rodar(atual); }
         catch (e) { log(`! apps: ${atual.chave}: ${e.message}`); }
         const feito = atual;
         atual = null;
@@ -353,30 +364,70 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     return `Encartes: ${n(e.encartes || 0, 'lido', 'lidos')}, ${n(e.paginas || 0, 'página', 'páginas')}, parou por ${porque || e.parou}`
       + (e.puladas > 0 ? `, ${n(e.puladas, 'já vista', 'já vistas')}` : '');
   }
-  function anotarApp(loja, r, somar, tipoCiclo = 'mercado') {
-    anotarCiclo(loja, r, somar, tipoCiclo);
+  /**
+   * Guarda o resultado de uma leitura no cartão do app. `situacao`: 'completa' é a única que vira "Atualizado";
+   * 'parcial' guarda o que leu sem contar como sucesso; 'lendo' é um item no meio da volta das lojas (só soma).
+   */
+  function anotarApp(loja, r, somar, tipoCiclo = 'mercado', medida = null) {
+    anotarCiclo(loja, r, somar, tipoCiclo, medida);
     if (tipoCiclo === 'mercado' && (r.encartes || !r.codigo)) A.apps[loja] = { ...A.apps[loja], encartes: textoDosEncartes(r.encartes) };
   }
-  function anotarCiclo(loja, r, somar, tipoCiclo) {
+  function anotarCiclo(loja, r, somar, tipoCiclo, medida) {
     const antes = A.apps[loja] || {};
     const t = agora();
+    // uma busca avulsa não conserta uma volta que ficou pela metade: o cartão continua "em parte"
+    const situacao = medida?.situacao || (antes.parcial && tipoCiclo !== 'mercado' ? 'lendo' : null) || (r.codigo && r.produtos?.length ? 'parcial' : 'completa');
     const produtos = Array.isArray(r.produtos) ? r.produtos.length : 0;
     const compat = itensCompativeisDe(r.produtos || []);
     if (produtos) {
       const mesmoLote = !!(somar && antes.lote === somar);
-      A.apps[loja] = { ...antes, em: t, tentou: t, ultimaTentativa: t, ultimoSucesso: t,
+      const motivo = situacao === 'parcial' ? LA.frasePorque(medida || r) : null;
+      A.apps[loja] = { ...antes, tentou: t, ultimaTentativa: t,
+        ...(situacao === 'completa' ? { em: t, ultimoSucesso: t, motivo: null, parcial: false } : {}),
+        ...(situacao === 'parcial' ? { motivo, parcial: true } : {}),
         n: (mesmoLote ? (antes.n || 0) : 0) + produtos,
         compat: mesmoLote && typeof antes.compat === 'number' ? antes.compat + compat : compat,
-        motivo: null, lote: somar || null,
-        ultimoCiclo: { tipo: tipoCiclo, em: t, resultados: produtos, anuncios: produtos, ofertas: produtos, itensCompativeis: compat, status: 'ok' } };
+        lote: somar || null,
+        ultimoCiclo: { tipo: tipoCiclo, em: t, resultados: produtos, anuncios: produtos, ofertas: produtos, itensCompativeis: compat, status: situacao === 'parcial' ? 'parcial' : 'ok', ...(motivo ? { motivo } : {}) } };
     } else if (r.codigo === 'semProduto' && somar && antes.lote === somar && antes.n) {
       A.apps[loja] = { ...antes, tentou: t, ultimaTentativa: t,
         ultimoCiclo: { tipo: tipoCiclo, em: t, resultados: 0, anuncios: 0, ofertas: 0, itensCompativeis: 0, status: 'ok' } };
     } else {
       const motivo = r.motivo || L.fraseDoMotivo(loja, 'semProduto');
       A.apps[loja] = { ...antes, tentou: t, ultimaTentativa: t, ultimoSucesso: antes.ultimoSucesso || antes.em || 0,
-        motivo, ultimoCiclo: { tipo: tipoCiclo, em: t, resultados: 0, anuncios: 0, ofertas: 0, itensCompativeis: 0, status: 'falhou', motivo } };
+        ...(situacao === 'lendo' ? {} : { motivo, parcial: situacao === 'parcial' }),
+        ...(somar && antes.lote !== somar && situacao === 'lendo' ? { n: 0, compat: null, lote: somar } : {}),
+        ultimoCiclo: { tipo: tipoCiclo, em: t, resultados: 0, anuncios: 0, ofertas: 0, itensCompativeis: 0, status: 'falhou', motivo } };
     }
+  }
+
+  // ---------- a volta das lojas pela lista ----------
+  /** Atualiza a medição da volta depois de cada item, para o reinício no meio não apagar o que já foi contado. */
+  function medirLoja(loja) {
+    if (!ciclos.aberto(loja)) return;
+    const d = diario.de(loja);
+    if (d.ultima?.situacao !== 'lendo') return;
+    const { itens: itensDaLista, promocoes } = ciclos.medir(loja);
+    Object.assign(d.ultima, { itens: itensDaLista, promocoes });
+  }
+  function comecarLojas(lojas, job) {
+    for (const loja of lojas) {
+      if (!ciclos.aberto(loja) || diario.de(loja).ultima?.situacao === 'lendo') continue;
+      diario.comecar(loja, { tipo: 'lojas', pedido: job.dono ? 'dono' : 'horario', horario: job.dono ? null : A.feitos.lojas || null });
+      medirLoja(loja);
+    }
+  }
+  /** Fim da volta de uma loja: só é "Atualizado" quando a lista terminou. */
+  function fecharLoja(loja) {
+    const medida = ciclos.medir(loja);
+    if (!medida || !ciclos.aberto(loja)) return;
+    const reg = diario.terminar(loja, { ...medida, motivo: medida.codigo && medida.codigo !== 'reinicio' ? L.fraseDoMotivo(loja, medida.codigo) : null });
+    ciclos.fechar(loja);
+    const a = A.apps[loja] || {}, t = agora();
+    if (reg.situacao === 'completa' && a.n > 0) A.apps[loja] = { ...a, em: t, ultimoSucesso: t, motivo: null, parcial: false };
+    else if (reg.situacao === 'completa') A.apps[loja] = { ...a, tentou: t, ultimaTentativa: t, motivo: null, parcial: false };
+    else A.apps[loja] = { ...a, tentou: t, ultimaTentativa: t, parcial: reg.situacao === 'parcial',
+      motivo: reg.situacao === 'parcial' && reg.itens ? `Procurei ${reg.itens.procurados} de ${reg.itens.total} itens da lista. ${LA.frasePorque(reg)}` : LA.frasePorque(reg) };
   }
 
   // ---------- preço bom ----------
@@ -473,8 +524,13 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   // ---------- trabalhos ----------
   function jobMercado(loja, dono) {
     return pedir({ chave: 'mercado:' + loja, dono, rotulo: `Lendo app ${L.NOMES[loja].de}…`, rodar: async () => {
-      const r = await apps.lerMercado(loja);
+      diario.comecar(loja, { pedido: dono ? 'dono' : 'horario', horario: dono ? null : A.feitos.mercados || null });
+      salvarEstado();
+      let r;
+      try { r = await apps.lerMercado(loja); }
+      catch (e) { diario.terminar(loja, { parou: 'erro', codigo: 'erro', motivo: null }); throw e; }
       const produtos = [...(r.produtos || [])];
+      let naoLidas = 0; // páginas fotografadas que a IA não conseguiu ler
       // Jornal/encarte lidos por imagem (print da tela): viram ofertas no mesmo histórico do app.
       const lidas = []; // digests das páginas cuja leitura deu certo: só essas deixam de ser relidas
       for (const arq of r.capturas || []) {
@@ -487,12 +543,13 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
             if (nome.length < 3 || !(preco > 0)) continue;
             produtos.push({ loja, produto: nome, preco, de: null, quantidade: null, medida: null, pacote: null, kit: false, exclusiva: false, validade: it.validade || null, frete: null, condicao: null });
           }
-        } catch (e) { log(`! apps: jornal ${loja}: ${e.message}`); }
+        } catch (e) { naoLidas++; log(`! apps: jornal ${loja}: ${e.message}`); }
         finally { try { fs.unlinkSync(arq); } catch { /* sem print para limpar */ } }
       }
       if (lidas.length && typeof apps.marcarLidas === 'function') apps.marcarLidas(loja, lidas);
       const r2 = { ...r, produtos };
-      anotarApp(loja, r2, null, 'mercado');
+      const medida = diario.terminar(loja, LA.medirMercado(r, { esperandoIa: naoLidas }));
+      anotarApp(loja, r2, null, 'mercado', medida);
       if (produtos.length) ofertas.registrarDoApp(loja, produtos);
       const achados = avaliar(produtos);
       salvarEstado();
@@ -515,7 +572,8 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     item = cadastro;
     const nomeComMedida = item.qtd && item.un && !M.lerMedida(item.nome).base && !/^un$/i.test(item.un) ? item.nome + ' ' + item.qtd + ' ' + item.un : item.nome;
     const termo = [nomeComMedida, item.marca && !chaveProduto(item.nome).includes(chaveProduto(item.marca)) ? item.marca : ''].filter(Boolean).join(' ');
-    return pedir({ chave: `item:${chaveProduto(termo)}:${lojas.join('+')}`, dono, rotulo: `Procurando ${item.nome} nos apps…`, rodar: async () => {
+    return pedir({ chave: `item:${chaveProduto(termo)}:${lojas.join('+')}`, dono, rotulo: `Procurando ${item.nome} nos apps…`, rodar: async (job) => {
+      if (lote.ciclo) { comecarLojas(lojas, job); salvarEstado(); }
       const respostas = [];
       const todas = async () => {
         for (const loja of lojas) {
@@ -530,8 +588,9 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
         && (p.frete == null || (Number.isFinite(p.frete) && p.frete >= 0));
       for (const r of respostas) {
         r.produtos = (r.produtos || []).filter(valido);
-        anotarApp(r.loja, r, lote.id, lote.tipo || 'consulta_item');
+        anotarApp(r.loja, r, lote.id, lote.tipo || 'consulta_item', lote.ciclo ? { situacao: 'lendo' } : null);
       }
+      ciclos.marcarItem(chaveProduto(item.nome), respostas).forEach(medirLoja);
       const produtos = respostas.flatMap((r) => r.produtos);
       const opcoesMelhor = { marca: item.marca || '', item, embalagem: embalagemDe(item) };
       const melhor = melhorPara(item, produtos, opcoesMelhor);
@@ -562,10 +621,11 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     } });
   }
   function jobPromocoes(loja, dono, lote) {
-    return pedir({ chave: 'promocoes:' + loja, dono, rotulo: `Lendo as promoções do app ${L.NOMES[loja].de}…`, rodar: async () => {
+    return pedir({ chave: 'promocoes:' + loja, dono, rotulo: `Lendo as promoções do app ${L.NOMES[loja].de}…`, rodar: async (job) => {
+      comecarLojas([loja], job);
       const r = await apps.promocoesDaLoja(loja);
-      if (r.produtos.length) anotarApp(loja, r, lote.id, 'promocoes');
-      else if (r.codigo && r.codigo !== 'semProduto') anotarApp(loja, r, lote.id, 'promocoes');
+      if (r.produtos.length || (r.codigo && r.codigo !== 'semProduto')) anotarApp(loja, r, lote.id, 'promocoes', { situacao: 'lendo' });
+      if (ciclos.marcarPromocoes(loja, r)) medirLoja(loja);
       const lista = itens();
       const daCasa = r.produtos.filter((p) => lista.some((i) => !incompativelCom(i, p.produto)));
       if (!r.codigo) A.promocoes[loja] = { em: agora(), itens: daCasa.slice(0, 40) };
@@ -601,12 +661,16 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     const ocupado = !!atual || fila.length > 0;
     for (const loja of quais.mercados) lote.jobs.push(jobMercado(loja, dono));
     if (quais.lojas.length) {
+      lote.ciclo = true; lote.lojas = quais.lojas;
+      const chaves = itens().map((i) => chaveProduto(i.nome));
+      for (const loja of quais.lojas) if (!lotes.some((l) => l.lojas?.includes(loja))) ciclos.abrir(loja, chaves, lote.id);
       for (const item of itens()) lote.jobs.push(jobItem(item, quais.lojas, dono, lote));
       for (const loja of quais.lojas) lote.jobs.push(jobPromocoes(loja, dono, lote));
     }
     lotes.push(lote);
     lote.fim = Promise.all(lote.jobs.map((j) => j.promessa)).then(async (rs) => {
       lotes.splice(lotes.indexOf(lote), 1);
+      for (const loja of lote.lojas || []) if (!lotes.some((l) => l.lojas?.includes(loja))) fecharLoja(loja);
       let produtos = 0, precosAchados = 0, procurados = 0;
       const falhas = new Set();
       for (const r of rs) {
@@ -769,12 +833,22 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
         const a = A.apps[loja] || {};
         if (Math.max(a.tentou || 0, a.ultimaTentativa || 0, a.em || 0) >= inicio) continue;
         retomados.add(chave);
+        if (naFilaOuLendo(loja)) { refeitos.push(loja); continue; } // só está esperando a vez: não é leitura perdida
         log(`apps: ${loja}: leitura das ${m[2].padStart(2, '0')}:${m[3]} não chegou a rodar; recolocada na fila`);
         atualizar(loja, { dono: false });
         refeitos.push(loja);
       }
     }
     return refeitos;
+  }
+  /** Falha que passa sozinha (tela apagada, app que não abriu): nova tentativa 10 minutos depois, até 3 por horário. */
+  function repetirFalhas() {
+    const quais = diario.paraRepetir().filter((loja) => MERCADOS.includes(loja) && !naFilaOuLendo(loja));
+    for (const loja of quais) {
+      log(`apps: ${loja}: nova tentativa (${diario.de(loja).repetir.tentativa - 1} de ${LA.REPETIR.vezes})`);
+      atualizar(loja, { dono: false });
+    }
+    return quais;
   }
   /** Chamado de minuto em minuto: dispara a leitura do horário que chegou (uma vez, até 3 horas depois). */
   function tique() {
@@ -793,25 +867,28 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       atualizar(grupo, { dono: false });
       disparados.push(grupo);
     }
+    repetirFalhas();
     return disparados;
   }
 
+  const jobDoApp = (job, id) => job.chave === 'mercado:' + id || job.chave === 'promocoes:' + id || (job.chave.startsWith('item:') && !!job.chave.split(':')[2]?.split('+').includes(id));
+  const naFilaOuLendo = (id) => (!!atual && jobDoApp(atual, id)) || fila.some((j) => jobDoApp(j, id));
+
   function painel() {
-    const emFila = (loja) => fila.some((j) => j.chave === 'mercado:' + loja || j.chave === 'promocoes:' + loja || (j.chave.startsWith('item:') && j.chave.split(':')[2].split('+').includes(loja)));
+    const emFila = (loja) => fila.some((j) => jobDoApp(j, loja));
     let progresso = null;
     if (atual) {
       const lote = lotes.find((l) => l.jobs.includes(atual));
       progresso = atual.rotulo + (lote && lote.jobs.length > 1 ? ` ${lote.jobs.indexOf(atual) + 1} de ${lote.jobs.length}` : '');
     }
     const hs = horarios();
-    const daLoja = (job, id) => job.chave === 'mercado:' + id || job.chave === 'promocoes:' + id || (job.chave.startsWith('item:') && job.chave.split(':')[2]?.split('+').includes(id));
-    const naFilaDe = (id) => fila.filter((j) => daLoja(j, id));
+    const naFilaDe = (id) => fila.filter((j) => jobDoApp(j, id));
     const apps = [...MERCADOS, ...LOJAS].map((id) => {
       const a = A.apps[id] || {}, mercado = !!L.NOMES[id].mercado, grupo = mercado ? 'mercados' : 'lojas';
       const naFila = emFila(id);
-      const lendo = !!atual && daLoja(atual, id);
+      const lendo = !!atual && jobDoApp(atual, id);
       const motivo = a.motivo || null;
-      const status = lendo ? 'lendo' : naFila ? 'na_fila' : motivo ? (/bloquead|tela bloqueada|desbloqueie|celular.*bloqueado/i.test(motivo) ? 'bloqueado' : 'falhou')
+      const status = lendo ? 'lendo' : naFila ? 'na_fila' : motivo && a.parcial ? 'parcial' : motivo ? (/bloquead|tela bloqueada|desbloqueie|celular.*bloqueado/i.test(motivo) ? 'bloqueado' : 'falhou')
         : a.em ? 'atualizado' : a.tentou ? 'tentou' : 'nunca_lido';
       const ciclo = a.ultimoCiclo || null;
       const compat = typeof a.compat === 'number' ? a.compat : (typeof ciclo?.itensCompativeis === 'number' ? ciclo.itensCompativeis : null);
@@ -821,6 +898,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
         ultima: a.em || 0, ultimoSucesso: a.ultimoSucesso || a.em || 0, ultimaTentativa: a.tentou || a.em || 0,
         produtos: a.n || 0, unidade: mercado ? 'ofertas lidas' : 'anuncios lidos', unidadeSingular: mercado ? 'oferta lida' : 'anuncio lido',
         status, motivo, naFila, lendo, encartes: a.encartes || null,
+        leitura: diario.resumo(id, { sucessoAntigo: a.ultimoSucesso || a.em || 0 }), medicao: A.leituras[id]?.ultima || null,
         naFilaQuantidade: filaFonte.length + (lendo ? 1 : 0),
         itemCorrente: lendo ? (atual.rotulo || null) : (proximoJob ? (proximoJob.rotulo || null) : null),
         tipoCiclo: ciclo?.tipo || null, cicloTipo: ciclo?.tipo || null,
@@ -844,7 +922,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   }
   /** Apps que pediram algo que só o dono resolve, para o aviso de saúde. */
   function problemas() {
-    return Object.entries(A.apps).flatMap(([id, a]) => a.motivo && L.NOMES[id] ? [{ app: L.NOMES[id].nome, motivo: a.motivo }] : []);
+    return Object.entries(A.apps).flatMap(([id, a]) => a.motivo && !a.parcial && L.NOMES[id] ? [{ app: L.NOMES[id].nome, motivo: a.motivo }] : []);
   }
 
   /** Uma linha por app na lista de conexões do painel (saúde): última leitura e o motivo quando falhou. */
@@ -852,7 +930,8 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     return [...MERCADOS, ...LOJAS].map((id) => {
       const a = A.apps[id] || {}, n = L.NOMES[id];
       return { nome: 'App ' + n.de, capacidade: n.mercado ? 'Ofertas do mercado, só leitura' : 'Busca e preço, só leitura',
-        estado: a.motivo ? a.motivo : a.em ? 'Leitura feita' : 'Ainda não lido', em: a.em || null, falhou: !!a.motivo };
+        estado: a.parcial ? 'Lido em parte' : a.motivo ? a.motivo : a.em ? 'Leitura feita' : 'Ainda não lido', em: a.em || null, falhou: !!a.motivo && !a.parcial,
+        leitura: diario.resumo(id, { sucessoAntigo: a.ultimoSucesso || a.em || 0 })?.frase || null };
     });
   }
 
