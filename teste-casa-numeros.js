@@ -113,6 +113,7 @@ test('Casa G4: estado-disco grava salvoEm na hora real e não regrava sem mudan�
   assert.ok(Number.isFinite(salvo1), 'salvoEm gravado com o estado');
   gravar();
   assert.equal(fs.statSync(arq).mtimeMs, mtime1, 'sem mudança, nada é regravado');
+  while (Date.now() <= salvo1) { /* no celular as duas gravações cabem no mesmo milissegundo */ }
   estado.extras.estoque.cafe.qtd = 2;
   gravar();
   const salvo2 = JSON.parse(fs.readFileSync(arq, 'utf8')).salvoEm;
