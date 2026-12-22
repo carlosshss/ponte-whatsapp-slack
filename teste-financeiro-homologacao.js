@@ -780,7 +780,7 @@ test('L02: totais do payload, sinal e recorte chegam a Hoje, Dinheiro e cabeçal
   app.ctx.document.getElementById('atualizar').lastChild = app.ctx.document.createTextNode('');
   app.definir('D = {}; ultimaLeitura = new Date(); atualizarCabecalho()');
   const topo = app.ctx.document.getElementById('leitura-painel').textContent;
-  assert.match(topo, /Tela atualizada/);
+  assert.match(topo, /Atualizado às 12:00/);
   assert.doesNotMatch(topo, /Última leitura completa/);
   const grafico = texto(app.ctx.blocoGastosPorCategoria({ gastos: { totalLiquido: 41.75, categorias: [{ cat: 'mercado', valor: 31.50 }, { cat: 'outros', valor: 10.25 }] } }));
   assert.match(grafico, /segue o filtro.*41,75.*31,50.*10,25/s);

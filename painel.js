@@ -170,8 +170,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     { chave: 'banco', nome: 'Do banco' }, { chave: 'nota', nome: 'De nota' }, { chave: 'manual', nome: 'Anotado à mão' },
     { chave: 'vinculado', nome: 'Já conferido com banco ou nota' }, { chave: 'sem-vinculo', nome: 'Ainda sem conferir' }, { chave: 'sem-categoria', nome: 'Sem categoria' },
   ];
-  const valorGasto = v => (typeof v === 'number' || (typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v.trim()))) &&
-    Number.isFinite(Number(v)) && Number.isSafeInteger(Math.round(Number(v)*100)) ? brl(Number(v)) : null;
+  const { valorGasto } = require('./totais-painel');
   // o banco corta o nome da loja; quando há nota da mesma loja, o nome completo dela aparece no lugar
   const duasPalavras = (t) => String(t || '').replace(/^nota /i, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 2).join(' ');
   const nomeCompleto = (g) => {
@@ -236,18 +235,8 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       ...lista,
     };
   }
-  const CATEGORIA_ALIAS = [
-    [/^(?:mercado|supermercado|groceries|supermarket)$/, 'mercado'], [/^(?:combustivel|posto|gas stations|gasolina)$/, 'combustivel'],
-    [/^(?:comida fora|restaurante|restaurants|eating out|alimentacao|food and drinks)$/, 'comida fora'],
-    [/^(?:saude|farmacia|pharmacy|healthcare)$/, 'saude'], [/^(?:casa|moradia|housing)$/, 'casa'],
-    [/^(?:carro|veiculo|transporte|transportation)$/, 'carro'], [/^(?:lazer|entretenimento|leisure|entertainment)$/, 'lazer'],
-    [/^(?:roupas|vestuario|clothing)$/, 'roupas'], [/^(?:estudo|educacao|education)$/, 'estudo'],
-    [/^(?:outros|other|sem categoria)$/, 'outros'],
-  ];
-  const categoriaNormalizada = (c) => {
-    const k = semAcento(String(c || '').trim()).replace(/\s+/g, ' ');
-    return (CATEGORIA_ALIAS.find(([re]) => re.test(k)) || [null, k])[1].slice(0, 40);
-  };
+  // uma só regra de categoria e de valor de gasto, a mesma dos totais únicos (totais-painel.js)
+  const { categoriaNormalizada } = require('./totais-painel');
   /** Lista da aba Gastos. Os filtros vêm da URL (/api/dados?gastosMes=...&gastosCat=...). */
   function gastosDoPainel(p = {}) {
     const todos = ((estado.extras && estado.extras.gastos) || []).filter((g) => g && typeof g === 'object');
@@ -392,6 +381,11 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     }
   }
 
+  function totaisDoPainel(dia) {
+    try { return require('./totais-painel').calcularTotais(estado, new Date(), dia && dia.contas ? { contasPainel: dia.contas, livre: dia.livre || null } : {}); }
+    catch (e) { log('! painel: totais únicos: ' + e.message); return null; }
+  }
+
   async function dados(p = {}) {
     const ms = mesesAtras(6);
     const registrosGastos = ((estado.extras && estado.extras.gastos) || []).filter(g=>g && typeof g === 'object');
@@ -448,6 +442,8 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       estadoDisco: statusEstado(), rotinas: rotinas(), vigiaFontes: vigiaFontes(), coerencia: estado.coerencia || null, integracoes: integracoes(), auditoria: auditoria.listar(),
       diagnostico: medicao ? { ...medicao, processos: undefined } : null,
       dia, hoje: casa ? casa.hoje({ ...dia, melhorias, conversas: conversasPainel(), bateria, /* sem pergunta sobre quem manda dinheiro: entrada não se explica, conta só o saldo */ estacao: servidor.estacao }) : [],
+      // totais únicos (f11-0): o front usa estes e não recalcula; as contas e o saldo vêm do mesmo cálculo de `dia`
+      totais: totaisDoPainel(dia),
       resumo: { totalMes, semValorMes, projecaoMes: totalMes===null || semValorMes ? null : brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
       meses: ms, porCategoria, combustivel: comb, maisCompra, bemEstar, gastos: gastosDoPainel(p),
       avisos: Object.entries(tiposAvisos).map(([k, nome]) => ({ chave: k, nome, ligado: !(A.tipos && A.tipos[k] === false) })),
@@ -626,7 +622,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const reg = lerSenha();
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const nome = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');
-      if (!/^(index\.html|app\.js|app-(?:nucleo|dinheiro|dinheiro-telas|casa|casa-telas|ofertas|compras|arvore|robo|aspirador|extrato)\.js|app\.css|tema\.js|manifest\.webmanifest|icone-(?:180|192|512)\.png)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
+      if (!/^(index\.html|app\.js|app-(?:nucleo|dinheiro|dinheiro-telas|casa|casa-telas|ofertas|compras|arvore|robo|aspirador|extrato|casca)\.js|app\.css|tema\.js|manifest\.webmanifest|icone-(?:180|192|512)\.png)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
       let e;
       try {
         const arq = path.join(PASTA, nome), mtimeMs = fs.statSync(arq).mtimeMs;

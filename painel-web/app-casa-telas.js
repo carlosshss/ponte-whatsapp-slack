@@ -135,7 +135,7 @@ function telaCompras(d, { parte, id, apelido }) {
 // ---------- f11-3: Casa pelo protótipo — Lista (por loja, por nome, tudo em casa), Pedidos e a janela do item ----------
 // Funções expostas para o roteador da casca: desenharCasaLista(d, apelido) e desenharCasaPedidos(d, apelido, id, parte).
 // Cada uma devolve a tela inteira (cabeçalho, sub-abas e conteúdo). Os números vêm do payload (contagens, totais, entregas); aqui só se agrupa e se mostra.
-// Peças da casca (linhaItem, selo, abrirJanelaDetalhe) são usadas quando existem; antes do merge da f11-1 valem as reservas abaixo, com as mesmas classes.
+// Usa as peças da casca (linhaItem, selo, abrirJanelaDetalhe).
 
 /** Dados comuns das duas telas: estoque já com a ficha do servidor, preços, contagens e ofertas locais. */
 function dadosDaCasa(d) {
@@ -144,26 +144,9 @@ function dadosDaCasa(d) {
   return { x, estoque, precos: x.precos || [], cc: contagensDe(x), local: x.ofertasLocais || { ofertas: [], fontes: [] } };
 }
 
-const casaSelo = (texto, tom = 'neutro') => (typeof selo === 'function' ? selo(texto, tom) : el('span', { class: 'selo selo-' + tom }, texto));
-function casaLinha(o) {
-  if (typeof linhaItem === 'function') return linhaItem(o);
-  const texto = el('span', { class: 'item-linha-texto' }, el('span', { class: 'item-linha-nome' }, o.nome), o.apoio ? el('span', { class: 'item-linha-apoio' }, o.apoio) : null);
-  const corpo = o.href ? atalho(o.href, texto, 'item-linha-abrir') : o.aoAbrir ? el('button', { type: 'button', class: 'item-linha-abrir', onclick: o.aoAbrir }, texto) : texto;
-  return el('div', { class: 'item-linha' }, corpo, el('span', { class: 'item-linha-direita' }, o.selo || null, o.valor ? el('span', { class: 'item-linha-valor' }, o.valor) : null, o.acao || null));
-}
-/** Janela de detalhe: a da casca; sem ela, uma janela simples com a mesma estrutura. */
-function casaJanela(opcoes) {
-  if (typeof abrirJanelaDetalhe === 'function') return abrirJanelaDetalhe(opcoes);
-  const { titulo, valor = '', apoio = '', corpo = null, acoes = [], aoFechar = null } = opcoes;
-  const fundo = el('div', { class: 'janela-fundo' });
-  const fechar = () => { fundo.remove(); if (aoFechar) aoFechar(); };
-  fundo.append(el('div', { class: 'janela-detalhe', role: 'dialog', 'aria-modal': 'true' },
-    el('div', { class: 'janela-cab' }, el('button', { type: 'button', class: 'janela-voltar btn-link', onclick: fechar }, '← Voltar')),
-    el('h2', { class: 'janela-titulo' }, titulo), valor ? el('p', { class: 'janela-valor' }, valor) : null, apoio ? el('p', { class: 'janela-apoio suave' }, apoio) : null,
-    corpo ? el('div', { class: 'janela-corpo' }, corpo) : null, acoes.length ? el('div', { class: 'janela-acoes' }, acoes) : null));
-  document.body.append(fundo);
-  return { fundo, fechar };
-}
+const casaSelo = (texto, tom = 'neutro') => selo(texto, tom);
+const casaLinha = (o) => linhaItem(o);
+const casaJanela = (opcoes) => abrirJanelaDetalhe(opcoes);
 
 /** O gasto da casa no mês: o número único do servidor (totais.gastoCasa); sem ele, o "total conhecido" do orçamento que já existe. Sem nenhum dos dois: não mostra. */
 function gastoDaCasaNoMes(d) {
@@ -189,7 +172,7 @@ function cabecalhoDaCasa(d, atual, acaoCabecalho = null) {
       cc ? (cc.precos.confirmados + ' com preço') : null, gasto]).filter(Boolean).join(' · ');
   const cab = cabecalho('Casa', resumo); cab.classList.add('casa-cabecalho');
   cab.setAttribute('aria-description', 'O que falta repor e os pedidos a caminho.');
-  const ids = typeof SUBABAS !== 'undefined' ? ['lista', 'pedidos'] : ['falta', 'compras'];
+  const ids = ['lista', 'pedidos'];
   const nav = subsecoes('casa', atual === 'pedidos' ? ids[1] : ids[0], [[ids[0], 'Lista', faltam || 0], [ids[1], 'Pedidos', caminho]]);
   nav.classList.add('casa-nav'); nav.setAttribute('aria-label', 'Telas da Casa');
   return [acaoCabecalho ? el('div', { class: 'casa-cabecalho-linha' }, cab, acaoCabecalho) : cab, nav, null];
@@ -295,7 +278,7 @@ function desenharCasaLista(d, apelido = '') {
       : el('p', { class: 'estado-vazio' }, estoque.length ? 'Nada para repor agora.' : 'Os itens cadastrados aparecem aqui.'),
     aCaminho.length ? el('div', { class: 'casa-pedidos-aviso' }, casaLinha({ nome: quantidade(aCaminho.length, 'pedido a caminho', 'pedidos a caminho'),
       apoio: [...new Set(aCaminho.map((e) => e.lojaNome || nomeLoja(e.loja)))].slice(0, 3).join(', '),
-      acao: atalho(typeof SUBABAS !== 'undefined' ? 'casa/pedidos' : 'casa/compras', 'Pedidos ›', 'btn-link') })) : null);
+      acao: atalho('casa/pedidos', 'Pedidos ›', 'btn-link') })) : null);
   const porNome = el('div', { class: 'casa-lista-nome', 'data-visao': 'nome' }, faltam.length
     ? el('div', { class: 'casa-loja-cartao' }, [...faltam].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((e) => linhaDaListaCasa(e, ctx)))
     : el('p', { class: 'estado-vazio' }, 'Nada para repor agora.'));
