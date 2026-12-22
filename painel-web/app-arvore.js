@@ -462,7 +462,7 @@ function desenharRoboAtividade(d, apelido = '') {
     }
     for (const b of chips.children) b.setAttribute('aria-pressed', String(b.dataset.filtro === filtro));
     rodape.replaceChildren(el('span', {}, total ? 'Mostrando ' + mostrados + ' de ' + quantidade(total, 'evento', 'eventos') : 'Nenhum evento corresponde ao filtro.'),
-      total > mostrados ? el('button', { type: 'button', class: 'link', onclick: () => { limite += 30; rascunhos.set('atividade-limite', String(limite)); aplicar(); } }, 'Ver mais ›') : null);
+      total > mostrados ? el('button', { type: 'button', class: 'link', onclick: () => { limite += 30; rascunhos.set('atividade-limite', String(limite)); aplicar(); } }, 'Ver mais ›') : '');
   };
   chips.append(...FILTROS_ATIVIDADE.map(([k, nome]) => el('button', { type: 'button', 'data-filtro': k, 'data-foco': 'atividade-filtro-' + k, onclick: () => { filtro = k; rascunhos.set('atividade-filtro', k); limite = 30; rascunhos.delete('atividade-limite'); aplicar(); } },
     nome, k === 'precisa' && esperando.length + pendentes.length ? el('small', {}, ' ' + (esperando.length + pendentes.length)) : null)));

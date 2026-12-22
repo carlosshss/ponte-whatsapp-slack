@@ -296,7 +296,7 @@ function cartaoMontarAspirador(x) {
     dobra('asp-plano-opcoes', 'Mudar para esta limpeza', el('div', { class: 'campos aspirador-opcoes-plano' },
       el('label', {}, 'Trocar o pano', pano), el('label', {}, 'Sucção', succao), el('label', {}, 'Água do pano', agua),
       el('label', { class: 'marca' }, base, el('span', {}, 'Voltar à base no fim')))),
-    confirmacaoAspirador('montar'),
+    confirmacaoAspirador('montar') || '', // append nativo escreveria "null"
     el('div', { class: 'asp-rodape-plano' }, el('span', { class: 'suave aspirador-resumo', role: 'status' }, marcados ? resumo : 'Nenhum cômodo marcado.'),
       botaoAspirador(marcados ? 'Limpar ' + marcados + (marcados === 1 ? ' cômodo' : ' cômodos') : 'Limpar cômodos', corpoPlanoAspirador, { mexe: true, classe: 'on', onde: 'montar', detalhe: resumoPlanoAspirador, foco: 'plano' })));
   return s;

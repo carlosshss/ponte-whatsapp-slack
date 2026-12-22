@@ -131,11 +131,12 @@ function idadeDeMs(ms) {
   if (!Number.isFinite(ms) || ms < 0) return 'sem leitura';
   const min = Math.floor(ms / 60000);
   if (min < 1) return 'agora';
-  if (min < 60) return 'há ' + min + ' min';
+  const NB = '\u00a0'; // espaço que não quebra: "há 2 h 09 min" nunca se parte em duas linhas
+  if (min < 60) return 'há' + NB + min + NB + 'min';
   const h = Math.floor(min / 60), resto = min % 60;
-  if (h < 24) return 'há ' + h + ' h' + (resto ? ' ' + doisDigitos(resto) : '');
+  if (h < 24) return 'há' + NB + h + NB + 'h' + (resto ? NB + doisDigitos(resto) + NB + 'min' : '');
   const d = Math.floor(h / 24);
-  return 'há ' + d + ' dia' + (d === 1 ? '' : 's');
+  return 'há' + NB + d + NB + 'dia' + (d === 1 ? '' : 's');
 }
 function idadeDaLeitura(em) {
   const n = Number(em);
