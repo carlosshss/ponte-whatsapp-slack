@@ -109,8 +109,14 @@ function porMes(trs, meses, nomes = {}) {
 
 /**
  * A renda do mês, pela regra do dono: salário e bonificação = Pix dele mesmo vindo da Ailos/Viacredi; VR = Pix dele mesmo vindo do
- * RecargaPay com a mensagem "VR" ou, se o banco não passar a mensagem, no dia 1. Saque de cartão também vem do RecargaPay e NÃO é VR.
+ * RecargaPay com a mensagem "VR" ou, se o banco não passar a mensagem, no dia 1 ou nos dois últimos dias do mês (quando ele cai adiantado, é o VR do mês seguinte).
+ * Saque de cartão também vem do RecargaPay e NÃO é VR.
  */
+/** Nos dois últimos dias do mês, devolve o mês seguinte ("2026-11-30" → "2026-12"); nos outros dias, null. */
+function mesSeguinteSeVespera(dia) {
+  const [a, m, d] = dia.split('-').map(Number), ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate();
+  return d >= ultimo - 1 ? new Date(Date.UTC(a, m, 1)).toISOString().slice(0, 7) : null;
+}
 const ISPB = { ailos: ['82639451', '05463212'], recargapay: ['11275560'] };
 const saquesDoCartao = (trs) => trs.filter((t) => t.contaTipo === 'CREDIT' && /recarga ?pay/.test(norm(t.description))).map((t) => ({ v: Math.abs(Number(t.amount)), em: new Date(t.date).getTime() }));
 /** Entrada vinda dele mesmo: 'salario' (Ailos/Viacredi), 'vr' (RecargaPay) ou null (só trocou de conta). */
@@ -118,7 +124,7 @@ function entradaPropria(x, saques) {
   const t = x.t, pd = t.paymentData || {}, p = pd.payer || {}, banco = String(p.routingNumberISPB || ''), msg = norm(pd.reason), texto = norm(t.description + ' ' + (p.name || ''));
   if (ISPB.ailos.includes(banco) || /\b(ailos|viacredi)\b/.test(texto)) return 'salario';
   const saque = saques.some((s) => Math.abs(s.em - x.em) <= 2 * 86400000 && s.v >= x.v - 0.01 && s.v <= x.v * 1.08);
-  if ((ISPB.recargapay.includes(banco) || /recarga ?pay/.test(texto)) && (/\bvr\b/.test(msg + ' ' + norm(t.description)) || (!msg && diaLocal(t.date).endsWith('-01') && !saque))) return 'vr';
+  if ((ISPB.recargapay.includes(banco) || /recarga ?pay/.test(texto)) && (/\bvr\b/.test(msg + ' ' + norm(t.description)) || (!msg && (diaLocal(t.date).endsWith('-01') || mesSeguinteSeVespera(diaLocal(t.date))) && !saque))) return 'vr';
   return null;
 }
 const doProprio = (x, nomes) => { const pd = x.t.paymentData || {}, d = norm(x.t.description + ' ' + (x.entra ? (pd.payer || {}).name || '' : (pd.receiver || {}).name || '')); return nomes.some((n) => d.includes(n)); };
@@ -127,11 +133,12 @@ function renda(trs, mes, { meus = [], nossos = [] } = {}) {
   const nomes = meus.map(norm).filter((n) => n.length >= 5), r = { mes, salario: [], vr: [] };
   const saques = saquesDoCartao(trs);
   for (const x of classificar(trs, { meus, nossos })) {
-    const t = x.t; if (!x.entra || mesLocal(t.date) !== mes || ['aplicacao', 'fatura', 'estorno'].includes(x.classe)) continue;
+    const t = x.t; if (!x.entra || ['aplicacao', 'fatura', 'estorno'].includes(x.classe)) continue;
     const texto = norm(t.description + ' ' + ((t.paymentData || {}).payer || {}).name);
     if (!nomes.some((n) => texto.includes(n))) continue;
     const item = { id: t.id, data: diaLocal(t.date), valor: x.v };
-    const tipo = entradaPropria(x, saques);
+    const tipo = entradaPropria(x, saques), mesDela = (tipo === 'vr' && mesSeguinteSeVespera(item.data)) || mesLocal(t.date);
+    if (mesDela !== mes) continue;
     if (tipo === 'salario') r.salario.push(item); else if (tipo === 'vr') r.vr.push(item);
   }
   return r;

@@ -263,7 +263,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     corrigirAntigas();
     await lerCartoes();
     let todos;
-    try { todos = await financas.transacoes(Math.max(dias, new Date().getDate() + 2)); } catch (e) { anotarLeitura('extrato', e); salvarEstado(); throw e; } // a falha fica gravada; o último sucesso (validaEm) não rejuvenesce
+    try { todos = await financas.transacoes(Math.max(dias, new Date().getDate() + 5)); } catch (e) { anotarLeitura('extrato', e); salvarEstado(); throw e; } // a falha fica gravada; o último sucesso (validaEm) não rejuvenesce
     const desde = Date.now() - dias * 86400000; // o mês inteiro, para a renda
     const trs = todos.filter((t) => new Date(t.date).getTime() >= desde);
     // 4 vezes por dia olha o mês inteiro: conta marcada à mão com valor previsto passa a ter o valor que saiu do banco

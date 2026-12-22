@@ -4148,6 +4148,11 @@ test('renda: salário da Viacredi e VR do RecargaPay; o resto não entra, e saqu
   assert.equal(so(t('a', '2027-01-03', 800, deMim, '', pd('VR'))), 1); assert.equal(so(t('a', '2027-01-01', 800, deMim, '', pd('aluguel'))), 0); assert.equal(so(t('a', '2027-01-02', 800, deMim, '11275560')), 0);
   assert.equal(so(t('a', '2027-01-01', 862, deMim, '11275560'), [t('c', '2027-01-01', 888.55, 'RecargaPay*FULANO', '', { contaTipo: 'CREDIT', type: 'DEBIT' })]), 0);
   assert.equal(renda([t('a', '2027-01-06', 900, 'Transferência Recebida|OUTRA PESSOA', '', { paymentData: { payer: { name: 'Outra Pessoa', routingNumberISPB: '82639451' } } })], '2027-01', { meus }).salario.length, 0, 'só vale Pix dele mesmo');
+  // caiu na véspera, sem mensagem: é o VR do mês seguinte, e não conta no mês em que caiu
+  const vespera = [t('v', '2026-11-30', 900, deMim, '11275560')], vrDe = (trs, mes) => renda(trs, mes, { meus }).vr.map((x) => [x.valor, x.data]);
+  assert.deepEqual([vrDe(vespera, '2026-12'), vrDe(vespera, '2026-11')], [[[900, '2026-11-30']], []]);
+  assert.deepEqual(vrDe([...vespera, t('c', '2026-11-29', 927, 'RecargaPay*FULANO', '', { contaTipo: 'CREDIT', type: 'DEBIT' })], '2026-12'), [], 'saque de cartão na véspera não é VR');
+  assert.deepEqual(vrDe([t('v', '2026-11-27', 900, deMim, '11275560')], '2026-12'), []);
   // no mês: previsto até cair, depois o real; VR que não caiu até o dia 5 sai da conta
   const l = (n, nome, valor, dia) => ({ id: 'i' + n, n, tipo: 'entrada', nome, valor, data: '2027-01-' + dia, pago: false });
   const estado = { contas: { lanc: [l(1, 'Salario', 7200, '08'), l(2, 'VR', 800, '01')], seq: 2 } }, c = criarContas({ estado, salvarEstado() {} });
