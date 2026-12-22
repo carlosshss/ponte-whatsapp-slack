@@ -16,14 +16,14 @@ const { randomUUID, createHash } = require('node:crypto');
 const horaSp = require('./hora-sp');
 const { montarPainel, problemasDe, conexoesDe, horariosDe, validarHorarios, alvosDe, LOJAS } = require('./leitor-motor');
 
-const LIMITES = { espera: 25000, tentar: 5000, fora: 90000, resposta: 45 * 60000, desistir: 3 * 60000, resumos: 300, avisoVale: 12 * 3600000 };
+const LIMITES = { espera: 25000, tentar: 5000, fora: 90000, religar: 3 * 60000, passoReligar: 60000, resposta: 45 * 60000, desistir: 3 * 60000, resumos: 300, avisoVale: 12 * 3600000 };
 
-function criarLeitorCliente({ base, url = process.env.LEITOR_URL || 'http://127.0.0.1:3992', log = () => {}, agora = Date.now, limites = {}, podeAvisar = () => true }) {
+function criarLeitorCliente({ base, url = process.env.LEITOR_URL || 'http://127.0.0.1:3992', log = () => {}, agora = Date.now, limites = {}, podeAvisar = () => true, religar = null }) {
   const l = { ...LIMITES, ...limites };
   const arqToken = path.join(base, 'leitor', 'token.txt');
   const lerToken = () => { try { return fs.readFileSync(arqToken, 'utf8').trim(); } catch { throw new Error('leitor/token.txt não existe'); } };
   let R = null, A = null, casa = null, laco = null, ligado = false;
-  let versao = '', situacao = { atual: null, progresso: null, fila: [] }, saindo = null, anterior = false, hashDoLeitor = null, falhou = null, cancelarEspera = null;
+  let versao = '', situacao = { atual: null, progresso: null, fila: [] }, saindo = null, anterior = false, hashDoLeitor = null, falhou = null, religado = 0, cancelarEspera = null;
   const esperas = new Map(), alvosAbertos = new Map(), horariosAEnviar = new Map();
 
   async function pedir(rota, corpo, prazo = 8000) {
@@ -160,6 +160,8 @@ function criarLeitorCliente({ base, url = process.env.LEITOR_URL || 'http://127.
       } catch (e) {
         if (!ligado) return;
         if (!falhou) { falhou = { em: agora(), desde: R.visto || agora() }; log('! leitor: não respondeu: ' + e.message); }
+        // reserva do vigia (que cuida dele a cada minuto): fora há mais de 3 minutos, a Ponte também o religa; dois não sobem, a porta é uma só
+        if (religar && agora() - falhou.em >= l.religar && agora() - religado >= l.passoReligar) { religado = agora(); await Promise.resolve().then(religar).catch((x) => log('! leitor: não consegui religar: ' + x.message)); }
         if (agora() - falhou.em > l.desistir) for (const id of [...esperas.keys()]) responder(id, null);
         await new Promise((ok) => { const t = setTimeout(ok, l.tentar); cancelarEspera = () => { clearTimeout(t); ok(); }; });
       }

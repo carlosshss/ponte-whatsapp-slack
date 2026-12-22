@@ -175,3 +175,24 @@ test('chave leitorSeparado: desligada, a Ponte cria o celular dela como sempre; 
   assert.match(fonte, /if \(!leitorCliente && statusEstado\(\)\.gravavel\) appsCelular\.restaurarTela\(\)/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, 'config.exemplo.json'), 'utf8')).leitorSeparado, false);
 });
+
+test('leitor fora por mais tempo que o combinado: a Ponte pede para religar, de tempos em tempos, e para quando ele volta', async () => {
+  const base = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'leitor-religar-'));
+  fs.mkdirSync(path.join(base, 'leitor')); fs.writeFileSync(path.join(base, 'leitor', 'token.txt'), 'x');
+  let vezes = 0;
+  const http = require('node:http').createServer((q, r) => { r.setHeader('content-type', 'application/json'); setTimeout(() => r.end(JSON.stringify({ serie: 's', n: 0, resultados: [], versao: 1 })), 20); });
+  await new Promise((ok) => http.listen(0, '127.0.0.1', ok));
+  const { port } = http.address();
+  await new Promise((ok) => http.close(ok)); // porta livre: ninguém responde ainda
+  const c = criarLeitorCliente({ base, url: 'http://127.0.0.1:' + port, limites: { espera: 50, tentar: 10, religar: 100, passoReligar: 100 },
+    religar: async () => { if (++vezes === 2) await new Promise((ok) => http.listen(port, '127.0.0.1', ok)); } });
+  c.motorDe({ dados: { apps: {}, feitos: {}, horarios: {}, leituras: {} }, salvar() {}, lista: () => [], entregar() {}, contarCompativeis: () => 0, depoisDasFotos: async () => {} });
+  c.iniciar();
+  try {
+    await dormir(60);
+    assert.equal(vezes, 0, 'um reinício rápido dele não conta');
+    await ate(() => vezes === 2, 'religar duas vezes');
+    await dormir(400);
+    assert.equal(vezes, 2, 'voltou a responder: não religa mais');
+  } finally { await c.parar(); http.closeAllConnections(); await new Promise((ok) => http.close(ok)); fs.rmSync(base, { recursive: true, force: true }); }
+});

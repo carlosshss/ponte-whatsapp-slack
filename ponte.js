@@ -2101,7 +2101,8 @@ async function iniciarSlack() {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
   // chave leitorSeparado: quem usa o celular é o processo leitor.js; aqui não se cria nada que toque no adb
-  const leitorCliente = cfg.leitorSeparado === true ? require('./leitor-cliente').criarLeitorCliente({ base: BASE, log, podeAvisar: () => !!avisos?.pronto() }) : null;
+  const leitorTroca = cfg.leitorSeparado === true ? require('./leitor-troca').criarTroca({ base: BASE, log }) : null;
+  const leitorCliente = cfg.leitorSeparado === true ? require('./leitor-cliente').criarLeitorCliente({ base: BASE, log, podeAvisar: () => !!avisos?.pronto(), religar: () => leitorTroca.cuidar() }) : null;
   // fila das fotos de encarte que esperam a IA: índice em disco, para sobreviver a reinício
   const fotosEncarte = leitorCliente ? null : require('./marketplaces/fotos-encarte').criarFotosEncarte({ log, arquivo: path.join(BASE, 'encartes', 'fila-fotos.json'),
     // Jornal/encarte dos mercados são imagens: a foto é lida pela visão da estação de IA (OCR como reserva). Lança quando não leu.
