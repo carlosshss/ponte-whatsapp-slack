@@ -492,3 +492,35 @@ function desenharRoboAtividade(d, apelido = '') {
         lista(d.entregaAvisos.testes.map((i) => el('div', { class: 'item' }, el('p', { class: 'texto-aviso' }, i.texto), el('p', { class: 'suave' }, quandoLeitura(i.em)))))) : null));
 }
 const listaRejeitadas = (rejeitadas) => lista(rejeitadas.map((p) => el('article', { class: 'item' }, el('strong', {}, p.titulo), el('p', { class: 'suave quebra' }, [quemPub(p.quem), p.commit, p.texto].filter(Boolean).join(' · ')))));
+
+function respostaAtendimento(m, registro) {
+  const chave = 'resposta-' + m.apelido, texto = campo(chave, 'textarea', { rows: 3, maxlength: 1000, 'aria-label': 'Sua resposta para ' + m.apelido, placeholder: 'Diga o que a ponte deve fazer' });
+  return el('div', {}, texto, el('div', { class: 'botoes' }, botao('Responder', () => ({ ...registro, acao: 'responder', texto: texto.value.trim() }), { rota: '/api/conversas', classe: 'on', chave: chave + '-enviar', pergunta: 'Enviar essa orientação sobre ' + m.apelido + '? A ponte pode mandar mensagem.' })));
+}
+/** Conteúdo da janela "Atendimentos" de Hoje: o que cada conversa pede e as ações (aprovar, responder, pausar, encerrar). */
+function conteudoAtendimentos(d, id) {
+  const situacoes = { ativa: 'Em andamento', pausada: 'Pausada', decisao: 'Aguardando decisão', limite: 'Aguardando serviço de IA' };
+  const itens = [...(d.conversas || [])].sort((a, b) => (b.id === id) - (a.id === id));
+  if (!itens.length) return el('p', { class: 'empty' }, 'Nenhum atendimento em andamento.');
+  return itens.map((m) => {
+    const registro = { apelido: m.apelido, revisao: m.revisao };
+    const principal = m.situacao === 'pausada' ?
+      botao('Retomar atendimento', { ...registro, acao: 'continuar' }, { rota: '/api/conversas', classe: 'btn-principal',
+        pergunta: 'Retomar o atendimento com ' + m.apelido + '? A ponte pode continuar enviando mensagens nesse atendimento.' }) :
+      botao('Pausar', { ...registro, acao: 'pausar' }, { rota: '/api/conversas', classe: 'btn-secundario' });
+    return el('article', { class: 'atendimento' + (m.id === id ? ' destaque' : '') },
+      el('div', { class: 'linha' }, el('strong', { class: 'nome' }, m.apelido), etiqueta(situacoes[m.situacao] || 'Em andamento', 'neutro')),
+      el('p', { class: 'suave' }, [m.origem, m.ate ? 'Prazo ' + quandoLeitura(m.ate) : ''].filter(Boolean).join(' · ')),
+      m.situacao === 'decisao' ? el('div', {}, el('p', { class: 'quebra' }, m.pergunta || 'Confira o pedido de aprovação no canal do atendimento.'),
+        m.simNao ? el('div', { class: 'acoes-janela' }, botao('Aprovar', { ...registro, acao: 'aprovar' }, { rota: '/api/conversas', classe: 'btn-principal', rotuloLongo: 'Aprovar o pedido de ' + m.apelido, pergunta: 'Aprovar o pedido de ' + m.apelido + '? A ponte segue e pode enviar a mensagem.' }),
+          botao('Recusar', { ...registro, acao: 'recusar' }, { rota: '/api/conversas', classe: 'btn-secundario', rotuloLongo: 'Recusar o pedido de ' + m.apelido, pergunta: 'Recusar o pedido de ' + m.apelido + '?' })) : respostaAtendimento(m, registro)) : null,
+      el('div', { class: 'acoes-janela' }, principal, botao('Encerrar', { ...registro, acao: 'encerrar' }, { rota: '/api/conversas', classe: 'btn-perigo',
+        pergunta: 'Encerrar o atendimento com ' + m.apelido + '?' })));
+  });
+}
+const ETAPAS_PEDIDO = {
+  fila: 'Recebido na fila', rodando: 'Processamento iniciado', interpretacao: 'Interpretação pela IA',
+  acao: 'Ação identificada', entrega: 'Tentativa de entregar o resultado', leitura_banco: 'Consulta ao banco',
+  leitura_documento: 'Leitura do documento', transcricao: 'Transcrição de áudio', autorizacao: 'Confirmação consumida',
+  cancelamento_solicitado: 'Cancelamento solicitado',
+};
