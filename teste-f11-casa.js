@@ -33,6 +33,7 @@ function payload({ totais, orcamento } = {}) {
   return { dia, encomendas: [], maisCompra: [], avisos: [], ...(totais ? { totais } : {}) };
 }
 const TOTAIS = { gastoCasa: 2746.48, mes: { rotulo: 'dezembro de 2026' } };
+const ORCAMENTO = { mes: '2026-12', total: { realizado: 2700, comprometido: 46.48 }, linhas: [] };
 const telas = (d, hash = '#casa/falta') => {
   const app = carregarApp(hash);
   app.definir('globalThis.__f11 = { desenharCasaLista, desenharCasaPedidos }');
@@ -54,7 +55,7 @@ test('f11-3 a) as duas subtelas são funções expostas e abaCasa usa as mesmas'
 });
 
 test('f11-3 b) Lista: cabeçalho com a contagem do servidor e o gasto do totais; sub-abas Lista e Pedidos; sem a linha técnica "Dados da casa lidos"', () => {
-  const d = payload({ totais: TOTAIS });
+  const d = payload({ totais: TOTAIS, orcamento: ORCAMENTO });
   const { desenharCasaLista } = telas(d);
   const tela = desenharCasaLista(d, '');
   const cab = comClasse(tela, 'casa-cabecalho')[0].textContent;
@@ -68,12 +69,32 @@ test('f11-3 b) Lista: cabeçalho com a contagem do servidor e o gasto do totais;
   assert.ok(doTipo(tela, 'button').some((b) => b.textContent === '+ Item'), 'o botão + Item está no cabeçalho');
 });
 
-test('f11-3 c) o gasto da casa vem de totais.gastoCasa; sem totais cai no total conhecido do orçamento; sem nenhum, não aparece', () => {
+test('f11-3 c) o gasto da casa é o total conhecido do orçamento, o mesmo do Dinheiro; sem orçamento válido, não aparece', () => {
   const orcamento = { mes: '2026-12', total: { realizado: 1000, comprometido: 183.43 }, linhas: [] };
   const cabecalho = (d) => comClasse(telas(d).desenharCasaLista(d, ''), 'casa-cabecalho')[0].textContent;
-  assert.match(cabecalho(payload({ totais: { ...TOTAIS, gastoCasa: 555.5 }, orcamento })), /em dezembro: R\$\s555,50/, 'totais manda');
-  assert.match(cabecalho(payload({ orcamento })), /em dezembro: R\$\s1\.183,43/, 'fallback');
+  assert.match(cabecalho(payload({ totais: { ...TOTAIS, gastoCasa: 555.5 }, orcamento })), /em dezembro: R\$\s1\.183,43/, 'o orçamento manda; totais.gastoCasa é só a categoria "casa"');
+  assert.match(cabecalho(payload({ orcamento })), /em dezembro: R\$\s1\.183,43/);
   assert.doesNotMatch(cabecalho(payload()), /gasto da casa/);
+});
+
+test('casa: categoria "casa" zerada não vira gasto zero; Pedidos mostra os R$ 1.615,30 do orçamento no cabeçalho e no cartão', () => {
+  const d = payload({ totais: { ...TOTAIS, gastoCasa: 0 }, orcamento: { mes: '2026-12', total: { realizado: 1500.1, comprometido: 115.2 }, linhas: [] } });
+  const tela = telas(d, '#casa/compras').desenharCasaPedidos(d, '');
+  assert.match(comClasse(tela, 'casa-cabecalho')[0].textContent, /gasto da casa em dezembro: R\$\s1\.615,30/);
+  assert.match(texto(comClasse(tela, 'casa-gasto')), /R\$\s1\.615,30/);
+});
+
+test('casa: orçamento que falhou, ausente ou com mês inválido não mostra valor nenhum (nem zero nem totais.gastoCasa); zero de verdade aparece', () => {
+  const total = { realizado: 1500.1, comprometido: 115.2 };
+  for (const orcamento of [{ falhou: true, motivo: 'sem leitura', mes: '2026-12', total }, undefined, { mes: '', total }, { mes: '2026-13', total }, { mes: '2026-12' }]) {
+    const d = payload({ totais: TOTAIS, orcamento });
+    const { desenharCasaLista, desenharCasaPedidos } = telas(d);
+    const pedidos = desenharCasaPedidos(d, '');
+    for (const tela of [desenharCasaLista(d, ''), pedidos]) assert.doesNotMatch(comClasse(tela, 'casa-cabecalho')[0].textContent, /gasto da casa|R\$/);
+    assert.equal(comClasse(pedidos, 'casa-gasto').length, 0);
+  }
+  const zero = payload({ orcamento: { mes: '2026-12', total: { realizado: 0, comprometido: 0 }, linhas: [] } });
+  assert.match(comClasse(telas(zero).desenharCasaPedidos(zero, ''), 'casa-cabecalho')[0].textContent, /gasto da casa em dezembro: R\$\s0,00/);
 });
 
 test('f11-3 d) Lista por loja: um cartão por loja (maior primeiro), 5 linhas, "Ver os N", Sem preço ainda, cada linha com preço e "Comprei"', () => {
@@ -160,7 +181,7 @@ test('f11-3 h) Lista guarda as telas que saíram do meio: Lotes, Compras recorre
 });
 
 test('f11-3 i) Pedidos: A caminho com selo e "Abrir ›", Links salvos só em aberto com "Comprei", Gasto da casa, Recebidos e Notas fiscais recolhidos', () => {
-  const d = payload({ totais: TOTAIS });
+  const d = payload({ totais: TOTAIS, orcamento: ORCAMENTO });
   const { app, desenharCasaPedidos } = telas(d, '#casa/compras');
   janelaFalsa(app);
   const tela = desenharCasaPedidos(d, '');

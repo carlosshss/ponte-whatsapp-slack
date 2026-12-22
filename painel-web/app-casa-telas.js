@@ -148,13 +148,12 @@ const casaSelo = (texto, tom = 'neutro') => selo(texto, tom);
 const casaLinha = (o) => linhaItem(o);
 const casaJanela = (opcoes) => abrirJanelaDetalhe(opcoes);
 
-/** O gasto da casa no mês: o número único do servidor (totais.gastoCasa); sem ele, o "total conhecido" do orçamento que já existe. Sem nenhum dos dois: não mostra. */
+/** O gasto da casa no mês: o "total conhecido" do orçamento (realizado + comprometido), o mesmo que o Dinheiro mostra. Sem orçamento válido não mostra número nenhum. */
 function gastoDaCasaNoMes(d) {
-  const t = d.totais;
-  if (t && Number.isFinite(t.gastoCasa)) return { valor: t.gastoCasa, mes: String(t.mes?.rotulo || '').split(' ')[0] || null };
-  const o = d.dia?.orcamento;
-  if (!o || o.falhou || !o.total || !/^\d{4}-\d{2}$/.test(o.mes || '')) return null;
-  return { valor: Math.round((Number(o.total.realizado || 0) + Number(o.total.comprometido || 0)) * 100) / 100, mes: nomeMes(o.mes) };
+  const o = d.dia?.orcamento, total = o && !o.falhou ? o.total : null;
+  if (!total || !/^\d{4}-(0[1-9]|1[0-2])$/.test(o.mes || '') || (total.realizado == null && total.comprometido == null)) return null;
+  const valor = Math.round((Number(total.realizado || 0) + Number(total.comprometido || 0)) * 100) / 100;
+  return Number.isFinite(valor) ? { valor, mes: nomeMes(o.mes) } : null;
 }
 const textoGastoDaCasa = (g) => (g ? 'gasto da casa' + (g.mes ? ' em ' + g.mes : '') + ': ' + reais(g.valor) : null);
 
