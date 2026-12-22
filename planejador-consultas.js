@@ -279,6 +279,8 @@ async function planejar(pedido, { anterior = null, temAnterior = false, agora = 
     const v = validarPlanoIa(await ia(entrada, SISTEMA_PLANEJADOR + catalogoParaIa()), { agora, anterior });
     if (!v) return { ...r, motivo: r.motivo + ' (IA sem plano válido)' };
     if (!v.periodo && r.periodo) v.periodo = r.periodo;
+    // Decisão-do-dono (21/12/2026, "Próximos 30 dias"): "contas a pagar" sem período dito é o Falta pagar (30 dias), não "este mês" que a IA costuma supor.
+    if (!r.periodo && v.tipo === 'consultar' && v.fontes.length === 1 && v.fontes[0] === 'contas' && !(anterior && COMPLEMENTO.test(norm(pedido)))) v.periodo = null;
     if (r.atualizar) v.atualizar = true;
     v.filtros = { ...(v.filtros || {}), ...filtrosDoTexto(pedido, v.fontes) }; // o que as regras leram do texto vale mais
     v.ordenacao = r.ordenacao; v.intencao = r.intencao;

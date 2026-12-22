@@ -122,3 +122,29 @@ test('WhatsApp: "contas a pagar", "quanto posso gastar" e a fonte do balcão dã
   const fala = F.textoPodeGastar(s);
   assert.ok(fala.includes(brl(totais.podeGastar.valor)) && fala.includes(brl(totais.podeGastar.saldo)) && fala.includes('até 20/01'), fala);
 });
+
+test('WhatsApp: "contas a pagar" sem período lista TODAS as contas do Falta pagar; com "em dezembro" filtra o mês (f11-0)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: AGORA });
+  const { criarContas } = require('./contas');
+  const PC = require('./planejador-consultas');
+  const estado = estadoFixo();
+  const motor = criarContas({ estado, salvarEstado() {} });
+  const totais = calcularTotais(estado, new Date(AGORA));
+  const fontes = require('./fontes-balcao').criarFontes({ estado, contas: () => motor, agora: () => AGORA });
+  // a IA do planejador "supõe" este mês; sem período dito pelo dono isso não vale
+  const iaMes = async () => JSON.stringify({ tipo: 'consultar', fontes: ['contas'], periodo: 'este mês', motivo: 'contas do mês' });
+  const plano = await PC.planejar('contas a pagar', { agora: AGORA, ia: iaMes });
+  assert.equal(plano.periodo, null, 'sem período explícito, o planejador não impõe "este mês"');
+  const r = await fontes.contas({ periodo: plano.periodo, filtros: plano.filtros || {} });
+  assert.equal(r.faltaPagar.total, totais.faltaPagar.total);
+  assert.equal(r.faltaPagar.quantidade, totais.faltaPagar.quantidade);
+  assert.equal(r.faltaPagar.contas.length, totais.faltaPagar.quantidade, 'todas as contas, não só 3');
+  assert.equal(r.faltaPagar.ate, totais.faltaPagar.ate);
+  assert.equal(r.saldo, undefined, 'nenhum "saldo" do controle de contas misturado com o saldo do banco');
+  // período explícito mantém o filtro de período
+  const pDez = await PC.planejar('contas a pagar em dezembro', { agora: AGORA, ia: iaMes });
+  assert.ok(pDez.periodo && pDez.periodo.de === '2026-12-01' && pDez.periodo.ate === '2026-12-31', JSON.stringify(pDez.periodo));
+  const rDez = await fontes.contas({ periodo: pDez.periodo, filtros: pDez.filtros || {} });
+  assert.deepEqual(rDez.aPagar.map((x) => x.nome), ['Luz']);
+  assert.equal(rDez.faltaPagar, undefined);
+});
