@@ -42,7 +42,7 @@ test('Plano interrompido: "Retomar de onde parou" confirma na tela, diz o que fa
     itens: [{ comodo: 'Quarto', passadas: 2, feitas: 1, situacao: 'interrompido' }, { comodo: 'Sala', passadas: 3, feitas: 0, situacao: 'aguardando' }], faltam: [{ comodo: 'Quarto', passadas: 1 }, { comodo: 'Sala', passadas: 3 }] };
   const app = montar(ok('Falha no robô', 'fault', { falha: 1, falhaTexto: 'roda esquerda suspensa' }), plano);
   let c = app.ctx.cartaoPlanoAspirador(plano);
-  assert.match(texto(c), /Resolva a falha no robô/); assert.match(texto(c), /Faltou/); assert.doesNotMatch(texto(c), /Na fila/);
+  assert.match(texto(c), /Resolva a falha, coloque o robô no chão/); assert.match(texto(c), /Faltou/); assert.doesNotMatch(texto(c), /Na fila/);
   app.definir('globalThis.envios = []; enviarAspirador = c => envios.push(c)');
   clicar(doTipo(c, 'button').find((b) => b.textContent === 'Retomar de onde parou'));
   assert.equal(app.ctx.envios.length, 0, 'primeiro confirma');

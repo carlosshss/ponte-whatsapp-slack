@@ -15,7 +15,7 @@
  *   await robo.estado()          → {ok:true, bateria, estado, estadoTexto, modo, falha, falhaTexto, area, minutos,
  *                                    ajustes:{succao,agua,volume,naoPerturbe,retomar,panoY}, ip, lidoEm}
  *                                   ou {ok:false, motivo:'ocupado'|'offline'|'chave'|'sem-config'|'erro', texto}
- *   await robo.acao(nome, args)  → {ok, texto, estado?}   nome: iniciar | pausar | retomar | parar | base | localizar | ajustar
+ *   await robo.acao(nome, args)  → {ok, texto, estado?}   nome: iniciar | pausar | retomar | parar | base | localizar | limparFalha | ajustar
  *                                   ajustar: {succao:'baixa'|'normal'|'alta', agua:'desligada'|'baixa'|'media'|'alta',
  *                                             volume:0-100, naoPerturbe:bool, retomar:bool, panoY:bool}
  *   robo.comodos()               → [{nome, id, passadas, incluido}]   (do mapa salvo)
@@ -511,7 +511,8 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
   }
   const textoEstado = (d) => { const r = resumirEstado(d); return `${r.estadoTexto}${r.bateria != null ? ` · bateria ${r.bateria}%` : ''}`; };
 
-  function iniciarGeral() {
+  async function iniciarGeral() {
+    await limparFalha(); // o dono mandou limpar: apaga o aviso de uma falha já resolvida
     return comRobo(async (s) => {
         const antes = await s.consultar();
         const st = antes[DP.estado];
@@ -582,6 +583,11 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
         return ok.has(d[DP.estado]) ? { ok: true, texto: `🏠 Robô voltando à base${nota}.`, estado: resumirEstado(d) }
           : { ok: false, texto: `Mandei voltar à base, mas o robô ainda não confirmou (${textoEstado(d)})${nota}.`, estado: resumirEstado(d) };
       });
+    },
+    async limparFalha() {
+      const d = await limparFalha();
+      return d[DP.estado] === 'fault' ? { ok: false, motivo: 'falha', texto: `O aviso voltou: ${textoFalha(d[DP.falha]) || 'falha no robô'}. Confira o robô e tente de novo.`, estado: resumirEstado(d) }
+        : { ok: true, texto: `✅ Robô sem falha (${textoEstado(d).toLowerCase()}).`, estado: resumirEstado(d) };
     },
     async localizar() {
       return comRobo(async (s) => {
@@ -703,6 +709,19 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
         await esperar(job, Math.min(1000, T.enquete));
       }
     }
+  }
+  /** O robô guarda a falha até receber um comando, mesmo já resolvida (visto no Smart 700 em 22/12). Encerrar a tarefa (2:false) apaga o aviso
+   *  sem mover o robô; se o problema continua, a falha volta. Só a pedido do dono. Devolve a última leitura. */
+  function limparFalha() {
+    return comRobo(async (s) => {
+      let d = await s.consultar();
+      if (d[DP.estado] !== 'fault') return d;
+      await s.definir({ [DP.ativo]: false }, { ms: 500 });
+      const limite = Date.now() + T.confirmaAcao;
+      do { await pausa(T.intervalo); try { d = await s.consultar(); } catch (e) { if (e.motivo === 'chave') throw e; } } while (d[DP.estado] === 'fault' && Date.now() < limite);
+      if (d[DP.estado] !== 'fault') { await pausa(T.assentar); d = await s.consultar(); } // confere que não voltou
+      return d;
+    });
   }
   async function falhaConfirmada(job, d, onde) {
     await esperar(job, T.falhaConfirma);
@@ -1113,8 +1132,9 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     let d;
     try { d = await ler(); } catch (e) { return falhou(e); }
     if (rodando()) return { ok: false, motivo: 'plano', texto: 'Já há um plano do aspirador em andamento. Diga *aspirador parar* para cancelar antes.' };
+    if (d[DP.estado] === 'fault' && !op.retomada) { try { d = await limparFalha(); } catch (e) { return falhou(e); } } // o dono confirmou o plano: apaga o aviso antigo
     const st = d[DP.estado];
-    if (st === 'fault') return { ok: false, motivo: 'falha', texto: `O robô informou uma falha${textoFalha(d[DP.falha]) ? ': ' + textoFalha(d[DP.falha]) : ''}. ${op.continuacao ? 'Resolva no robô (ele precisa estar no chão e sair da falha; se não sair, aperte o botão dele) e peça para retomar de novo.' : 'Resolva antes de começar.'}` };
+    if (st === 'fault') return { ok: false, motivo: 'falha', texto: `O robô informou uma falha${textoFalha(d[DP.falha]) ? ': ' + textoFalha(d[DP.falha]) : ''}. ${op.continuacao ? 'Tentei apagar o aviso e ele voltou: confira o robô, coloque ele no chão e peça para retomar de novo.' : 'Resolva antes de começar.'}` };
     // retomada (plano que a ponte interrompeu ao reiniciar): o robô pode estar pausado entre passadas, voltando à base ou
     // terminando o cômodo; o plano pega daí (espera o fim, pausa a volta e segue), sem mandá-lo antes à base
     const retomada = op.retomada === true;
