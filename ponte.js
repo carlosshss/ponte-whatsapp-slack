@@ -1324,7 +1324,14 @@ wa.on('message_create', (msg) => {
 
 wa.on('voto_enquete', (d) => { if (agente) agente.votoNoGrupo(d).catch((e) => log(`! voto no grupo: ${e.message}`)); });
 
+let readyEmAndamento = false;
 wa.on('ready', async () => {
+  // Um 'ready' que chega com o anterior ainda rodando não refaz contatos, leituras e agente (trabalho em dobro).
+  if (readyEmAndamento) return;
+  readyEmAndamento = true;
+  try { await aoFicarPronto(); } finally { readyEmAndamento = false; }
+});
+async function aoFicarPronto() {
   waPronto = true;
   avisoLoginFeito = false;
   lembrarMeuNumero();
@@ -1358,7 +1365,7 @@ wa.on('ready', async () => {
   }
   iniciarChecagemDeSaude();
   log(process.env.PONTE_OCULTA ? 'Ponte funcionando (sem janela). Para desligar: parar.bat (Windows) ou parar.sh (S20).' : 'Ponte funcionando. Deixe esta janela aberta (pode minimizar).');
-});
+}
 
 let avisouVolta = false;
 let checagem = null;

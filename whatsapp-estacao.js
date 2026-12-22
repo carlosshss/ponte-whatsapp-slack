@@ -18,6 +18,12 @@ async function conectarEstacao({ base = __dirname, log = () => {} } = {}) {
   const ouvintes = new Map();
   let infoAtual = { wid: { _serialized: '', user: '' }, pushname: '' };
 
+  // 'ready' só sai quando a estação passa de fora para conectada: a partida (status), o evento 'conectado'
+  // e a conferência de 30 s anunciam o MESMO fato, e o handler da ponte é pesado (refaz contatos e leituras).
+  let prontoEmitido = false;
+  const emitirReady = () => { if (prontoEmitido) return; prontoEmitido = true; fac.disparar('ready'); };
+  const emitirQueda = (motivo) => { prontoEmitido = false; fac.disparar('disconnected', motivo); };
+
   const fac = {
     estacao: true,
     get info() { return infoAtual; },
@@ -39,17 +45,17 @@ async function conectarEstacao({ base = __dirname, log = () => {} } = {}) {
       infoAtual = { wid: { _serialized: conhecido + '@c.us', user: conhecido }, pushname: '' };
       z.aoEvento('mensagem', (d) => fac.disparar('message_create', adaptarMensagem(d.mensagem, z)));
       z.aoEvento('voto', (d) => fac.disparar('voto_enquete', d));
-      z.aoEvento('desconectado', (d) => fac.disparar('disconnected', d.motivo || ''));
+      z.aoEvento('desconectado', (d) => emitirQueda(d.motivo || ''));
       z.aoEvento('qr', (d) => {
         if (d.numero && d.numero !== infoAtual.wid.user) infoAtual = { wid: { _serialized: d.numero + '@c.us', user: d.numero }, pushname: '' };
         fac.disparar('qr', d.qr);
       });
-      z.aoEvento('conectado', (d) => { infoAtual = { wid: { _serialized: (d.numero || '') + '@c.us', user: d.numero || '' }, pushname: '' }; fac.disparar('ready'); });
+      z.aoEvento('conectado', (d) => { infoAtual = { wid: { _serialized: (d.numero || '') + '@c.us', user: d.numero || '' }, pushname: '' }; emitirReady(); });
       z.aoEvento('autenticado', () => fac.disparar('authenticated'));
       z.aoEvento('estado', (d) => fac.disparar('change_state', d.estado));
       z.aoEvento('falha_auth', (d) => fac.disparar('auth_failure', d.motivo || ''));
       z.iniciarEventos();
-      if (st.pronto) fac.disparar('ready');
+      if (st.pronto) emitirReady();
       // rede de segurança: confere o estado na estação e avisa a ponte quando muda
       let ultimo = !!st.pronto;
       setInterval(async () => {
@@ -57,7 +63,7 @@ async function conectarEstacao({ base = __dirname, log = () => {} } = {}) {
           const s = await z.status();
           if (!!s.pronto !== ultimo) {
             ultimo = !!s.pronto;
-            fac.disparar(ultimo ? 'ready' : 'disconnected', ultimo ? '' : 'estação desconectada');
+            if (ultimo) emitirReady(); else emitirQueda('estação desconectada');
           }
         } catch { /* estação fora: o laço de eventos avisa */ }
       }, 30000).unref();
