@@ -154,14 +154,10 @@ function abrirJanelaDetalhe({ titulo, valor = '', apoio = '', corpo = null, acoe
 }
 
 // ---------- as telas de cada aba, na casca nova ----------
-// Casa › Lista = O que falta + Onde comprar; Robô › Atividade = Publicações + Histórico. As funções de cada tela seguem como eram (os testes as chamam direto).
+// Casa › Lista = O que falta + Onde comprar; Robô › Atividade = linha do tempo do Robô (com as Publicações). As funções de cada tela seguem como eram (os testes as chamam direto).
 telas.casa = (d, parte, id, apelido) => {
   const tela = [abaCasa(d, parte, id, apelido)].flat();
   if (parte !== 'falta' || id || !d.dia) return tela;
   return [...tela, ...[abaCasa(d, 'onde-comprar', id, apelido)].flat().slice(3)]; // pula o que se repete: título, sub-abas e aviso
 };
-telas.robo = (d, parte, id, apelido) => {
-  const tela = [abaRobo(d, parte, id, apelido)].flat();
-  if ((APELIDOS_DESTINO.robo[parte] || parte) !== 'historico') return tela;
-  return [...tela.slice(0, 2), ...abaArvore(d).slice(1), ...tela.slice(2)]; // Publicações logo abaixo das sub-abas; o título da Publicações sai
-};
+telas.robo = abaRobo; // Robô: Estado, Atividade (Publicações, Histórico, Tarefas e Avisos) e Ajustes; abaRobo chama desenharRoboEstado/Atividade/Ajustes

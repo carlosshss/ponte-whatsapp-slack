@@ -52,5 +52,9 @@ test('painel: controles gerais não moram mais na seção Preços online', () =>
   const app = require('./painel-web-fonte').lerAppWeb();
   assert.ok(!app.includes("botao('Desligar avisos', { acao: 'avisosDesligar' }), botao('Ligar avisos', { acao: 'avisosLigar' }), botao('Limpar conversa do balcão'"), 'sem controles na Preços online');
   assert.ok(app.includes('function assistenteDaCasa'), 'a central existe');
-  assert.ok(app.includes("['assistente', 'Assistente']"), 'navegação tem a aba');
+  const { carregarApp, doTipo, texto } = require('./painel-dom-fixture');
+  const painel = carregarApp('#robo/assistente');
+  const [, nav, corpo] = painel.ctx.abaRobo({}, ...painel.destinoAtual().slice(1));
+  assert.ok(doTipo(nav, 'a').some(a => texto(a) === 'Ajustes' && a.attrs['aria-current'] === 'page'));
+  assert.ok(doTipo(corpo, 'h3').some(h => texto(h) === 'Assistente'));
 });

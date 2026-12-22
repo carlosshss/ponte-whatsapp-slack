@@ -131,10 +131,10 @@ test('f11-4 j) Agenda: busca e filtro só voltam com mais de 10 compromissos', (
   assert.match(texto(agenda(t, muitos).tela), /Todos os tipos/);
 });
 
-test('f11-4 k) Agenda: o horário de silêncio continua alcançável (recolhido) até o Robô › Ajustes recebê-lo', (t) => {
+test('f11-4 k) Agenda: o horário de silêncio mora só no Robô › Ajustes, sem cópia na Agenda', (t) => {
   const { app } = agenda(t, [lembrete(1)]);
   app.definir('agendaPainel.silencio = { ligado: false, revisao: 1 }');
-  assert.match(texto(app.ctx.abaAgenda('')), /Horário de silêncio/);
+  assert.doesNotMatch(texto(app.ctx.abaAgenda('')), /Horário de silêncio/);
 });
 
 const doc = (i, extra = {}) => ({ id: 'd' + i, n: i, titulo: 'Nota_' + i + '.pdf', tipo: 'leitura', origem: 'leitura-whatsapp', formato: 'application/pdf', data: '2026-12-11T12:00:00Z', nota: 'Lido antes de guardar o arquivo.', resumo: 'Resumo ' + i, ...extra });

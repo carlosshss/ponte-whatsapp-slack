@@ -32,29 +32,31 @@ const dobras = (arvore) => doTipo(arvore, 'details');
 const tituloDaDobra = (d) => d.children[0].textContent;
 const aberta = (d) => d.attrs.open !== undefined;
 
-test('f08 casa a) O que falta: uma linha por item (nome, situação em texto, ação principal) e o texto técnico só no bloco Detalhes', () => {
+test('f08 casa a) Lista: uma linha por item (nome, situação em texto, ação "Comprei") e o texto técnico só na janela do item (f11-3)', () => {
   const { d } = payload();
   const app = carregarApp();
   const tela = app.abaCasa(d, 'falta', '', '');
   assert.deepEqual(rotulos(tela), ['Lista', 'Pedidos']);
   assert.deepEqual(ROTULO_ABA(tela).map((t) => t.replace(/\d+$/, '')), ['Lista']);
-  const linhas = comClasse(tela, 'casa-linha-item');
-  assert.equal(linhas.length, ESTOQUE.length, 'um elemento por item do estoque');
-  const visiveis = linhas.filter((l) => !l.hidden);
-  assert.deepEqual(visiveis.map((l) => comClasse(l, 'casa-linha-topo')[0].children[0].textContent).sort(), ['Leite 1L', 'Sal'], 'filtro padrão: só o que falta repor');
-  for (const l of visiveis) {
-    const topo = comClasse(l, 'casa-linha-topo')[0], acao = comClasse(l, 'casa-linha-acao')[0];
-    assert.match(topo.textContent, /Acabou|Acabando/, 'situação em texto, não só cor');
-    assert.ok(acao && [...doTipo(acao, 'a'), ...doTipo(acao, 'button')].length === 1, 'uma ação principal dentro da ficha');
-    assert.doesNotMatch(topo.textContent + acao.textContent, /Quantidade disponível|Embalagem|mínimo/, 'sem texto técnico na linha');
-    const det = doTipo(l, 'details').find((x) => tituloDaDobra(x) === 'Detalhes');
-    assert.ok(det && !aberta(det), 'Detalhes recolhido');
-    assert.match(det.textContent, /Quantidade disponível/, 'o texto técnico mora dentro de Detalhes');
-    assert.ok(!l.children.filter((c) => c !== det && !doTipo(c, 'details').includes(det)).some((c) => /Quantidade disponível/.test(c.textContent)), 'e em nenhum outro lugar da linha');
+  const tudo = comClasse(tela, 'casa-lista-tudo')[0];
+  const linhas = comClasse(tudo, 'item-linha');
+  assert.equal(linhas.length, ESTOQUE.length, 'um elemento por item do estoque em "Tudo em casa"');
+  const semPreco = comClasse(tela, 'casa-sem-preco')[0];
+  const faltam = comClasse(semPreco, 'item-linha');
+  assert.deepEqual(faltam.map((l) => comClasse(l, 'item-linha-nome')[0].textContent).sort(), ['Leite 1L', 'Sal'], 'a lista por loja traz só o que falta repor');
+  for (const l of faltam) {
+    const acoes = doTipo(comClasse(l, 'item-linha-direita')[0], 'button');
+    assert.deepEqual(acoes.map((b) => b.textContent), ['Comprei'], 'uma ação na linha');
+    assert.doesNotMatch(l.textContent, /Quantidade disponível|Embalagem|mínimo/, 'sem texto técnico na linha');
   }
-  const acaoDe = (nome) => doTipo(comClasse(visiveis.find((l) => comClasse(l, 'casa-linha-topo')[0].children[0].textContent === nome), 'casa-linha-acao')[0], 'a')[0].textContent;
-  assert.equal(acaoDe('Leite 1L'), 'Ver onde comprar', 'item em falta com oferta local');
-  assert.equal(acaoDe('Sal'), 'Ver preços', 'item em falta sem oferta local');
+  // o texto técnico e a ação "Ver onde comprar"/"Ver preços" moram na janela do item
+  app.definir('abrirJanelaDetalhe = (o) => { globalThis.__janela = o; return { fechar() {} }; }');
+  const abrirJanela = (nome) => { clicar(doTipo(faltam.find((l) => comClasse(l, 'item-linha-nome')[0].textContent === nome), 'button').find((b) => b.classList.contains('item-linha-abrir'))); return app.ctx.__janela; };
+  const leite = abrirJanela('Leite 1L'), sal = abrirJanela('Sal');
+  assert.match(texto(leite.corpo), /Quantidade disponível/);
+  assert.deepEqual(doTipo(leite.acoes, 'button').map((b) => b.textContent), ['Comprei'], 'ação principal da janela');
+  assert.ok(doTipo(leite.corpo, 'a').some((a) => a.textContent === 'Ver onde comprar'), 'item em falta com oferta local');
+  assert.ok(doTipo(sal.corpo, 'a').some((a) => a.textContent === 'Ver preços'), 'item em falta sem oferta local');
 });
 
 test('f08 casa b) O que falta: Lotes, Compras recorrentes e Manutenção ficam em blocos recolhidos; "Tudo" mostra o estoque inteiro', () => {
@@ -65,7 +67,9 @@ test('f08 casa b) O que falta: Lotes, Compras recorrentes e Manutenção ficam e
   assert.ok(blocos.every((b) => !aberta(b)), 'recolhidos');
   const app = carregarApp();
   const todos = app.abaCasa(d, 'falta', '', 'estoque');
-  assert.equal(comClasse(todos, 'casa-linha-item').filter((l) => !l.hidden).length, ESTOQUE.length, '#casa/estoque abre o filtro Tudo');
+  const tudo = comClasse(todos, 'casa-lista-tudo')[0];
+  assert.ok(!tudo.hidden && comClasse(todos, 'casa-lojas')[0].hidden, '#casa/estoque abre "Tudo em casa"');
+  assert.equal(comClasse(tudo, 'item-linha').length, ESTOQUE.length, '#casa/estoque abre o filtro Tudo');
   const lotes = carregarApp().abaCasa(d, 'falta', '', 'lotes');
   assert.ok(dobras(lotes).filter((x) => tituloDaDobra(x) === 'Lotes e validade').every(aberta), '#casa/lotes abre o bloco Lotes');
 });
@@ -125,7 +129,7 @@ test('f08 casa e) Compras: entregas no topo; Lista para comprar recolhida, sem o
   const tela = app.abaCasa(d, 'compras', '', '');
   assert.deepEqual(ROTULO_ABA(tela), ['Pedidos']);
   const t = texto(tela);
-  assert.match(t, /Encomendas e entregas/);
+  assert.match(t, /A caminho/);
   const lista = dobras(tela).find((x) => tituloDaDobra(x) === 'Lista para comprar');
   assert.ok(lista, 'bloco "Lista para comprar"');
   assert.ok(!aberta(lista), 'recolhido');
@@ -135,7 +139,7 @@ test('f08 casa e) Compras: entregas no topo; Lista para comprar recolhida, sem o
   assert.doesNotMatch(t, /Liberar anúncios para checkout/);
   assert.doesNotMatch(t, /Preparar revisão/);
   const titulos = dobras(tela).filter((x) => x.classList.contains('casa-bloco')).map(tituloDaDobra);
-  assert.deepEqual(titulos, ['Links dos apps', 'Orçamento da casa', 'Economia das compras', 'Lista para comprar', 'Histórico de compras (notas fiscais)']);
+  assert.deepEqual(titulos, ['Notas fiscais · histórico das compras com nota', 'Todos os links', 'Orçamento da casa', 'Economia das compras', 'Lista para comprar', 'O que cada loja permite']);
   // a função continua no código, só saiu da vista
   assert.match(fonteApp(), /fazer\('Liberar anúncios para checkout', 'autorizar'/);
   assert.match(fonteApp(), /fazer\('Preparar revisão', 'preparar'/);
@@ -151,7 +155,7 @@ test('f08 casa f) #casa/carrinho abre Compras com a Lista para comprar aberta; #
     return dobras(app.abaCasa(d, parte, id, apelido)).filter((x) => aberta(x) && x.classList.contains('casa-bloco')).map(tituloDaDobra);
   };
   assert.deepEqual(abre('#casa/carrinho'), ['Lista para comprar']);
-  assert.deepEqual(abre('#casa/links'), ['Links dos apps']);
+  assert.deepEqual(abre('#casa/links'), ['Todos os links']);
   assert.deepEqual(abre('#casa/orcamento'), ['Orçamento da casa']);
   assert.deepEqual(abre('#casa/gestao'), ['Orçamento da casa']);
   assert.deepEqual(abre('#casa/economia'), ['Economia das compras']);

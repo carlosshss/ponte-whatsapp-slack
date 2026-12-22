@@ -152,8 +152,11 @@ test('f) cabeçalho, resumo e pós-compra mostram o mesmo número de sem status'
   tela.setD(d);
   const resumo = texto(tela.resumoEntregas(d));
   assert.match(resumo, /3 pedidos sem informação de trânsito/);
-  const aba = texto(tela.abaCasa(d, 'compras'));
-  assert.match(aba, /3 pedidos sem status/);
+  const aba = tela.abaCasa(d, 'compras');
+  // f11-3: o cabeçalho antigo ("3 pedidos sem status") virou o selo "Sem rastreio" em cada linha de "A caminho"; o número é o mesmo, 3
+  const linhas = [].concat(aba).flat(3).filter(Boolean).flatMap((n) => (n.nodeType === 1 ? [n, ...n.todos((y) => y.className.split(' ').includes('item-linha'))] : []))
+    .filter((n) => n.className.split(' ').includes('item-linha'));
+  assert.equal(linhas.filter((l) => /Sem rastreio/.test(l.textContent)).length, 3);
   const c = { pedidos, capacidade: [] };
   assert.match(texto(tela.painelPosCompraP3(c)), /3 sem informação de trânsito/);
 });

@@ -141,9 +141,7 @@ function resumoEntregas(d) {
 }
 
 function abaCasa(d, parte, id, apelido) {
-  // f04/UX55: contagem, emFalta e a ação "Definir pacote e quantidade" vêm prontos do backend (x.estoqueInfo, por nome); só se juntam ao item aqui.
-  const x = d.dia || {}, estoque = (x.estoque || []).map((e) => (x.estoqueInfo && x.estoqueInfo[e.nome] ? { ...e, ...x.estoqueInfo[e.nome] } : e)), precos = x.precos || [], cc = contagensDe(x);
-  const local = x.ofertasLocais || { ofertas: [], fontes: [] };
+  const { x, estoque, precos, cc, local } = dadosDaCasa(d);
   const casa = x.contasCasa || null;
   // Três abas (combinado com o dono): Lista e estoque, Ofertas e preços, Compras e entregas.
   // Links antigos continuam abrindo: resumo vira a lista; faturas, bem-estar e assistente moram em outra aba.
@@ -171,15 +169,13 @@ function abaCasa(d, parte, id, apelido) {
   // f08: a Casa tem 3 telas (O que falta, Onde comprar, Compras). As partes antigas abaixo seguem aceitas por quem chama abaCasa direto;
   // no painel, destinoAtual() já traduz cada hash antigo para uma das 3 telas (o nome antigo chega em `apelido`).
   if (['falta', 'onde-comprar', 'compras'].includes(parte) || ((parte === 'carrinho' || parte === 'encomendas') && id)) {
-    // f11-1: as sub-abas da Casa são Lista (O que falta + Onde comprar) e Pedidos (as antigas Compras)
-    const tres = subsecoes('casa', subAbaPublica('casa', parte, id, apelido), [['lista', 'Lista', cc ? cc.emFalta.total : 0], ['pedidos', 'Pedidos']]);
-    tres.classList.add('casa-nav'); tres.setAttribute('aria-label', 'Telas da Casa');
-    const cabecalhoTres = [cab, tres, o[2]];
-    if (parte === 'compras' || id) return [...cabecalhoTres, telaCompras(d, { parte, id, apelido })];
+    // f11-3: Lista e Pedidos são as duas telas da Casa; "onde-comprar" segue como bloco de ofertas e preços (a casca o junta à Lista).
+    if (parte === 'compras' || id) return desenharCasaPedidos(d, apelido, id, parte);
+    if (parte === 'falta') return desenharCasaLista(d, apelido);
+    const cabecalhoTres = cabecalhoDaCasa(d, 'falta');
     if (!d.dia) return [...cabecalhoTres, vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.'),
       el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'bt on', onclick: () => carregar() }, 'Tentar novamente'))];
-    const dadosTela = { estoque, precos, local, cc, apelido };
-    return [...cabecalhoTres, parte === 'falta' ? telaFalta(d, dadosTela) : telaOndeComprar(d, dadosTela)];
+    return [...cabecalhoTres, telaOndeComprar(d, { estoque, precos, local, cc, apelido })];
   }
   if (grupo === 'fora') {
     const para = { faturas: ['dinheiro/contas', 'As contas da casa ficam em Dinheiro › Contas.'], 'bem-estar': ['hoje/bem-estar', 'Água e refeições ficam em Hoje › Bem-estar.'], assistente: ['robo/assistente', 'O assistente do WhatsApp fica em Robô › Assistente.'] }[pagina];
@@ -224,6 +220,17 @@ function abaCasa(d, parte, id, apelido) {
 
 /** Data curta de Brasília: "17/12". */
 const diaMesDe = (ms) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(new Date(ms));
+/** Loja reconhecida e tipo (busca ou link direto) de um link colado; a mesma leitura na lista de links e na janela "Salvar um link" (f11-3). */
+function reconhecerLinkDeLoja(u) {
+  let loja = null, busca = false;
+  try {
+    const x = new URL(u);
+    const h = x.hostname.toLowerCase();
+    loja = /(^|\.)amazon\.com\.br$|(^|\.)amzn\.to$|^a\.co$/.test(h) ? 'Amazon' : /(^|\.)mercadolivre\.com(\.br)?$/.test(h) ? 'Mercado Livre' : /(^|\.)shopee\.com\.br$/.test(h) ? 'Shopee' : null;
+    busca = /\/s\?|[?&](?:k|keyword|q)=|lista\.mercadolivre|\/search\b/i.test(u);
+  } catch { /* link inválido */ }
+  return { loja, busca };
+}
 /**
  * Links para comprar (pedido do dono, 17/12/2026): a Ponte não põe nada no carrinho das lojas;
  * ela guarda aqui o link do que ele pediu. Comprei e Descartar só marcam (não mexem em estoque nem gasto).
@@ -263,13 +270,7 @@ function linksParaComprar(links = []) {
   const analisarLink = () => {
     const u = String(link.value || '').trim();
     if (!u) { avisoLink.textContent = 'Cole um link da Amazon, do Mercado Livre ou da Shopee para ver a loja reconhecida, o tipo de link e o contexto.'; return; }
-    let loja = null, busca = false;
-    try {
-      const x = new URL(u);
-      const h = x.hostname.toLowerCase();
-      loja = /(^|\.)amazon\.com\.br$|(^|\.)amzn\.to$|^a\.co$/.test(h) ? 'Amazon' : /(^|\.)mercadolivre\.com(\.br)?$/.test(h) ? 'Mercado Livre' : /(^|\.)shopee\.com\.br$/.test(h) ? 'Shopee' : null;
-      busca = /\/s\?|[?&](?:k|keyword|q)=|lista\.mercadolivre|\/search\b/i.test(u);
-    } catch { /* link inválido */ }
+    const { loja, busca } = reconhecerLinkDeLoja(u);
     if (!loja) avisoLink.textContent = 'Loja não reconhecida. Use um link da Amazon, do Mercado Livre ou da Shopee.';
     else avisoLink.textContent = 'Link com loja reconhecida: ' + loja + ' · ' + (busca ? 'link de busca (não garante o anúncio específico)' : 'link direto') + ' · tipo e contexto serão guardados junto.';
   };

@@ -597,6 +597,32 @@ function resultadoPesquisaApps(r, loja = new Map()) {
     el('p', { class: 'suave' }, 'Links válidos ficam salvos em Casa › Links para comprar.'));
 }
 
+/** O que cada loja permite: o que a Ponte faz e o que fica com você, por loja. Mora em Robô › Ajustes e na janela de Pedidos (f11-3). */
+function capacidadesDasLojas(c) {
+  const lojas = c.capacidade || [];
+  const valorDe = (l, nome) => { const m = (l.matriz || []).find((x) => x.nome === nome); return m ? textoSimples(String(m.estado || '').replace(new RegExp('^\\s*' + String(nome).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:\\s*', 'i'), '')) : ''; };
+  const etapas = [...new Set(lojas.flatMap((l) => (l.matriz || []).map((m) => m.nome)))];
+  const comuns = etapas.filter((nome) => lojas.every((l) => valorDe(l, nome) === valorDe(lojas[0], nome)));
+  const diferentes = etapas.filter((nome) => !comuns.includes(nome));
+  const fazDe = (l, nomes) => (l.matriz || []).filter((m) => nomes.includes(m.nome) && !/^(?:Você|No site|No app)/i.test(String(m.estado || '')));
+  const voceDe = (l, nomes) => (l.matriz || []).filter((m) => nomes.includes(m.nome) && /^(?:Você|No site|No app)/i.test(String(m.estado || '')));
+  const listaCurta = (itens) => el('ul', { class: 'casa-fontes' }, itens.map((m) => el('li', {}, m.nome + ': ' + textoSimples(String(m.estado || '')))));
+  return dobra('compras-capacidades', 'O que cada loja permite',
+    el('p', { class: 'suave' }, 'Regras comuns a todas as lojas e diferenças reais; o que depende de você ou do app fica escrito, sem prometer automação nem carrinho externo.'),
+    lojas.some((l) => l.verificacao) ? lista(lojas.filter((l) => l.verificacao).map((l) => el('article', { class: 'item' },
+      el('strong', {}, l.nome), el('p', { class: 'suave' }, 'Login na loja: ' + textoSimples(String(l.verificacao.estado || '').replaceAll('_', ' ')) + (l.verificacao.verificadoEm ? ' · conferido ' + quandoLeitura(l.verificacao.verificadoEm) : ''))))) : null,
+    comuns.length ? el('div', { class: 'item' }, el('strong', {}, 'Comum a todas:'),
+      el('div', { class: 'casa-capacidade-listas' },
+        el('div', {}, el('h4', {}, 'A Ponte faz'), listaCurta(fazDe(lojas[0], comuns))),
+        el('div', {}, el('h4', {}, 'Você faz no aplicativo'), listaCurta(voceDe(lojas[0], comuns))))) : null,
+    diferentes.length ? el('div', { class: 'casa-matriz-rolagem' }, el('div', { class: 'casa-matriz casa-capacidades' },
+      el('p', { class: 'suave' }, 'Diferenças por loja:'),
+      lojas.map((l) => el('article', { class: 'item casa-capacidade-loja' },
+        el('strong', {}, l.nome),
+        el('div', { class: 'casa-capacidade-listas' },
+          el('div', {}, el('h4', {}, 'A Ponte faz'), listaCurta(fazDe(l, diferentes))),
+          el('div', {}, el('h4', {}, 'Você faz no aplicativo'), listaCurta(voceDe(l, diferentes)))))))) : null);
+}
 /** `parte`: '' = tudo (como antes); 'lista' = tudo menos "Comparar lojas"; 'comparar' = só "Comparar lojas" (f08: ele mora em Onde comprar). */
 function abaCarrinho(id, parte = '') {
   const { dados: c, erro } = painelCompras.id === id ? painelCompras : {};
@@ -681,31 +707,7 @@ function abaCarrinho(id, parte = '') {
     c.siteDasLojas ? carrinhosExternos(c) : null,
     c.siteDasLojas ? painelCestasP3(c) : null,
     painelPosCompraP3(c),
-    (() => {
-      const lojas = c.capacidade || [];
-      const valorDe = (l, nome) => { const m = (l.matriz || []).find((x) => x.nome === nome); return m ? textoSimples(String(m.estado || '').replace(new RegExp('^\\s*' + String(nome).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:\\s*', 'i'), '')) : ''; };
-      const etapas = [...new Set(lojas.flatMap((l) => (l.matriz || []).map((m) => m.nome)))];
-      const comuns = etapas.filter((nome) => lojas.every((l) => valorDe(l, nome) === valorDe(lojas[0], nome)));
-      const diferentes = etapas.filter((nome) => !comuns.includes(nome));
-      const fazDe = (l, nomes) => (l.matriz || []).filter((m) => nomes.includes(m.nome) && !/^(?:Você|No site|No app)/i.test(String(m.estado || '')));
-      const voceDe = (l, nomes) => (l.matriz || []).filter((m) => nomes.includes(m.nome) && /^(?:Você|No site|No app)/i.test(String(m.estado || '')));
-      const listaCurta = (itens) => el('ul', { class: 'casa-fontes' }, itens.map((m) => el('li', {}, m.nome + ': ' + textoSimples(String(m.estado || '')))));
-      return dobra('compras-capacidades', 'O que cada loja permite',
-        el('p', { class: 'suave' }, 'Regras comuns a todas as lojas e diferenças reais; o que depende de você ou do app fica escrito, sem prometer automação nem carrinho externo.'),
-        lojas.some((l) => l.verificacao) ? lista(lojas.filter((l) => l.verificacao).map((l) => el('article', { class: 'item' },
-          el('strong', {}, l.nome), el('p', { class: 'suave' }, 'Login na loja: ' + textoSimples(String(l.verificacao.estado || '').replaceAll('_', ' ')) + (l.verificacao.verificadoEm ? ' · conferido ' + quandoLeitura(l.verificacao.verificadoEm) : ''))))) : null,
-        comuns.length ? el('div', { class: 'item' }, el('strong', {}, 'Comum a todas:'),
-          el('div', { class: 'casa-capacidade-listas' },
-            el('div', {}, el('h4', {}, 'A Ponte faz'), listaCurta(fazDe(lojas[0], comuns))),
-            el('div', {}, el('h4', {}, 'Você faz no aplicativo'), listaCurta(voceDe(lojas[0], comuns))))) : null,
-        diferentes.length ? el('div', { class: 'casa-matriz-rolagem' }, el('div', { class: 'casa-matriz casa-capacidades' },
-          el('p', { class: 'suave' }, 'Diferenças por loja:'),
-          lojas.map((l) => el('article', { class: 'item casa-capacidade-loja' },
-            el('strong', {}, l.nome),
-            el('div', { class: 'casa-capacidade-listas' },
-              el('div', {}, el('h4', {}, 'A Ponte faz'), listaCurta(fazDe(l, diferentes))),
-              el('div', {}, el('h4', {}, 'Você faz no aplicativo'), listaCurta(voceDe(l, diferentes)))))))) : null);
-    })(),
+    parte === 'lista' ? null : capacidadesDasLojas(c),
     secao('pesquisar-lojas', 'Comparar lojas',
       el('p', { class: 'suave' }, 'A mesma busca e a mesma medida para as três lojas; cada loja mostra seu estado (compatível, sem resultado, falhou ou pendente), preço, unidade, tamanho, link e data.'),
       el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); rascunhos.set('compras-busca', q.value); buscarCompras(q.value, !c.siteDasLojas); } },

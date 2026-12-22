@@ -3,6 +3,65 @@
 let buscaAtual = null, logo = null, ultimaLeitura = null, leituraCompletaEm = 0, falhaLeitura = false, registro = null;
 let consultaEmVoo = '', repetirLeitura = false, leituraParcial = null;
 let telaAtual = '';
+
+// ---------- Estados comuns (f11-6): componentes reutilizáveis pelas outras abas ----------
+// estadoCarregando({titulo, linhas})            bloco com linhas cinza, já na altura certa (no lugar de "Consultando registros…")
+// estadoVazio(texto, {ok, acao})                uma frase que diz o que significa e, se houver, o que fazer
+// seloNaoAtualizou({em, aoTentar})              selo âmbar ao lado de "Atualizado às": "▲ não atualizou às 18:10" + "Tentar de novo"
+// avisoFonteComProblema({texto, rotulo, destino}) linha âmbar dentro do bloco que depende da fonte, com link "Ver no Robô ›"
+// faixaSemConexao({desde, dadosDe, aoTentar})   faixa vermelha; apaga os botões que mudam dados (classe sem-conexao no body)
+// removerSemConexao()                           tira a faixa e liga os botões de novo
+// confirmacaoAcao({id, titulo, texto, rotulo, perigo, aoConfirmar, aoCancelar, foco})  "Apagar a conta X?" com o botão dizendo o que faz
+// avisarFeito(texto, aoDesfazer)                aviso curto "✓ texto" com "Desfazer" por alguns segundos
+// horaCurta(em) / diaCurto(em)                  "18:05" e "hoje" / "ontem" / "20/12"
+const horaCurta = (em) => { if (!em) return ''; const n = Number(em), d = new Date(Number.isFinite(n) && n > 0 ? n : em); return Number.isFinite(d.getTime()) ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''; };
+function diaCurto(em) {
+  if (!em) return '';
+  const n = Number(em), d = new Date(Number.isFinite(n) && n > 0 ? n : em);
+  if (!Number.isFinite(d.getTime())) return '';
+  const dia = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), dif = Math.round((dia(new Date()) - dia(d)) / 86400000);
+  return dif === 0 ? 'hoje' : dif === 1 ? 'ontem' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+}
+function estadoCarregando({ titulo = '', linhas = 3 } = {}) {
+  const linha = () => el('div', { class: 'esq-linha' }, el('span', { class: 'esqueleto esq-icone' }),
+    el('div', { class: 'esq-textos' }, el('span', { class: 'esqueleto', style: 'width:62%' }), el('span', { class: 'esqueleto', style: 'width:36%' })), el('span', { class: 'esqueleto esq-valor' }));
+  return el('section', { class: 'cartao estado-carregando', role: 'status', 'aria-busy': 'true', 'aria-label': titulo ? 'Carregando ' + titulo : 'Carregando' },
+    titulo ? el('div', { class: 'linha esq-cabeca' }, el('h2', {}, titulo), el('span', { class: 'esqueleto esq-valor' })) : null,
+    Array.from({ length: linhas }, linha));
+}
+function estadoVazio(texto, { ok = false, acao = null } = {}) {
+  return el('div', { class: 'estado-vazio', role: 'status' }, ok ? el('span', { class: 'estado-vazio-ok', 'aria-hidden': 'true' }, '✓') : null, el('span', {}, texto), acao);
+}
+function seloNaoAtualizou({ em, aoTentar = null } = {}) {
+  const h = horaCurta(em);
+  return el('span', { class: 'estado-nao-atualizou', role: 'status' }, el('span', { class: 'selo-aviso' }, '▲ não atualizou' + (h ? ' às ' + h : '')),
+    aoTentar ? el('button', { type: 'button', class: 'link-botao', onclick: aoTentar }, 'Tentar de novo') : null);
+}
+function avisoFonteComProblema({ texto, rotulo = 'Ver no Robô', destino = 'robo' } = {}) {
+  return el('div', { class: 'estado-fonte', role: 'status' }, el('span', {}, '▲ ' + texto), destino ? atalho(destino, rotulo + ' ›', 'link-botao') : null);
+}
+function faixaSemConexao({ desde, dadosDe, aoTentar = null } = {}) {
+  document.body.classList.add('sem-conexao');
+  const d = horaCurta(desde), l = horaCurta(dadosDe);
+  return el('div', { class: 'estado-sem-conexao', role: 'alert' }, el('span', {}, '● Sem conexão' + (d ? ' desde ' + d : '') + (l ? ' — mostrando os dados das ' + l : '')),
+    aoTentar ? el('button', { type: 'button', class: 'link-botao', onclick: aoTentar }, 'Tentar agora') : null);
+}
+const removerSemConexao = () => document.body.classList.remove('sem-conexao');
+/** Confirmação só para o que apaga ou mexe no robô. O botão diz o que faz ("Apagar", "Reiniciar"), nunca só "Ok". */
+function confirmacaoAcao({ id = 'confirma', titulo, texto = '', rotulo, perigo = false, aoConfirmar, aoCancelar, foco = 'confirmar', desabilitado = false } = {}) {
+  return el('div', { class: 'estado-confirma' + (perigo ? ' perigo' : ''), role: 'alertdialog', 'aria-labelledby': id + '-t' },
+    el('h3', { id: id + '-t', class: 'nome' }, titulo), texto ? el('p', { class: 'suave' }, texto) : null,
+    el('div', { class: 'botoes' },
+      el('button', { type: 'button', 'data-foco': foco + '-cancelar', onclick: aoCancelar }, 'Cancelar'),
+      el('button', { type: 'button', class: perigo ? 'perigo' : 'on', 'data-acao': true, 'aria-disabled': String(desabilitado), 'data-foco': foco, onclick: aoConfirmar }, rotulo)));
+}
+function avisarFeito(texto, aoDesfazer = null, ms = 6000) {
+  clearTimeout(sumir);
+  recado.className = 'ver feito';
+  recado.replaceChildren(el('span', { class: 'feito-marca', 'aria-hidden': 'true' }, '✓'), el('span', { class: 'feito-texto' }, texto),
+    aoDesfazer ? el('button', { type: 'button', class: 'link-botao', onclick: () => { clearTimeout(sumir); recado.className = ''; recado.textContent = ''; aoDesfazer(); } }, 'Desfazer') : null);
+  sumir = setTimeout(() => { recado.className = ''; recado.textContent = ''; }, ms);
+}
 // ---------- Aspirador: o mesmo robô dos comandos "aspirador ..." do WhatsApp (robo-aspirador.js) ----------
 // O estado só é lido do robô ao abrir a aba e no botão "Ler estado agora" (o robô aceita uma conexão por vez e o programa
 // do notebook pode estar usando). O andamento do plano vem da ponte, sem falar com o robô. Nada é repetido sozinho.
@@ -30,7 +89,7 @@ function carregarAspirador() {
   }).catch((e) => {
     if (csrf !== token) return;
     if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
-    else aspiradorPainel = { ...aspiradorPainel, erro: e.status ? e.message : 'A conexão caiu.' };
+    else aspiradorPainel = { ...aspiradorPainel, falhouEm: Date.now(), erro: e.status ? e.message : 'A conexão caiu.' };
   }).finally(() => {
     if (requisicaoAspirador === requisicao) requisicaoAspirador = null;
     if (csrf === token) desenharAspirador();
@@ -61,7 +120,7 @@ async function lerEstadoAspirador() {
   }
 }
 async function enviarAspirador(corpo, espera = 'Falando com o robô…') {
-  if (emAcao || !csrf) return;
+  if (emAcao || !csrf || document.body.classList.contains('sem-conexao')) return;
   const token = csrf;
   confirmaAspirador = null;
   aoProcessar(true);
@@ -71,11 +130,13 @@ async function enviarAspirador(corpo, espera = 'Falando com o robô…') {
     await buscaAtual;
     const r = await api('/api/aspirador', corpo, 60000);
     if (csrf !== token) return;
-    avisar(r.texto || 'Feito.');
+    avisarFeito(r.texto || 'Feito.');
+    aspiradorPainel = { ...aspiradorPainel, ocupado: false };
     if (aspiradorPainel.dados) aspiradorPainel = { ...aspiradorPainel, dados: { ...aspiradorPainel.dados, estado: r.estado ?? aspiradorPainel.dados.estado, plano: r.plano } };
   } catch (e) {
     if (csrf !== token) return;
     if (e.status === 401) { abrirLogin('Sua sessão expirou. Entre para continuar.'); return; }
+    if (e.status === 409 && /ocupad|notebook/i.test(e.message)) aspiradorPainel = { ...aspiradorPainel, ocupado: true };
     avisar(e.status ? e.message : 'A conexão caiu. Confira o estado do robô antes de repetir.', true);
   } finally {
     aoProcessar(false);
@@ -107,7 +168,7 @@ function botaoAspirador(rotulo, corpo, { mexe = false, pergunta = '', onde = 'co
     const c = typeof corpo === 'function' ? corpo() : corpo;
     if (!c) return;
     if (!mexe && !pergunta) { enviarAspirador(c); return; }
-    confirmaAspirador = { corpo: c, texto: pergunta || ASP_MEXE, detalhe: detalhe ? detalhe(c) : '', onde, mexe };
+    confirmaAspirador = { corpo: c, texto: pergunta || ASP_MEXE, detalhe: detalhe ? detalhe(c) : '', onde, mexe, rotulo };
     desenharAspirador();
     const sim = document.querySelector('[data-foco="asp-confirmar"]');
     if (sim) { sim.focus({ preventScroll: true }); sim.scrollIntoView({ block: 'nearest' }); }
@@ -116,41 +177,74 @@ function botaoAspirador(rotulo, corpo, { mexe = false, pergunta = '', onde = 'co
 function confirmacaoAspirador(onde) {
   const c = confirmaAspirador;
   if (!c || c.onde !== onde) return null;
-  return el('div', { class: 'aspirador-confirma', role: 'alertdialog', 'aria-labelledby': 'asp-confirma-t' },
-    el('p', { id: 'asp-confirma-t', class: 'nome' }, c.texto), c.detalhe ? el('p', { class: 'suave' }, c.detalhe) : null,
-    el('div', { class: 'botoes' },
-      el('button', { type: 'button', class: 'on', 'data-acao': true, 'aria-disabled': String(emAcao), 'data-foco': 'asp-confirmar',
-        onclick: () => { if (!emAcao) enviarAspirador(c.mexe ? { ...c.corpo, confirmado: true } : c.corpo); } }, 'Confirmar'),
-      el('button', { type: 'button', 'data-foco': 'asp-desistir', onclick: () => { confirmaAspirador = null; desenharAspirador(); } }, 'Cancelar')));
+  return confirmacaoAcao({ id: 'asp-confirma', titulo: c.texto, texto: c.detalhe, perigo: ['parar', 'cancelar'].includes(c.corpo.acao), rotulo: c.rotulo || 'Confirmar', foco: 'asp-confirmar', desabilitado: emAcao,
+    aoConfirmar: () => { if (!emAcao) enviarAspirador(c.mexe ? { ...c.corpo, confirmado: true } : c.corpo); },
+    aoCancelar: () => { confirmaAspirador = null; desenharAspirador(); } });
+}
+// Fase do robô, para mostrar só os comandos que valem agora.
+function faseAspirador(x) {
+  const e = x.estado, ativo = planoAtivo(x.plano);
+  if (!e?.ok) return ativo ? 'limpando' : 'desconhecida';
+  const t = String(e.estado || '').toLowerCase(), txt = String(e.estadoTexto || '');
+  if (/pause/.test(t) || /^Pausado/.test(txt)) return 'pausada';
+  if (/to_charge|goto_charge/.test(t) || /^Voltando/.test(txt)) return 'voltando';
+  if (/fault/.test(t) || /^Falha/.test(txt)) return 'falha';
+  if (/clean|smart|wall|zone|part|select|spiral/.test(t) || /^(Limpando|Limpeza|Seguindo)/.test(txt)) return 'limpando';
+  if (/charg|dock|standby|sleep/.test(t) || /base|espera|repouso/i.test(txt)) return 'base';
+  return ativo ? 'limpando' : 'desconhecida';
+}
+const ASP_COMANDOS = { base: ['iniciar', 'localizar'], limpando: ['pausar', 'base'], pausada: ['retomar', 'parar'], voltando: ['parar', 'localizar'], falha: ['localizar', 'base'], desconhecida: ['iniciar', 'localizar'] };
+function botoesComandosAspirador(x) {
+  const ativo = planoAtivo(x.plano), fase = faseAspirador(x);
+  const todos = {
+    iniciar: () => botaoAspirador('Limpar a casa toda', { acao: 'iniciar' }, { mexe: true, classe: 'on', detalhe: () => 'Limpeza geral, sem plano por cômodo.' }),
+    pausar: () => botaoAspirador('Pausar', { acao: 'pausar' }),
+    retomar: () => botaoAspirador('Retomar', { acao: 'retomar' }, { mexe: true, classe: 'on', detalhe: () => 'O robô volta a limpar de onde pausou.' }),
+    parar: () => botaoAspirador(ativo ? 'Parar (cancela o plano)' : 'Parar', { acao: 'parar' }, { pergunta: ativo ? 'Cancelar o plano e parar o robô?' : 'Parar a limpeza?' }),
+    base: () => botaoAspirador('Voltar à base', { acao: 'base' }, { mexe: true, detalhe: () => ativo ? 'O plano em andamento será cancelado.' : 'O robô vai para a base carregar.' }),
+    localizar: () => botaoAspirador('Localizar', { acao: 'localizar' }, { mexe: true, detalhe: () => 'O robô fala ou apita para você achar onde ele está.' }),
+  };
+  return ASP_COMANDOS[fase].filter((k) => !(ativo && k === 'iniciar')).map((k) => todos[k]());
 }
 function cartaoEstadoAspirador(x) {
   const a = aspiradorPainel, e = x.estado;
-  const par = (nome, valor, classe = '') => el('div', {}, el('dt', {}, nome), el('dd', { class: classe }, valor));
-  const corpo = [];
-  if (!e) corpo.push(vazio(a.lendoEstado ? 'Lendo o robô…' : 'Ainda não li o robô.'));
-  else if (!e.ok) corpo.push(el('p', { class: 'destaque', role: 'status' }, ASP_FALHA[e.motivo] || ASP_FALHA.erro), e.texto ? el('p', { class: 'suave' }, e.texto) : null);
-  else corpo.push(
-    el('div', { class: 'aspirador-bateria' }, el('strong', { class: 'g' }, e.bateria != null ? e.bateria + '%' : '?'), el('span', { class: 'suave' }, 'de bateria'),
-      e.bateria != null ? el('meter', { min: 0, max: 100, low: 21, high: 60, optimum: 100, value: e.bateria, 'aria-label': 'Bateria do robô' }) : null),
-    el('dl', { class: 'aspirador-dados' }, par('Estado', e.estadoTexto), par('Modo', ASP_MODOS[e.modo] || e.modo || '—'),
-      par('Erro', e.falha ? (e.falhaTexto || 'código ' + e.falha) : 'Nenhum', e.falha ? 'erro' : ''),
-      e.area != null || e.minutos != null ? par('Última limpeza', (e.area ?? '?') + ' m² em ' + (e.minutos ?? '?') + ' min') : null));
-  return el('section', { class: 'cartao aspirador-estado ordem-1', 'aria-labelledby': 'asp-estado-t' },
-    el('div', { class: 'linha aspirador-cabeca' }, el('h2', { id: 'asp-estado-t' }, 'Estado'),
-      el('div', { class: 'botoes' }, el('button', { type: 'button', 'data-acao': true, 'aria-disabled': String(emAcao || a.lendoEstado), 'data-foco': 'asp-ler',
-      onclick: () => { if (!emAcao && !aspiradorPainel.lendoEstado) lerEstadoAspirador(); } }, a.lendoEstado ? 'Lendo o robô…' : 'Ler estado agora'))),
-    ...corpo,
-    e?.lidoEm ? el('span', { class: 'suave aspirador-leitura' }, 'lido ' + idadeDaLeitura(e.lidoEm)) : null);
+  const lerBotao = el('button', { type: 'button', class: 'leve', 'data-acao': true, 'aria-disabled': String(emAcao || a.lendoEstado), 'data-foco': 'asp-ler',
+    onclick: () => { if (!emAcao && !aspiradorPainel.lendoEstado) lerEstadoAspirador(); } }, a.lendoEstado ? 'Lendo o robô…' : 'Ler estado agora');
+  const cab = (titulo, selo) => el('div', { class: 'linha aspirador-cabeca' }, el('h2', { id: 'asp-estado-t' }, titulo), selo || null);
+  let corpo;
+  if (!e) corpo = [cab('Aspirador'), estadoVazio(a.lendoEstado ? 'Lendo o robô…' : 'Ainda não li o robô.')];
+  else if (!e.ok) corpo = [cab('Sem leitura do robô'), el('p', { class: 'destaque', role: 'status' }, ASP_FALHA[e.motivo] || ASP_FALHA.erro), e.texto ? el('p', { class: 'suave' }, e.texto) : null];
+  else {
+    // Um plano anterior pode não corresponder à limpeza indicada pelo robô.
+    const fim = e.ultimaLimpezaEm ? diaCurto(e.ultimaLimpezaEm) : '';
+    const medidas = e.area != null || e.minutos != null ? (e.area ?? '?') + ' m² em ' + (e.minutos ?? '?') + ' min' : '';
+    const limpando = ['limpando', 'pausada'].includes(faseAspirador(x));
+    const tom = e.bateria == null ? 'neutro' : e.bateria <= 20 ? 'atencao' : 'bom';
+    corpo = [cab(e.estadoTexto || 'Estado do robô', e.bateria != null ? etiqueta(e.bateria + '%', tom) : null),
+      e.falha ? el('p', { class: 'asp-falha', role: 'status' }, e.falhaTexto || 'O robô relatou um problema.') : null,
+      medidas ? el('div', { class: 'asp-ultima' }, el('div', {}, limpando ? 'Nesta limpeza' : 'Última limpeza'), el('div', { class: 'suave' }, [limpando ? null : fim, medidas].filter(Boolean).join(' · '))) : null];
+  }
+  return el('div', { class: 'asp-estado-leitura' }, ...corpo,
+    el('div', { class: 'asp-leitura' }, e?.lidoEm ? el('span', { class: 'suave aspirador-leitura' }, 'lido às ' + horaCurta(e.lidoEm)) : null, lerBotao));
+}
+function cartaoControleAspirador(x) {
+  const a = aspiradorPainel, e = x.estado;
+  return el('section', { class: 'cartao asp-cartao aspirador-estado asp-estado', 'aria-labelledby': 'asp-estado-t' }, cartaoEstadoAspirador(x),
+    aspiradorPainel.acao ? el('p', { class: 'suave', role: 'status' }, aspiradorPainel.acao) : null,
+    el('div', { class: 'botoes asp-comandos' }, botoesComandosAspirador(x)),
+    confirmacaoAspirador('controles'),
+    faseAspirador(x) === 'base' && e?.ok ? el('p', { class: 'asp-nota' }, 'Pausar, Retomar e Voltar à base aparecem quando ele estiver limpando.') : null,
+    a.ocupado || e?.motivo === 'ocupado' ? el('p', { class: 'asp-nota', role: 'status' }, 'O robô aceita uma conexão por vez: se o programa do notebook estiver aberto, a resposta é "ocupado". Nenhum comando é repetido sozinho.') : null);
 }
 function cartaoPlanoAspirador(p) {
   const [rotulo, tom] = ASP_SITUACAO[p.situacao] || [p.situacao, 'neutro'];
   const ativo = planoAtivo(p), feitos = p.itens.filter((i) => i.situacao === 'concluido').length;
   const rodando = p.situacao === 'rodando', atual = rodando && p.atual != null ? p.itens[p.atual] : null;
-  return el('section', { class: 'cartao aspirador-plano ordem-2', 'aria-labelledby': 'asp-plano-t' },
+  return el('section', { class: 'cartao asp-cartao aspirador-plano asp-plano', 'aria-labelledby': 'asp-plano-t' },
     el('div', { class: 'linha' }, el('h2', { id: 'asp-plano-t' }, ativo ? 'Plano em andamento' : 'Último plano'), etiqueta(rotulo, tom)),
     el('p', {}, feitos + ' de ' + p.itens.length + (p.itens.length === 1 ? ' cômodo pronto' : ' cômodos prontos') + (p.opcoes.panoACada ? ' · troca de pano a cada ' + p.opcoes.panoACada : '')),
     el('meter', { min: 0, max: p.itens.length, value: feitos, 'aria-label': 'Cômodos prontos' }),
-    atual && p.situacao === 'rodando' ? el('p', { class: 'nome aspirador-agora' }, 'Agora: ' + atual.comodo + ' · passada ' + Math.min(atual.feitas + 1, atual.passadas) + ' de ' + atual.passadas) : null,
+    atual ? el('p', { class: 'nome aspirador-agora' }, 'Agora: ' + atual.comodo + ' · passada ' + Math.min(atual.feitas + 1, atual.passadas) + ' de ' + atual.passadas) : null,
     p.situacao === 'esperando-pano' ? el('div', { class: 'aspirador-pano', role: 'status' },
       el('p', { class: 'nome' }, 'Troque o pano do robô.'), el('p', { class: 'suave' }, 'Depois toque em "Já troquei" (ou responda "já troquei" no WhatsApp).'),
       el('div', { class: 'botoes' }, botaoAspirador('Já troquei', { acao: 'continuar' }, { classe: 'on', onde: 'plano' }))) : null,
@@ -164,57 +258,73 @@ function cartaoPlanoAspirador(p) {
     ativo ? confirmacaoAspirador('plano') : null,
     ativo ? el('div', { class: 'botoes' }, botaoAspirador('Cancelar plano e parar', { acao: 'cancelar' }, { pergunta: 'Cancelar o plano e parar o robô?', onde: 'plano' })) : null);
 }
-function cartaoControlesAspirador(x) {
-  const ativo = planoAtivo(x.plano);
-  return el('section', { class: 'cartao aspirador-controles ordem-3', 'aria-labelledby': 'asp-controles-t' },
-    el('h2', { id: 'asp-controles-t' }, 'Comandos'),
-    aspiradorPainel.acao ? el('p', { class: 'suave', role: 'status' }, aspiradorPainel.acao) : null,
-    el('div', { class: 'aspirador-botoes' },
-      ativo ? null : botaoAspirador('Limpar a casa toda', { acao: 'iniciar' }, { mexe: true, classe: 'on', detalhe: () => 'Limpeza geral, sem plano por cômodo.' }),
-      botaoAspirador('Pausar', { acao: 'pausar' }),
-      botaoAspirador('Retomar', { acao: 'retomar' }, { mexe: true, detalhe: () => 'O robô volta a limpar de onde pausou.' }),
-      botaoAspirador(ativo ? 'Parar (cancela o plano)' : 'Parar', { acao: 'parar' }),
-      botaoAspirador('Voltar à base', { acao: 'base' }, { mexe: true, detalhe: () => ativo ? 'O plano em andamento será cancelado.' : 'O robô vai para a base carregar.' }),
-      botaoAspirador('Localizar', { acao: 'localizar' }, { mexe: true, detalhe: () => 'O robô fala ou apita para você achar onde ele está.' })),
-    confirmacaoAspirador('controles'));
-}
+/** Um cômodo por linha, no computador e no celular: caixa, nome, "2×" (toca para mudar) e alça para reordenar (arrastar ou setas do teclado). */
 function cartaoMontarAspirador(x) {
   const f = formAspirador;
-  const s = el('section', { class: 'cartao aspirador-montar ordem-4', 'aria-labelledby': 'asp-montar-t' }, el('h2', { id: 'asp-montar-t' }, 'Limpar por cômodo'));
-  if (!f || !x.comodos.length) { s.append(vazio('O mapa do aspirador ainda não foi copiado para cá. Os cômodos vêm do programa do notebook.')); return s; }
-  const mudou = () => { versaoFormAspirador++; desenharAspirador(); };
+  const s = el('section', { class: 'cartao asp-cartao aspirador-montar asp-comodos', 'aria-labelledby': 'asp-montar-t' });
+  if (!f || !x.comodos.length) { s.append(el('div', { class: 'linha' }, el('h2', { id: 'asp-montar-t' }, 'Limpar cômodos')), estadoVazio('O mapa do aspirador ainda não foi copiado para cá. Os cômodos vêm do programa do notebook.')); return s; }
+  const mudou = () => { if (confirmaAspirador?.onde === 'montar') confirmaAspirador = null; versaoFormAspirador++; desenharAspirador(); };
+  const marcados = f.ordem.filter((n) => f.sel.get(n).marcado).length;
   const linhas = f.ordem.map((nome, i) => {
     const sel = f.sel.get(nome);
     const marca = el('input', { type: 'checkbox', 'data-foco': 'asp-sel-' + nome, onchange: (ev) => { sel.marcado = ev.currentTarget.checked; mudou(); } });
     marca.checked = sel.marcado;
-    const passadas = el('select', { 'aria-label': 'Passadas em ' + nome, 'data-foco': 'asp-pas-' + nome, disabled: !sel.marcado, onchange: (ev) => { sel.passadas = Number(ev.currentTarget.value); mudou(); } },
-      [1, 2, 3, 4, 5].map((n) => el('option', { value: n }, n + (n === 1 ? ' passada' : ' passadas'))));
-    passadas.value = String(sel.passadas);
-    const mover = (d) => el('button', { type: 'button', class: 'leve', 'aria-label': (d < 0 ? 'Limpar antes: ' : 'Limpar depois: ') + nome, 'data-foco': 'asp-mov' + d + '-' + nome,
-      disabled: d < 0 ? i === 0 : i === f.ordem.length - 1, onclick: () => { const j = i + d; [f.ordem[i], f.ordem[j]] = [f.ordem[j], f.ordem[i]]; mudou(); } }, d < 0 ? '↑' : '↓');
-    return el('li', { class: 'aspirador-comodo' + (sel.marcado ? ' marcado' : '') }, el('label', { class: 'marca' }, marca, el('span', { class: 'nome' }, nome)), passadas,
-      el('span', { class: 'aspirador-mover' }, mover(-1), mover(1)));
+    const passadas = el('button', { type: 'button', class: 'leve asp-passadas', 'aria-label': 'Passadas em ' + nome + ': ' + sel.passadas + '. Toque para mudar', 'data-foco': 'asp-pas-' + nome,
+      disabled: !sel.marcado, onclick: () => { sel.passadas = sel.passadas % 5 + 1; mudou(); } }, sel.passadas + '×');
+    const mover = (d) => { const j = i + d; if (j < 0 || j >= f.ordem.length) return; [f.ordem[i], f.ordem[j]] = [f.ordem[j], f.ordem[i]]; mudou(); setTimeout(() => document.querySelector('[data-foco="asp-alca-' + nome + '"]')?.focus(), 0); };
+    const alca = el('button', { type: 'button', class: 'leve asp-alca', 'aria-label': 'Mudar a ordem de ' + nome + ' (arraste ou use as setas)', 'data-foco': 'asp-alca-' + nome,
+      onkeydown: (ev) => { if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { ev.preventDefault(); mover(ev.key === 'ArrowUp' ? -1 : 1); } },
+      onpointerdown: (ev) => arrastarComodo(ev, alca, f, mudou) }, '⋮⋮');
+    return el('li', { class: 'asp-comodo-linha aspirador-comodo' + (sel.marcado ? ' marcado' : ''), 'data-comodo': nome },
+      el('label', { class: 'marca' }, marca, el('span', { class: 'nome' }, nome)), passadas, alca);
   });
   const opcao = (valor, rotulo) => el('option', { value: valor }, rotulo);
   const pano = el('select', { 'data-foco': 'asp-pano', onchange: (ev) => { f.pano = Number(ev.currentTarget.value); mudou(); } },
     opcao(0, 'Sem troca'), Array.from({ length: 10 }, (_, k) => opcao(k + 1, 'A cada ' + (k + 1) + (k ? ' cômodos' : ' cômodo'))));
   pano.value = String(f.pano);
-  const succao = el('select', { 'data-foco': 'asp-plano-succao', onchange: (ev) => { f.succao = ev.currentTarget.value; mudou(); } }, opcao('', 'Como está no robô'), ASP_SUCCAO.map(([k, r]) => opcao(k, r)));
+  const succao = el('select', { 'data-foco': 'asp-plano-succao', onchange: (ev) => { f.succao = ev.currentTarget.value; mudou(); } }, opcao('', 'Usar o padrão do robô'), ASP_SUCCAO.map(([k, r]) => opcao(k, 'Trocar para ' + r.toLowerCase())));
   succao.value = f.succao;
-  const agua = el('select', { 'data-foco': 'asp-plano-agua', onchange: (ev) => { f.agua = ev.currentTarget.value; mudou(); } }, opcao('', 'A de cada cômodo'), ASP_AGUA.map(([k, r]) => opcao(k, r)));
+  const agua = el('select', { 'data-foco': 'asp-plano-agua', onchange: (ev) => { f.agua = ev.currentTarget.value; mudou(); } }, opcao('', 'Usar o padrão do robô'), ASP_AGUA.map(([k, r]) => opcao(k, 'Trocar para ' + r.toLowerCase())));
   agua.value = f.agua;
   const base = el('input', { type: 'checkbox', 'data-foco': 'asp-base', onchange: (ev) => { f.base = ev.currentTarget.checked; mudou(); } });
   base.checked = f.base;
-  const corpo = f.ordem.some((n) => f.sel.get(n).marcado) ? corpoPlanoAspirador() : null;
-  s.append(...[el('p', { class: 'suave' }, 'Marque os cômodos, as passadas e a ordem (↑ ↓). Começa com a seleção salva no programa do notebook.'),
-    el('ul', { class: 'aspirador-comodos' }, linhas),
-    el('div', { class: 'campos aspirador-opcoes-plano' }, el('label', {}, 'Trocar o pano', pano), el('label', {}, 'Sucção', succao), el('label', {}, 'Água', agua),
-      el('label', { class: 'marca' }, base, el('span', {}, 'Voltar à base no fim'))),
-    f.agua ? el('p', { class: 'suave' }, 'O robô costuma usar a água gravada em cada cômodo; a ponte avisa se for diferente.') : null,
-    el('p', { class: 'aspirador-resumo', role: 'status' }, corpo ? resumoPlanoAspirador(corpo) : 'Nenhum cômodo marcado.'),
+  const rotuloSucao = ASP_SUCCAO.find(([k]) => k === f.succao)?.[1], rotuloAgua = ASP_AGUA.find(([k]) => k === f.agua)?.[1];
+  const resumo = [rotuloSucao || rotuloAgua ? 'Nesta limpeza: ' + [rotuloSucao && 'sucção ' + rotuloSucao.toLowerCase(), rotuloAgua && 'água ' + rotuloAgua.toLowerCase()].filter(Boolean).join(', ') : 'Usa os ajustes do robô',
+    f.base ? 'volta à base no fim' : 'termina onde parar', f.pano ? 'pano a cada ' + f.pano : null].filter(Boolean).join(' · ');
+  s.append(el('div', { class: 'linha aspirador-cabeca' }, el('h2', { id: 'asp-montar-t' }, 'Limpar cômodos'), el('span', { class: 'suave' }, marcados + (marcados === 1 ? ' marcado' : ' marcados'))),
+    el('ul', { class: 'aspirador-comodos asp-lista' }, linhas),
+    dobra('asp-plano-opcoes', 'Mudar para esta limpeza', el('div', { class: 'campos aspirador-opcoes-plano' },
+      el('label', {}, 'Trocar o pano', pano), el('label', {}, 'Sucção', succao), el('label', {}, 'Água do pano', agua),
+      el('label', { class: 'marca' }, base, el('span', {}, 'Voltar à base no fim')))),
     confirmacaoAspirador('montar'),
-    el('div', { class: 'botoes' }, botaoAspirador('Montar plano e limpar', corpoPlanoAspirador, { mexe: true, classe: 'on', onde: 'montar', detalhe: resumoPlanoAspirador }))].filter(Boolean));
+    el('div', { class: 'asp-rodape-plano' }, el('span', { class: 'suave aspirador-resumo', role: 'status' }, marcados ? resumo : 'Nenhum cômodo marcado.'),
+      botaoAspirador(marcados ? 'Limpar ' + marcados + (marcados === 1 ? ' cômodo' : ' cômodos') : 'Limpar cômodos', corpoPlanoAspirador, { mexe: true, classe: 'on', onde: 'montar', detalhe: resumoPlanoAspirador, foco: 'plano' })));
   return s;
+}
+/** Arrasto da alça (mouse e toque): muda a ordem das linhas na tela e grava a nova ordem ao soltar. */
+function arrastarComodo(ev, alca, f, mudou) {
+  const li = alca.closest ? alca.closest('li') : null;
+  if (!li || !li.parentNode || typeof document.elementFromPoint !== 'function') return;
+  ev.preventDefault();
+  li.classList.add('arrastando');
+  const lista = li.parentNode;
+  const mover = (e) => {
+    const sobre = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('li[data-comodo]');
+    if (!sobre || sobre === li || sobre.parentNode !== lista) return;
+    const r = sobre.getBoundingClientRect(), depois = e.clientY > r.top + r.height / 2;
+    lista.insertBefore(li, depois ? sobre.nextSibling : sobre);
+  };
+  const soltar = () => {
+    document.removeEventListener('pointermove', mover);
+    document.removeEventListener('pointerup', soltar);
+    document.removeEventListener('pointercancel', soltar);
+    li.classList.remove('arrastando');
+    const ordem = [...lista.querySelectorAll('li[data-comodo]')].map((n) => n.dataset.comodo);
+    if (ordem.length === f.ordem.length && ordem.some((n, k) => n !== f.ordem[k])) { f.ordem = ordem; mudou(); }
+  };
+  document.addEventListener('pointermove', mover);
+  document.addEventListener('pointerup', soltar);
+  document.addEventListener('pointercancel', soltar);
 }
 function cartaoMapaAspirador(x) {
   const m = x.mapa;
@@ -227,55 +337,52 @@ function cartaoMapaAspirador(x) {
     return el('span', { class: 'aspirador-area' + (c.nome === agora ? ' agora' : !planoAtivo(p) && marcados.has(c.nome) ? ' marcado' : ''),
       style: 'left:' + pc(x0) + ';top:' + pc(y0) + ';width:' + pc(x1 - x0) + ';height:' + pc(y1 - y0), title: c.nome }, el('span', {}, c.nome));
   });
-  return el('section', { class: 'cartao aspirador-mapa ordem-5', 'aria-labelledby': 'asp-mapa-t' }, el('h2', { id: 'asp-mapa-t' }, 'Planta'),
-    el('div', { class: 'aspirador-planta' }, el('img', { src: m.imagem, alt: 'Planta da casa salva pelo programa do notebook' }), areas),
-    el('p', { class: 'suave' }, 'Planta copiada do programa do notebook. O contorno de cada cômodo é aproximado' +
-      (agora ? '; em laranja, o cômodo que está sendo limpo.' : marcados.size ? '; em verde, os marcados para limpar.' : '.')));
+  return el('section', { class: 'cartao asp-cartao aspirador-mapa asp-mapa' },
+    dobra('asp-planta', el('span', { class: 'asp-dobra-t' }, el('b', {}, 'Planta da casa')),
+      el('div', { class: 'aspirador-planta' }, el('img', { src: m.imagem, alt: 'Planta da casa salva pelo programa do notebook' }), areas),
+      el('p', { class: 'suave' }, 'Planta copiada do programa do notebook. O contorno de cada cômodo é aproximado' +
+        (agora ? '; em laranja, o cômodo que está sendo limpo.' : marcados.size ? '; em verde, os marcados para limpar.' : '.'))));
 }
+/** Padrões do robô. Sucção e água salvam ao tocar, o volume ao soltar o controle, os interruptores ao virar. Sem "Agora:" (a opção acesa já mostra). */
 function cartaoAjustesAspirador(x) {
   const a = x.estado?.ok ? x.estado.ajustes : null;
-  const escolha = (titulo, chave, opcoes, atual) => el('div', { class: 'item preferencia escolha' },
-    el('div', {}, el('h3', { class: 'nome' }, titulo), el('p', { class: 'suave' }, atual ? 'Agora: ' + (opcoes.find(([k]) => k === atual)?.[1] || atual) : 'Valor atual desconhecido.')),
-    el('div', { class: 'aspirador-opcoes', role: 'group', 'aria-label': titulo }, opcoes.map(([k, r]) => el('button', { type: 'button', 'data-acao': true, 'aria-disabled': String(emAcao),
+  const escolha = (titulo, chave, opcoes, atual) => el('div', { class: 'asp-ajuste' }, el('div', { class: 'asp-ajuste-nome' }, el('h3', { class: 'nome' }, titulo)),
+    el('div', { class: 'aspirador-opcoes asp-seg', role: 'group', 'aria-label': titulo }, opcoes.map(([k, r]) => el('button', { type: 'button', 'data-acao': true, 'aria-disabled': String(emAcao),
       'aria-pressed': String(atual === k), 'data-foco': 'asp-' + chave + '-' + k, onclick: () => { if (!emAcao && atual !== k) enviarAspirador({ acao: 'ajustar', [chave]: k }); } }, r))));
   const liga = (titulo, chave, descricao) => {
     const v = a ? a[chave] : null;
-    return el('div', { class: 'item preferencia' }, el('div', {}, el('h3', { class: 'nome' }, titulo), el('p', { class: 'suave' }, descricao)),
-      el('button', { type: 'button', class: 'interruptor', role: 'switch', 'aria-checked': String(v === true), 'aria-label': titulo, 'data-acao': true, 'aria-disabled': String(emAcao || v == null), 'data-foco': 'asp-' + chave,
-        onclick: () => { if (!emAcao && v != null) enviarAspirador({ acao: 'ajustar', [chave]: !v }); } }, v == null ? 'Desconhecido' : v ? 'Ligado' : 'Desligado'));
+    return el('div', { class: 'asp-ajuste' }, el('div', { class: 'asp-ajuste-nome' }, el('h3', { class: 'nome' }, titulo), descricao ? el('p', { class: 'suave' }, descricao) : null),
+      el('button', { type: 'button', class: 'asp-chave' + (v == null ? ' desconhecido' : ''), role: 'switch', 'aria-checked': String(v === true), 'aria-label': titulo + (v == null ? ' (valor desconhecido)' : ''), 'data-acao': true,
+        'aria-disabled': String(emAcao || v == null), 'data-foco': 'asp-' + chave, onclick: () => { if (!emAcao && v != null) enviarAspirador({ acao: 'ajustar', [chave]: !v }); } }));
   };
-  const volume = campo('asp-volume', 'input', { type: 'number', min: 0, max: 100, step: 1, inputmode: 'numeric', 'aria-label': 'Volume de 0 a 100' });
-  if (!rascunhos.has('asp-volume') && a?.volume != null) volume.value = String(a.volume);
-  const salvarVolume = el('button', { type: 'button', 'data-acao': true, 'aria-disabled': String(emAcao), 'data-foco': 'asp-volume-salvar', onclick: () => {
-    if (emAcao) return;
-    const n = Number(volume.value);
-    if (volume.value === '' || !Number.isInteger(n) || n < 0 || n > 100) { avisar('Volume: um número de 0 a 100.', true); volume.focus(); return; }
-    rascunhos.delete('asp-volume');
-    enviarAspirador({ acao: 'ajustar', volume: n });
-  } }, 'Salvar');
-  return el('section', { class: 'cartao aspirador-ajustes ordem-6', 'aria-labelledby': 'asp-ajustes-t' }, el('h2', { id: 'asp-ajustes-t' }, 'Ajustes do robô'),
-    a ? null : el('p', { class: 'suave' }, 'Leia o estado do robô para ver os valores atuais.'),
-    el('div', { class: 'aspirador-lista' },
-      escolha('Sucção', 'succao', ASP_SUCCAO, a?.succao), escolha('Nível de água', 'agua', ASP_AGUA, a?.agua),
-      el('div', { class: 'item preferencia' }, el('div', {}, el('h3', { class: 'nome' }, 'Volume'), el('p', { class: 'suave' }, a?.volume != null ? 'Agora: ' + a.volume + '%' : 'Valor atual desconhecido.')),
-        el('div', { class: 'aspirador-volume' }, volume, salvarVolume)),
-      liga('Não perturbe', 'naoPerturbe', 'Silencia o robô; com ele ligado o robô não retoma sozinho depois de carregar.'),
-      liga('Retomar de onde parou', 'retomar', 'Depois de recarregar, o robô volta e termina a limpeza.'),
-      liga('Passar pano em Y', 'panoY', 'Movimento em Y ao passar pano.')));
+  const valor = el('span', { class: 'asp-volume-valor suave' }, a?.volume != null ? a.volume + '%' : '—');
+  const volume = el('input', { type: 'range', min: 0, max: 100, step: 1, class: 'asp-volume', 'aria-label': 'Volume de 0 a 100', 'data-foco': 'asp-volume',
+    oninput: (ev) => { valor.textContent = ev.currentTarget.value + '%'; },
+    onchange: (ev) => { if (emAcao) return; const n = Number(ev.currentTarget.value); if (Number.isInteger(n) && n >= 0 && n <= 100) enviarAspirador({ acao: 'ajustar', volume: n }); } });
+  volume.value = String(a?.volume ?? 50);
+  const resumo = a ? [a.succao && 'Sucção ' + (ASP_SUCCAO.find(([k]) => k === a.succao)?.[1] || a.succao).toLowerCase(), a.agua && 'água ' + (ASP_AGUA.find(([k]) => k === a.agua)?.[1] || a.agua).toLowerCase(), a.panoY ? 'pano em Y' : null].filter(Boolean).join(' · ') : 'Leia o estado do robô para ver os valores';
+  return el('section', { class: 'cartao asp-cartao aspirador-ajustes asp-ajustes' },
+    dobra('asp-ajustes', el('span', { class: 'asp-dobra-t' }, el('b', {}, 'Ajustes do robô'), el('small', { class: 'suave' }, resumo)),
+      el('div', { class: 'aspirador-lista' },
+        escolha('Sucção', 'succao', ASP_SUCCAO, a?.succao), escolha('Água do pano', 'agua', ASP_AGUA, a?.agua),
+        el('div', { class: 'asp-ajuste' }, el('div', { class: 'asp-ajuste-nome' }, el('h3', { class: 'nome' }, 'Volume')), el('div', { class: 'asp-volume-campo' }, volume, valor)),
+        liga('Não perturbe', 'naoPerturbe', 'Com ele ligado, o robô não volta sozinho depois de carregar.'),
+        liga('Retomar de onde parou', 'retomar', ''), liga('Pano em Y', 'panoY', ''))));
 }
+let aspDobrasDecididas = false;
 function abaAspirador() {
-  const o = [cabecalho('Aspirador', 'Robô Smart 700 pela rede de casa. É o mesmo robô dos comandos "aspirador" do WhatsApp.')];
+  if (!aspDobrasDecididas) { aspDobrasDecididas = true; if (window.innerWidth >= 700) { abertos.add('asp-planta'); abertos.add('asp-ajustes'); } }
+  const o = [cabecalho('Aspirador', 'Robô Smart 700 · o mesmo do comando "aspirador" no WhatsApp')];
   const a = aspiradorPainel, x = a.dados;
-  if (!x) return [...o, a.erro ? el('div', { class: 'cartao' }, vazio(typeof a.erro === 'string' ? a.erro : 'Não consegui abrir o aspirador.'),
-    el('button', { type: 'button', onclick: () => entrarAspirador() }, 'Tentar novamente')) : el('p', { class: 'suave', role: 'status' }, 'Carregando o aspirador…')];
+  if (!x) return [...o, a.erro ? el('div', { class: 'cartao' }, estadoVazio(typeof a.erro === 'string' ? a.erro : 'Não consegui abrir o aspirador.'),
+    el('button', { type: 'button', onclick: () => entrarAspirador() }, 'Tentar novamente')) : estadoCarregando({ titulo: 'o aspirador', linhas: 2 })];
   if (!x.configurado) return [...o, el('div', { class: 'cartao' }, el('h2', {}, 'Robô ainda não configurado'),
-    vazio('Faltam os dados do robô neste aparelho (copiados do programa do notebook). Até lá, use o programa do notebook.'))];
+    estadoVazio('Faltam os dados do robô neste aparelho (copiados do programa do notebook). Até lá, use o programa do notebook.'))];
   const ativo = planoAtivo(x.plano);
-  return [...o, a.erro ? el('p', { class: 'destaque', role: 'status' }, 'Não consegui atualizar agora; mostrando a última leitura.') : null,
-    el('div', { class: 'aspirador-grade' },
-      el('div', { class: 'aspirador-coluna' }, cartaoEstadoAspirador(x), x.plano ? cartaoPlanoAspirador(x.plano) : null, cartaoControlesAspirador(x)),
-      el('div', { class: 'aspirador-coluna' }, cartaoMapaAspirador(x), ativo ? null : cartaoMontarAspirador(x), cartaoAjustesAspirador(x))),
-    el('p', { class: 'suave aspirador-rodape' }, 'O robô aceita uma conexão por vez: se o programa do notebook estiver aberto, a resposta é "ocupado". Nenhum comando é repetido sozinho.')];
+  return [...o, a.erro ? seloNaoAtualizou({ em: a.falhouEm, aoTentar: () => carregarAspirador() }) : null,
+    el('div', { class: 'asp-grade' },
+      el('div', { class: 'asp-coluna' }, cartaoControleAspirador(x), x.plano ? cartaoPlanoAspirador(x.plano) : null, cartaoMapaAspirador(x)),
+      el('div', { class: 'asp-coluna' }, ativo ? null : cartaoMontarAspirador(x), cartaoAjustesAspirador(x)))];
 }
 // andamento do plano: lê a ponte (não o robô) a cada 5 s com o plano rodando; parado, a cada 60 s
 setInterval(() => {
