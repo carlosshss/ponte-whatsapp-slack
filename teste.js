@@ -4153,6 +4153,16 @@ test('renda: salário da Viacredi e VR do RecargaPay; o resto não entra, e saqu
   assert.deepEqual([vrDe(vespera, '2026-12'), vrDe(vespera, '2026-11')], [[[900, '2026-11-30']], []]);
   assert.deepEqual(vrDe([...vespera, t('c', '2026-11-29', 927, 'RecargaPay*FULANO', '', { contaTipo: 'CREDIT', type: 'DEBIT' })], '2026-12'), [], 'saque de cartão na véspera não é VR');
   assert.deepEqual(vrDe([t('v', '2026-11-27', 900, deMim, '11275560')], '2026-12'), []);
+  // com a conta RecargaPay ligada, o "Tap to Pay" decide: o VR conta uma vez só e o saque do cartão não vira ganho
+  const rp = (id, d, v, desc) => t(id, d, v, desc, '', { conta: 'RecargaPay', accountId: 'rp', category: v < 0 ? 'Same person transfer' : 'Entrepreneurial activities', operationType: v < 0 ? 'PIX' : 'OUTROS' });
+  const ligada = [...vespera, rp('tap', '2026-11-30', 900, 'Tap to Pay'), rp('pix', '2026-11-30', -900, 'Enviado - Pix com dados bancários'),
+    rp('tap2', '2026-11-25', 862, 'Tap to Pay'), t('c2', '2026-11-25', 888.55, 'RecargaPay*FULANO', '', { contaTipo: 'CREDIT', type: 'DEBIT', conta: 'Caixa' })];
+  assert.deepEqual([vrDe(ligada, '2026-12'), vrDe(ligada, '2026-11')], [[[900, '2026-11-30']], []]);
+  const [nov] = require('./fluxo').porMes(ligada, ['2026-11'], { meus });
+  assert.deepEqual(nov.deOnde.map((g) => [g.nome, g.valor]), [['Vale-refeição', 900], ['Saque do cartão (RecargaPay)', 862]]);
+  assert.equal(nov.entradasRecorrentes, 900, 'saque do cartão não é renda');
+  const livroRp = require('./financeiro-consolidado').doBanco(ligada, { meus }).filter((x) => x.centavos > 0 && !x.fora);
+  assert.deepEqual(livroRp.map((x) => [x.centavos, x.natureza]), [[90000, 'salario']], 'no extrato consolidado o VR entra uma vez, e o saque não entra');
   // no mês: previsto até cair, depois o real; VR que não caiu até o dia 5 sai da conta
   const l = (n, nome, valor, dia) => ({ id: 'i' + n, n, tipo: 'entrada', nome, valor, data: '2027-01-' + dia, pago: false });
   const estado = { contas: { lanc: [l(1, 'Salario', 7200, '08'), l(2, 'VR', 800, '01')], seq: 2 } }, c = criarContas({ estado, salvarEstado() {} });

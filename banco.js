@@ -3,7 +3,7 @@
 const { brl } = require('./formato-moeda');
 const dia = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-const { identificada, classificar } = require('./fluxo');
+const { identificada, classificar, saquesDoCartao, saqueRecarga } = require('./fluxo');
 
 const janelaDeLeitura = (d = new Date()) => d.getHours() >= 8 && d.getHours() < 22;
 
@@ -167,10 +167,12 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     const novasSaidas = [], entradas = [], compras = [], pagas = contas && contas.conciliar && !primeira ? contas.conciliar(trs) : [];
     const nomes = financas && financas.nomes ? financas.nomes() : {};
     const classe = new Map(classificar(trs, { meus: nomesProprios, nossos: nomes.nossos || [] }).map((x) => [x.t.id, x.classe]));
+    const saques = saquesDoCartao(trs);
     for (const t of trs) {
       if (!t.id || B.vistos[t.id]) continue;
       B.vistos[t.id] = Date.now();
       const v = Math.abs(Number(t.amount) || 0); if (!v) continue;
+      if (saqueRecarga({ t, v, em: new Date(t.date).getTime() }, saques)) continue; // saque do próprio cartão: não é ganho
       if (['entre', 'aplicacao', 'minha', 'fatura'].includes(classe.get(t.id))) continue; // só mudou de lugar: não é gasto nem ganho
       if (contas && contas.jaConciliada && contas.jaConciliada(t.id)) continue;
       const saida = t.type === 'DEBIT' || (t.type !== 'CREDIT' && Number(t.amount) < 0);

@@ -42,7 +42,7 @@ function doBanco(trs, { meus = [], nossos = [] } = {}) {
   const repetidos = todas.filter((t) => !primeiros.has(t));
   const saques = fluxo.saquesDoCartao(todas);
   // Salário e VR só por evidência de origem (mesma regra do Banco, fluxo.entradaPropria); nome próprio sozinho não classifica.
-  const salarioPorEvidencia = (t) => !!fluxo.entradaPropria({ t, em: new Date(t.date).getTime() }, saques);
+  const salarioPorEvidencia = (t) => !!fluxo.entradaPropria({ t, em: new Date(t.date).getTime(), v: Math.abs(Number(t.amount) || 0) }, saques);
   const contas = lista.filter((t) => t.contaTipo !== 'CREDIT');
   const classes = new Map(fluxo.classificar(contas, { meus, nossos }).map((x) => [x.t, x.classe]));
   const saida = [...lista.map((t) => [t, false]), ...repetidos.map((t) => [t, true])].map(([t, repetido], i) => {
@@ -56,7 +56,7 @@ function doBanco(trs, { meus = [], nossos = [] } = {}) {
     let classe = cartao ? (texto === 'estorno' || entra ? 'estorno' : null) : classes.get(t) || null;
     const proprio = rotuloTransferenciaPropria(t);
     const evidenciaSalario = !cartao && entra && salarioPorEvidencia(t);
-    if (!cartao && proprio && !evidenciaSalario) classe = 'entre';
+    if (!cartao && (proprio || fluxo.saqueRecarga({ t, em: new Date(t.date).getTime(), v: Math.abs(Number(t.amount) || 0) }, saques)) && !evidenciaSalario) classe = 'entre';
     else if (!cartao && classe === 'minha' && !evidenciaSalario) classe = 'entre';
     else if (!cartao && classe === 'minha' && entra && evidenciaSalario) classe = 'receita';
     const m = t.creditCardMetadata || {};

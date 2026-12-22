@@ -87,7 +87,8 @@ function porMes(trs, meses, nomes = {}) {
     const por = (mapa, grupo, nome, v) => { const g = mapa.get(grupo) || { nome: grupo, valor: 0, itens: new Map() }; g.valor += v; g.itens.set(nome, (g.itens.get(nome) || 0) + v); mapa.set(grupo, g); };
     for (const x of m) {
       const s = x.entra ? 1 : -1;
-      if (x.classe === 'aplicacao') aplicou -= s * x.v;
+      if (tapRecarga(x.t)) { const n = entradaPropria(x, saques) === 'vr' ? 'Vale-refeição' : 'Saque do cartão (RecargaPay)'; por(entradas, n, n, x.v); }
+      else if (x.classe === 'aplicacao') aplicou -= s * x.v;
       else if (x.classe === 'entre') { if (x.entra) entre += x.v; } else if (x.classe === 'minha' && doProprio(x, proprios)) {
         const tipo = x.entra && entradaPropria(x, saques), n = tipo === 'salario' ? 'Salário' : 'Vale-refeição';
         if (tipo) por(entradas, n, n, x.v); else propria += s * x.v;
@@ -102,7 +103,7 @@ function porMes(trs, meses, nomes = {}) {
     const voltou = cent(propria > 0 ? propria : 0); // veio das suas outras contas: não é ganho
     const lista = (mapa) => [...mapa.values()].map((g) => ({ nome: g.nome, valor: cent(g.valor), itens: [...g.itens].map(([nome, valor]) => ({ nome, valor: cent(valor) })).sort((a, b) => b.valor - a.valor).slice(0, 8) })).filter((g) => Math.abs(g.valor) >= 0.01).sort((a, b) => b.valor - a.valor);
     const E = lista(entradas), S = lista(saidas), soma = (a) => cent(a.reduce((s, g) => s + Math.abs(g.valor), 0)), entrou = soma(E), saiu = soma(S);
-    const emprestimos = cent(E.reduce((s, g) => s + (g.itens || []).filter((x) => /pix parcelado|emprestimo|financiamento/i.test(String(x.nome || ''))).reduce((a, x) => a + Math.abs(x.valor), 0), 0));
+    const emprestimos = cent(E.reduce((s, g) => s + (g.itens || []).filter((x) => /pix parcelado|emprestimo|financiamento|saque do cartão/i.test(String(x.nome || ''))).reduce((a, x) => a + Math.abs(x.valor), 0), 0));
     return { mes, entradas: entrou, emprestimos, entradasRecorrentes: cent(entrou - emprestimos), saidas: saiu, guardou, voltou, mudou: cent(entrou + voltou - saiu - guardou), entreContas: cent(entre), deOnde: E, paraOnde: S };
   });
 }
@@ -118,13 +119,23 @@ function mesSeguinteSeVespera(dia) {
   return d >= ultimo - 1 ? new Date(Date.UTC(a, m, 1)).toISOString().slice(0, 7) : null;
 }
 const ISPB = { ailos: ['82639451', '05463212'], recargapay: ['11275560'] };
-const saquesDoCartao = (trs) => trs.filter((t) => t.contaTipo === 'CREDIT' && /recarga ?pay/.test(norm(t.description))).map((t) => ({ v: Math.abs(Number(t.amount)), em: new Date(t.date).getTime() }));
+/**
+ * Com a conta RecargaPay ligada, o VR e o saque do próprio cartão chegam nela iguais, como "Tap to Pay". Aí é essa entrada que
+ * decide o que é VR, e o Pix que sai de lá para outra conta só troca de lugar (senão o mesmo VR contaria duas vezes).
+ */
+const naRecarga = (t) => t.contaTipo !== 'CREDIT' && /recarga ?pay/.test(norm(t.conta));
+const tapRecarga = (t) => naRecarga(t) && (t.type === 'CREDIT' || (t.type !== 'DEBIT' && Number(t.amount) > 0)) && /tap to pay/.test(norm(t.description));
+const saquesDoCartao = (trs) => Object.assign(trs.filter((t) => t.contaTipo === 'CREDIT' && /recarga ?pay/.test(norm(t.description))).map((t) => ({ v: Math.abs(Number(t.amount)), em: new Date(t.date).getTime() })), { recargaLigada: trs.some(naRecarga) });
+/** "Tap to Pay" que não é o VR: dinheiro adiantado do próprio cartão. Não é ganho; a compra já está na fatura. */
+const saqueRecarga = (x, saques) => tapRecarga(x.t) && entradaPropria(x, saques) !== 'vr';
 /** Entrada vinda dele mesmo: 'salario' (Ailos/Viacredi), 'vr' (RecargaPay) ou null (só trocou de conta). */
 function entradaPropria(x, saques) {
   const t = x.t, pd = t.paymentData || {}, p = pd.payer || {}, banco = String(p.routingNumberISPB || ''), msg = norm(pd.reason), texto = norm(t.description + ' ' + (p.name || ''));
   if (ISPB.ailos.includes(banco) || /\b(ailos|viacredi)\b/.test(texto)) return 'salario';
   const saque = saques.some((s) => Math.abs(s.em - x.em) <= 2 * 86400000 && s.v >= x.v - 0.01 && s.v <= x.v * 1.08);
-  if ((ISPB.recargapay.includes(banco) || /recarga ?pay/.test(texto)) && (/\bvr\b/.test(msg + ' ' + norm(t.description)) || (!msg && (diaLocal(t.date).endsWith('-01') || mesSeguinteSeVespera(diaLocal(t.date))) && !saque))) return 'vr';
+  const nela = tapRecarga(t);
+  if (!nela && saques.recargaLigada) return null;
+  if ((nela || ISPB.recargapay.includes(banco) || /recarga ?pay/.test(texto)) && (/\bvr\b/.test(msg + ' ' + norm(t.description)) || (!msg && (diaLocal(t.date).endsWith('-01') || mesSeguinteSeVespera(diaLocal(t.date))) && !saque))) return 'vr';
   return null;
 }
 const doProprio = (x, nomes) => { const pd = x.t.paymentData || {}, d = norm(x.t.description + ' ' + (x.entra ? (pd.payer || {}).name || '' : (pd.receiver || {}).name || '')); return nomes.some((n) => d.includes(n)); };
@@ -135,7 +146,7 @@ function renda(trs, mes, { meus = [], nossos = [] } = {}) {
   for (const x of classificar(trs, { meus, nossos })) {
     const t = x.t; if (!x.entra || ['aplicacao', 'fatura', 'estorno'].includes(x.classe)) continue;
     const texto = norm(t.description + ' ' + ((t.paymentData || {}).payer || {}).name);
-    if (!nomes.some((n) => texto.includes(n))) continue;
+    if (!tapRecarga(t) && !nomes.some((n) => texto.includes(n))) continue;
     const item = { id: t.id, data: diaLocal(t.date), valor: x.v };
     const tipo = entradaPropria(x, saques), mesDela = (tipo === 'vr' && mesSeguinteSeVespera(item.data)) || mesLocal(t.date);
     if (mesDela !== mes) continue;
@@ -235,4 +246,4 @@ function assinaturas(trs) {
     .map((l) => { const u = l.sort((a, b) => b.d.localeCompare(a.d))[0]; return { nome: bonito(u.nome), valor: cent(u.v), ultima: u.d }; }).sort((a, b) => b.valor - a.valor);
 }
 
-module.exports = { classificar, porMes, entradaPropria, saquesDoCartao, unicosPorId, renda, saldosPorMes, identificada, duvidas, assinaturas, tipoPorTexto, mesLocal, quem };
+module.exports = { classificar, porMes, entradaPropria, saquesDoCartao, saqueRecarga, unicosPorId, renda, saldosPorMes, identificada, duvidas, assinaturas, tipoPorTexto, mesLocal, quem };
