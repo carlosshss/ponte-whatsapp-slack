@@ -7,7 +7,8 @@ const { criarAppsCasa } = require('./apps-casa');
 const MIN = 60000;
 const SP = (h, m = 0) => Date.UTC(2026, 11, 22, h + 3, m);
 const copia = (x) => JSON.parse(JSON.stringify(x));
-const folga = () => new Promise((r) => setTimeout(r, 25));
+/** Deixa a fila andar: conta voltas do processamento, e não milissegundos, que faltam quando a suíte roda em 6 partes. */
+const folga = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 1)); };
 const LOJAS = ['amazon', 'mercadoLivre', 'shopee'];
 const preco = { amazon: 10, mercadoLivre: 9, shopee: 8 };
 const ok = (loja, termo) => ({ loja, codigo: null, motivo: null, produtos: [{ loja, produto: termo, preco: preco[loja], frete: 0 }] });

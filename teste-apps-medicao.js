@@ -15,7 +15,8 @@ const semEspera = async () => {};
 const SP = (h, m = 0) => Date.UTC(2026, 11, 22, h + 3, m); // Brasília
 const MIN = 60000;
 const copia = (x) => JSON.parse(JSON.stringify(x));
-const folga = () => new Promise((r) => setTimeout(r, 20));
+/** Deixa a fila andar: conta voltas do processamento, e não milissegundos, que faltam quando a suíte roda em 6 partes. */
+const folga = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 1)); };
 const LAUNCHER = '<hierarchy><node text="" content-desc="" package="com.sec.android.app.launcher" bounds="[0,0][1080,2400]" /></hierarchy>';
 const no = (pkg, desc, [x1, y1, x2, y2], clicavel = false) => `<node text="" content-desc="${desc}" package="${pkg}" clickable="${clicavel}" bounds="[${x1},${y1}][${x2},${y2}]" />`;
 const cafe = (loja, i = 1) => ({ loja, produto: `Café ${i} 500g`, preco: 10 + i });
