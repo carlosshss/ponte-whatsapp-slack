@@ -9460,3 +9460,35 @@ require('./teste-casa-pedidos-evidencia');
 require('./teste-casa-sem-contagem');
 require('./teste-fin-reprocessar-banco');
 require('./teste-reprocessar-orcamento');
+
+test('WhatsApp: consulta com a IA fora do ar responde pelo comando direto do robô (antes só dizia "tente de novo")', async () => {
+  const fs2 = require('node:fs'), os2 = require('node:os'), path2 = require('node:path');
+  const pasta = fs2.mkdtempSync(path2.join(os2.tmpdir(), 'ponte-whats-'));
+  const { definirRemoto } = require('./rascunho');
+  const { criarAgente } = require('./agente');
+  const { criarArmazenamento } = require('./contexto-direto-disco');
+  definirRemoto(async () => { throw new Error('estação de IA fora'); });
+  const comandos = [];
+  const montar = (extra = {}) => criarAgente({
+    cfg: { claudeCaminho: process.execPath, contatos: [], agenteEsperaSegundos: 1 }, estado: {}, salvarEstado() {}, log() {}, avisarSlack: async () => {},
+    canalDoDono: { enviar: async () => true, enquete: async () => true }, perguntar: async () => false, opcaoChat: () => false,
+    contatoPorNumero: () => null, contatoPorApelido: () => null, enviar: async () => true,
+    armazenamentoConversa: criarArmazenamento({ pasta, senha: undefined, nome: 'conversa.enc' }),
+    listaEstoque: () => [{ nome: 'Leite', estado: 'acabou' }],
+    fontes: () => ({ estoque: async () => [{ nome: 'Leite', estado: 'acabou' }] }),
+    ...extra,
+  });
+  try {
+    let ditas = [];
+    await montar({ comandoGrupo: async (t) => { comandos.push(t); return '*O que repor em casa*\n• Leite'; } })
+      .pedidoLivre('o que falta em casa', async (x) => { ditas.push(String(x)); return true; }, 'avisos:dono');
+    assert.deepEqual(comandos, ['o que falta em casa']);
+    assert.ok(ditas.some((x) => /usei o comando direto do robô/.test(x) && /Leite/.test(x)), ditas.join(' | '));
+    assert.ok(!ditas.some((x) => /não conseguiu montar a resposta/.test(x)), ditas.join(' | '));
+    // sem comando direto para a frase: continua dizendo a verdade (IA indisponível), sem inventar resposta
+    ditas = [];
+    await montar({ comandoGrupo: async () => null })
+      .pedidoLivre('o que falta em casa', async (x) => { ditas.push(String(x)); return true; }, 'avisos:dono');
+    assert.ok(ditas.some((x) => /não conseguiu montar a resposta/.test(x)), ditas.join(' | '));
+  } finally { definirRemoto(null); fs2.rmSync(pasta, { recursive: true, force: true }); }
+});

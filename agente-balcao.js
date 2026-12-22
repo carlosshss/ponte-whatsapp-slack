@@ -440,10 +440,16 @@ function criarBalcao(ctx) {
       else if (typeof complemento === 'string') conversaDoPedido.complementarAnalise(pedido, complemento);
     };
     /** IA da análise/explicação fora do ar: diz a verdade em vez de deixar a exceção subir sem resposta. */
-    const falhaNaAnalise = async (e) => {
+    const falhaNaAnalise = async (e, { reserva = false } = {}) => {
       tarefa.sinal.throwIfAborted();
       tarefa.iniciarEntrega();
       log('! avisos: análise do pedido: ' + (motivoSimples(e) || 'falha da IA'));
+      // Consulta com IA fora do ar: se a frase também é um comando direto do robô ("o que falta em casa"), responde por ele,
+      // como já faz a interpretação de pedidos (antes só dizia "tente de novo" mesmo havendo resposta pronta).
+      if (reserva && d.comandoGrupo && !anexo && !(e && e.limiteUso)) {
+        const direta = await d.comandoGrupo(u.normalizarOpcao(pedido).replace(/[?!.]+$/, '').trim(), pedido, contextoResposta.getStore()?.origemPesquisa || null).catch(() => null);
+        if (direta) { if (direta !== true) await responder('ℹ️ A IA não respondeu; usei o comando direto do robô.\n' + direta); return { situacao: 'reserva' }; }
+      }
       await responder(e && e.limiteUso
         ? '⏸️ O limite de uso da IA foi atingido. Não consegui montar a resposta agora; envie a pergunta de novo quando o serviço voltar.'
         : '⚠️ A IA não conseguiu montar a resposta agora (os dados foram lidos, mas a análise falhou). Tente de novo daqui a pouco.');
@@ -532,7 +538,7 @@ function criarBalcao(ctx) {
       let resposta;
       try { resposta = await iaRoteada('analisar', contextoS,
         `${require('./catalogo-comandos').GUIA_RESPOSTA}\n${require('./prioridades').GUIA_PRIORIDADE}\nVocê é o analista do dono: UMA resposta única e natural, interpretando, cruzando e PRIORIZANDO os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Os números financeiros já vêm calculados pelo sistema (mesma conta do painel): use-os como estão, não some de novo faturas, parcelas ou contas, e não trate diferença de conferência como gasto. Para saldo, livre, fatura, compromissos e reservas use FONTE FINANCAS.metricas (cada métrica traz definição, fonte e a hora da leitura): é o mesmo número do painel; métrica 'indisponivel' é dita com o motivo, nunca substituída por lançamentos do controle. O total de uma fatura é o do banco; compras listadas são só parte do detalhe. Responda ao PERÍODO DE REFERÊNCIA pedido (se o dono perguntou "e amanhã?", fale de amanhã, não repita hoje). Se é uma pergunta complementar, responda só o que mudou, sem refazer o relatório anterior. Comece pela conclusão principal; detalhe só o relevante; horários em America/Sao_Paulo; 'indisponivel' não é zero; fonte indisponível é dita na resposta com o motivo; se a conclusão anterior mudar, diga por quê. Quando houver FONTE CRUZAMENTOS, use essas conclusões (já calculadas) para ligar os assuntos: é o que o dono não veria olhando cada aba sozinha. Quando houver FONTE CESTA, responda seguindo as etapas dela (o que falta → quanto custa → qual mercado compensa → cabe no mês), cada uma com o resultado ou o motivo de não ter dado. Se alguma fonte ou etapa faltou, termine dizendo EXATAMENTE o que faltou e por quê, depois de entregar o que deu para responder; não peça esclarecimento se já dá para avançar.${personalizacao()}`,
-        { sinal: tarefa.sinal, origem: quemRespondeu, origemCanal: canal }); } catch (e) { return falhaNaAnalise(e); }
+        { sinal: tarefa.sinal, origem: quemRespondeu, origemCanal: canal }); } catch (e) { return falhaNaAnalise(e, { reserva: true }); }
       orcamentoIa.registrarLatencia('analise', Date.now() - tAn);
       tarefa.iniciarEntrega();
       const respostaF = S.cortesia(resposta, pedido);
