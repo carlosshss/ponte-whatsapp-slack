@@ -1045,7 +1045,9 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
         if (COMODO.has(d[DP.estado]) || BORDAS.has(d[DP.estado])) { informar(job, `${it.comodo}: o robô ainda está limpando; espero terminar.`); d = await esperarFimDoComodo(job, it, { cedo: true }); }
         const permitidos = i === 0 && !job.retomada ? new Set([...ENTRE_COMODOS, ...PAUSADO, ...VOLTANDO]) : new Set([...PODE_INICIAR, ...VOLTANDO]);
         if (!permitidos.has(d[DP.estado])) throw new Interrompido(`O robô não está pronto para limpar ${it.comodo} (${ESTADOS[d[DP.estado]] || d[DP.estado]}).`);
-        if (bateria(d) < minimoPassada(d)) d = await esperarCarga(job, it);
+        // ponte que reiniciou com o robô carregando: a espera até BATERIA_RETOMA continua (sem isto ele saía com 33%)
+        const minimo = i === 0 && job.retomada && NA_BASE.has(d[DP.estado]) ? BATERIA_RETOMA : minimoPassada(d);
+        if (bateria(d) < minimo) d = await esperarCarga(job, it);
         const emenda = job.itens.slice(i + 1).some((x) => x.situacao !== 'concluido') && !(job.opcoes.panoACada && (i + 1) % job.opcoes.panoACada === 0);
         it.situacao = 'limpando'; const inicio = Date.now();
         informar(job, `Cômodo ${i + 1} de ${n}: ${it.comodo} (${it.passadas} passada${it.passadas > 1 ? 's' : ''}).`);
