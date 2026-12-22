@@ -667,25 +667,32 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
    */
   async function lerListaCatarinao({ rolagens = 4, paciencia = 4, maxLeituras = 110 } = {}) {
     await voltarTopo();
-    let lidos = [], total = null, paradas = 0, parou = 'teto';
+    // com a lista grande, o Android às vezes entrega só um pedaço da árvore: isso não é fim de lista
+    const achados = new Map();
+    let maior = 0, pedacos = 0, total = null, paradas = 0, parou = 'teto';
+    const lidas = () => Math.max(maior, achados.size);
     for (let t = 0; t < maxLeituras; t++) {
       let v;
       try { v = await olhar('catarinao'); }
-      catch (e) { if (!lidos.length) throw e; log('! apps: catarinao: lista interrompida: ' + e.message); parou = 'erro'; break; }
+      catch (e) { if (!achados.size) throw e; log('! apps: catarinao: lista interrompida: ' + e.message); parou = 'erro'; break; }
       await registrarFechou('catarinao', v);
       const codigo = v.codigo || L.pedidoDaTela(v.nos);
-      if (codigo) { if (!lidos.length) throw Object.assign(new Error(codigo), { codigo }); parou = codigo; break; }
+      if (codigo) { if (!achados.size) throw Object.assign(new Error(codigo), { codigo }); parou = codigo; break; }
       for (const n of v.nos) { const m = /^(\d[\d.]*) produtos encontrados$/i.exec(String(n.texto || '').trim()); if (m) total = Number(m[1].replace(/\./g, '')); }
       const agoraLidos = L.lerOfertas('catarinao', v.nos, { agora: agora() });
-      paradas = agoraLidos.length > lidos.length ? 0 : paradas + 1;
-      if (agoraLidos.length >= lidos.length) lidos = agoraLidos;
-      if (total !== null && lidos.length >= total) { parou = 'fim'; break; }
-      if (paradas >= paciencia) { parou = total === null || lidos.length >= total * 0.95 ? 'fim' : 'parouDeCarregar'; break; }
+      const antes = achados.size;
+      for (const p of agoraLidos) { const k = p.produto.toLowerCase() + '|' + p.preco; if (!achados.has(k)) achados.set(k, p); }
+      const pedaco = agoraLidos.length < maior;
+      if (pedaco && pedacos < 20) pedacos++;
+      else paradas = agoraLidos.length > maior || achados.size > antes ? 0 : paradas + 1;
+      maior = Math.max(maior, agoraLidos.length);
+      if (total !== null && lidas() >= total) { parou = 'fim'; break; }
+      if (paradas >= paciencia) { parou = total === null || lidas() >= total * 0.95 ? 'fim' : 'parouDeCarregar'; break; }
       for (let i = 0; i < rolagens; i++) { await sh('input swipe 540 1800 540 700 300'); await esperar(600); }
       await esperar(900);
     }
-    log(`apps: catarinao: ${lidos.length} de ${total === null ? 'total desconhecido' : total} promoções, parou: ${parou}`);
-    return { produtos: lidos, lista: { lidas: lidos.length, total, parou } };
+    log(`apps: catarinao: ${lidas()} de ${total === null ? 'total desconhecido' : total} promoções, parou: ${parou}`);
+    return { produtos: [...achados.values()], lista: { lidas: lidas(), total, parou } };
   }
   /**
    * Espera a página do encarte parar de mudar: a mesma imagem duas vezes seguidas, sem a barra do relógio. A conta é

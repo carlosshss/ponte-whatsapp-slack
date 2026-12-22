@@ -170,12 +170,12 @@ test('Brasil Atacadista que demora: espera a aba Descontos em vez de desistir', 
 });
 
 // ---- a lista do Catarinão carrega de 20 em 20 (medido no aparelho em 22/12/2026) ----
-test('Catarinão: rola até o total que o app diz ter, mesmo com 6 roladas sem novidade entre os grupos', async () => {
+test('Catarinão: rola até o total que o app diz ter, mesmo com 6 roladas sem novidade entre os grupos e com a árvore vindo pela metade', async () => {
   const pkg = LOJAS_APP.catarinao.pacote, total = 100;
-  let roladas = 0;
+  let roladas = 0, vezes = 0;
   const carregados = () => Math.min(total, 20 * (1 + Math.floor(roladas / 6)));
   const promo = () => arvore(no(pkg, 'Promoções', '', [143, 126, 360, 180]), no(pkg, 'Em Promoção', '', [151, 652, 424, 753]), no(pkg, total + ' produtos encontrados', '', [0, 748, 1080, 860]),
-    ...Array.from({ length: carregados() }, (_, i) => no(pkg, 'OFERTA APP', '', [191, 1065, 402, 1108]) + no(pkg, `Produto Teste ${i} 500g`, '', [112, 1510, 365, 1597]) + no(pkg, 'R$ 9,99', '', [106, 1628, 230, 1673]) + no(pkg, 'R$ 7,99', '', [106, 1681, 272, 1738])));
+    ...Array.from({ length: carregados() }, (_, i) => i).slice(vezes++ % 3 === 2 ? -6 : 0).map((i) => no(pkg, 'OFERTA APP', '', [191, 1065, 402, 1108]) + no(pkg, `Produto Teste ${i} 500g`, '', [112, 1510, 365, 1597]) + no(pkg, 'R$ 9,99', '', [106, 1628, 230, 1673]) + no(pkg, 'R$ 7,99', '', [106, 1681, 272, 1738])));
   const c = celular({ telas: promo });
   c.aoRodar = (x) => { if (/input swipe 540 1800 540 700/.test(x)) roladas++; };
   const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera }).lerMercado('catarinao');
