@@ -2101,9 +2101,11 @@ async function iniciarSlack() {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
   const appsCelular = require('./marketplaces/apps-celular').criarAppsCelular({ log, pastaCapturas: path.join(BASE, 'encartes'),
+    arquivoTempoDeTela: path.join(BASE, 's20', 'logs', 'tempo-de-tela.txt'), // para devolver o ajuste do celular se a ponte cair no meio da leitura
     pastaLogs: path.join(BASE, 's20', 'logs'), // diagnóstico da leitura (XML dos folhetos do Fort)
     // digests das páginas de encarte já lidas (estado.appsLojas.paginasLidas): não relê na mesma semana
     paginasLidas: ((estado.appsLojas = estado.appsLojas || {}).paginasLidas = estado.appsLojas.paginasLidas || {}) });
+  if (statusEstado().gravavel) appsCelular.restaurarTela();
   precosEstoque = require('./precos-estoque').criarPrecosEstoque({ estado, salvarEstado, log, perguntar: (t, o) => (avisos && avisos.pronto() ? avisos.enquete(t, o, null) : Promise.resolve(false)), listar: () => extras.listaEstoque(), buscarNosApps: (item) => appsCasa?.buscarItem(item, { registrar: false }), aCaminho: () => compras.itensACaminho() });
   extras.definirListaDeCompras((local) => precosEstoque.texto(local));
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google,

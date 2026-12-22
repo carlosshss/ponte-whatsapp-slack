@@ -5,7 +5,8 @@ const { AsyncLocalStorage } = require('node:async_hooks');
  * O que este módulo faz: abre o app, rola, lê o texto da tela e, nas lojas, abre a busca por link.
  * O que ele nunca faz: login, senha, carrinho, compra ou pagamento. Os únicos toques são os de
  * chegar às ofertas do mercado (escolher a loja do Fort e a aba de ofertas), e só com o app
- * em primeiro plano. A tela fica acesa no brilho mínimo durante a leitura e é apagada no fim.
+ * em primeiro plano. A tela fica acesa no brilho mínimo durante a leitura e é apagada no fim; o prazo
+ * de apagar sozinha é esticado só nesse período e devolvido depois.
  */
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
@@ -34,7 +35,20 @@ const MAX_TELAS_MERCADO = 150;
 
 /** Limites e gestos do leitor de encartes (lerEncarte). */
 const LIMITES_ENCARTE = { maxPaginas: 30, maxEncartes: 8, diasLidas: 7, maxDigests: 300 };
-const TENTATIVAS_ABRIR_APP = 2, ESPERA_ABRIR_APP = 12000;
+// ESPERA_ABRIR_APP: tempo dado ao app para sair do launcher; ESPERA_PRONTO: depois disso, até aparecer o sinal próprio dele
+const TENTATIVAS_ABRIR_APP = 2, ESPERA_ABRIR_APP = 12000, ESPERA_PRONTO = 30000, PASSO_ABRIR_APP = 2000;
+/**
+ * O S20 não tem senha, mas apaga a tela depois de 30 s sem toque, e a leitura passa mais que isso parada.
+ * Durante a leitura o prazo vira TELA_LEITURA. O número é incomum de propósito: se a ponte cair no meio, a leitura
+ * seguinte reconhece o resto e devolve o prazo guardado em disco (ou TELA_NORMAL).
+ */
+const TELA_LEITURA = '601000', TELA_NORMAL = '30000', TENTATIVAS_LIBERAR = 5;
+/** O sinal de que cada mercado terminou de carregar. Cada app tem o seu. */
+const PRONTO = {
+  fort: (nos) => nos.some((n) => /(^|\n)Promoções$/.test(n.desc || '')),
+  catarinao: (nos) => nos.some((n) => n.texto === 'Promoções') && nos.some((n) => n.texto === 'Encartes' || /^Em Promoção$/i.test(n.texto || '')),
+  brasilAtacadista: (nos) => nos.some((n) => /^Guia \d+ de \d+/i.test(n.desc || '') || (n.clicavel && /^Descontos$/i.test(n.desc || ''))),
+};
 const GESTOS_ENCARTE = {
   horizontal: { gestos: ['input swipe 900 1200 180 1200 350', 'input swipe 1040 1200 60 1200 700'], espera: 1800 },
   vertical: { gestos: ['input swipe 540 1800 540 500 500', 'input swipe 540 2100 540 300 900'], espera: 2200 },
@@ -82,6 +96,29 @@ function digestDaPagina(buf, margemTopo = 150, margemBase = 150) {
     return crypto.createHash('sha1').update(cru.subarray(linha * margemTopo, linha * (altura - margemBase))).digest('hex');
   } catch { return inteiro(); }
 }
+/** Foto sem conteúdo (tela apagada ou em branco): no miolo, toda linha tem uma cor só. Na dúvida, false. */
+function fotoVazia(buf, margem = 150) {
+  try {
+    if (!buf || buf.length < 33 || buf.readUInt32BE(0) !== 0x89504e47) return false;
+    const largura = buf.readUInt32BE(16), altura = buf.readUInt32BE(20), canais = { 0: 1, 2: 3, 4: 2, 6: 4 }[buf[25]];
+    if (buf[24] !== 8 || !canais || buf[28] || altura < margem * 2 + 50) return false;
+    const partes = [];
+    for (let o = 8; o + 8 <= buf.length;) {
+      const n = buf.readUInt32BE(o), nome = buf.toString('latin1', o + 4, o + 8);
+      if (nome === 'IDAT') partes.push(buf.subarray(o + 8, o + 8 + n));
+      if (nome === 'IEND') break;
+      o += 12 + n;
+    }
+    const cru = zlib.inflateSync(Buffer.concat(partes)), linha = 1 + largura * canais;
+    if (cru.length < linha * altura) return false;
+    // linhas ainda filtradas: numa cor só, do 2º pixel em diante todos os pixels são iguais em qualquer filtro
+    for (let y = margem; y < altura - margem; y++) {
+      const i = y * linha + 1 + canais;
+      for (let x = i + canais; x < (y + 1) * linha; x++) if (cru[x] !== cru[x - canais]) return false;
+    }
+    return true;
+  } catch { return false; }
+}
 const MOTIVO_PIOR = ['erro', 'teto', 'repetiu', 'fim'];
 
 const temTexto = (n, re) => re.test(n.desc) || re.test(n.texto);
@@ -120,7 +157,7 @@ const CAMINHOS = {
 
 const codificar = (termo) => encodeURIComponent(String(termo || '').trim()).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 
-function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, capturarPng = null, limitesEncarte = {}, paginasLidas = null, pastaLogs = null } = {}) {
+function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, arquivoTempoDeTela = null, capturarPng = null, limitesEncarte = {}, paginasLidas = null, pastaLogs = null } = {}) {
   const limites = { ...LIMITES_ENCARTE, ...limitesEncarte };
   let aparelho = serial, procurando = null;
   const chamar = rodar || (async (args, semAparelho = false) => {
@@ -173,6 +210,8 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     }
   }
   async function tocar(x, y) { await sh(`input tap ${Math.round(x)} ${Math.round(y)}`); }
+  // o prazo normal de apagar a tela, para devolver mesmo se a ponte cair no meio
+  const arquivoPrazo = arquivoTempoDeTela;
   const pastaImagens = pastaCapturas || path.join(os.tmpdir(), 'ponte-encartes');
   const digest = digestDaPagina;
   let seqImagem = 0;
@@ -210,7 +249,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   let depoisDaTela = Promise.resolve();
   /**
    * Acende a tela no brilho mínimo, roda fn e, aconteça o que acontecer, volta à tela inicial,
-   * apaga a tela e devolve o brilho ao que era. Nenhuma outra configuração do Android é tocada.
+   * apaga a tela e devolve o brilho e o tempo de tela ao que eram. Nenhuma outra configuração do Android é tocada.
    */
   async function comTela(fn) {
     if (donoDaTela && contextoTela.getStore() === donoDaTela) return fn();
@@ -223,8 +262,57 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     finally { donoDaTela = null; liberar(); }
   }
 
+  /** A tela agora: { acesa, trancada, senha }. null = o celular não disse (nunca presumir). */
+  async function estadoDaTela() {
+    const t = await sh('dumpsys power | grep mWakefulness=; dumpsys window policy | grep -E "^ +(showing|secure)="; true');
+    const ler = (re) => { const m = re.exec(t); return m ? m[1] : null; };
+    const acorda = ler(/mWakefulness=(\w+)/), mostra = ler(/\bshowing=(true|false)/), senha = ler(/\bsecure=(true|false)/);
+    return { acesa: acorda && acorda === 'Awake', trancada: mostra && mostra === 'true', senha: senha === 'true' };
+  }
+  /**
+   * Acende e libera a tela, conferindo em vez de esperar um tempo fixo. Sem senha basta deslizar.
+   * Só diz "bloqueado" quando há senha de verdade; se não liberar, "telaApagada".
+   */
+  async function liberarTela() {
+    for (let i = 0; i < TENTATIVAS_LIBERAR; i++) {
+      await sh('input keyevent KEYCODE_WAKEUP');
+      await esperar(1200);
+      await sh('wm dismiss-keyguard');
+      await esperar(1500);
+      const e = await estadoDaTela();
+      if (e.acesa === null || (e.acesa && !e.trancada)) return;
+      if (e.trancada && e.senha) throw Object.assign(new Error('a tela tem senha'), { codigo: 'bloqueado' });
+      if (e.acesa && e.trancada) { await sh('input swipe 540 1900 540 500 250'); await esperar(1200); }
+    }
+    const fim = await estadoDaTela();
+    if (fim.acesa && !fim.trancada) return;
+    throw Object.assign(new Error(`a tela não liberou depois de ${TENTATIVAS_LIBERAR} tentativas`), { codigo: 'telaApagada' });
+  }
+  /** Guarda o prazo normal de apagar a tela e estica durante a leitura. Devolve o valor a restaurar ('' = não mexer). */
+  async function esticarTela() {
+    let antes = (await sh('settings get system screen_off_timeout')).trim();
+    if (antes === TELA_LEITURA) antes = prazoGuardado() || TELA_NORMAL; // resto de uma leitura interrompida
+    if (!/^\d{4,}$/.test(antes)) return '';
+    if (arquivoPrazo) try { fs.writeFileSync(arquivoPrazo, antes); } catch (e) { log('! apps: não guardei o tempo de tela: ' + e.message); }
+    await sh('settings put system screen_off_timeout ' + TELA_LEITURA);
+    return antes;
+  }
+  function prazoGuardado() {
+    try { const v = fs.readFileSync(arquivoPrazo, 'utf8').trim(); return /^\d{4,}$/.test(v) && v !== TELA_LEITURA ? v : ''; } catch { return ''; }
+  }
+  /** Ao ligar: se a última leitura caiu no meio, devolve o tempo de tela. Sem leitura em curso e sem resto, não faz nada. */
+  async function restaurarTela() {
+    if (donoDaTela) return false;
+    try {
+      if ((await sh('settings get system screen_off_timeout')).trim() !== TELA_LEITURA || donoDaTela) return false;
+      await sh('settings put system screen_off_timeout ' + (prazoGuardado() || TELA_NORMAL));
+      log('apps: tempo de tela devolvido depois de uma leitura interrompida');
+      return true;
+    } catch (e) { log('! apps: não conferi o tempo de tela: ' + e.message); return false; }
+  }
+
   async function lerComTela(fn) {
-    let modo = '', brilho = '';
+    let modo = '', brilho = '', prazo = '';
     try {
       try {
         modo = (await sh('settings get system screen_brightness_mode')).trim();
@@ -233,12 +321,11 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       // brilho 1 no modo manual é resto de uma leitura interrompida: o normal é o automático
       if (modo === '0' && brilho === '1') modo = '1';
       await sh('settings put system screen_brightness_mode 0; settings put system screen_brightness 1');
-      await sh('input keyevent KEYCODE_WAKEUP');
-      await esperar(1200);
-      await sh('wm dismiss-keyguard');
-      await esperar(1500);
+      prazo = await esticarTela();
+      await liberarTela();
       return await fn();
     } finally {
+      try { if (prazo) await sh('settings put system screen_off_timeout ' + prazo); } catch (e) { log('! apps: não devolvi o tempo de tela: ' + e.message); }
       try {
         await sh('input keyevent HOME');
         await esperar(800);
@@ -253,10 +340,19 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
 
   /** Lê a tela e confere que ela é do app esperado. Devolve { nos } ou { codigo } com o motivo. */
   async function olhar(loja) {
-    const nos = await capturarTela();
+    let nos = await capturarTela();
     const pacote = LOJAS_APP[loja].pacote;
+    // só o sistema na tela: apagou, está na de deslizar ou a barra de notificações desceu. Libera e olha de novo.
+    const soSistema = () => nos.some((n) => /keyguard|systemui/i.test(n.pacote)) && nos.every((n) => !n.pacote || /keyguard|systemui/i.test(n.pacote));
+    for (let i = 0; i < 2 && soSistema(); i++) {
+      log(`! apps: ${loja}: a tela apagou ou foi coberta; liberando e seguindo`);
+      try { await liberarTela(); } catch (e) { if (e.codigo) return { codigo: e.codigo }; throw e; }
+      await sh('cmd statusbar collapse');
+      await esperar(1000);
+      nos = await capturarTela();
+    }
     if (nos.some((n) => n.pacote === pacote)) return { nos };
-    if (nos.some((n) => /keyguard|systemui/i.test(n.pacote)) && nos.every((n) => !n.pacote || /keyguard|systemui/i.test(n.pacote))) return { codigo: 'bloqueado' };
+    if (soSistema()) return { codigo: 'telaApagada' };
     if (nos.some((n) => /launcher/i.test(n.pacote))) return { codigo: 'naoAbriu' };
     return { codigo: 'aviso' };
   }
@@ -319,7 +415,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     };
     await tentar('foco', 'dumpsys window | grep -E "mCurrentFocus|mFocusedApp"');
     await tentar('instalado', `pm list packages ${pacote}`);
-    await tentar('crash', `logcat -d -b crash | grep ${pacote}`, (t) => t.split(/\r?\n/).filter(Boolean).slice(-5).join('\n'));
+    await tentar('crash', `logcat -d -b crash | grep ${pacote}; true`, (t) => t.split(/\r?\n/).filter(Boolean).slice(-5).join('\n'));
   }
   /** App que já tinha aberto e voltou ao launcher no meio da leitura: mesmo diagnóstico, uma vez por leitura. */
   async function registrarFechou(loja, v) {
@@ -329,14 +425,16 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     log(`! apps: ${loja}: o app fechou durante a leitura (voltou ao launcher)`);
     await diagnosticoNaoAbriu(loja);
   }
+  /** Abre o app do mercado e espera o sinal próprio dele (PRONTO), não um tempo fixo. Sem sinal até o prazo, devolve a tela que tem. */
   async function abrirApp(loja) {
-    const l = LOJAS_APP[loja];
+    const l = LOJAS_APP[loja], pronto = PRONTO[loja];
+    let carregando = 0;
     const abrir = async () => { await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`); await esperar(ESPERA_ABRIR_APP); };
     // processo preso de uma leitura anterior costuma voltar ao launcher sem abrir: começa do zero
     try { await sh(`am force-stop ${l.pacote}`); } catch { /* sem force-stop a abertura segue */ }
     await abrir();
     let aberturas = 1;
-    for (let i = 0; i < 12; i++) {
+    for (let toques = 0; toques < 12;) {
       const v = await olhar(loja);
       if (v.codigo === 'naoAbriu' && aberturas < TENTATIVAS_ABRIR_APP) {
         aberturas++;
@@ -351,15 +449,21 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       if (loja === 'fort') {
         if (nos.some((n) => /^Selecione sua loja preferida/.test(n.desc))) {
           const cartao = nos.filter((n) => n.clicavel && !n.desc && !n.texto && n.x2 - n.x1 > 800 && n.y2 - n.y1 > 250).sort((a, b) => a.y1 - b.y1)[0];
-          if (cartao) { await tocarEm(cartao, 4000); continue; }
+          if (cartao) { toques++; await tocarEm(cartao, 4000); continue; }
         }
         if (nos.some((n) => n.desc === 'Selecione uma loja')) {
           const lojaNo = nos.find((n) => n.clicavel && /^Rio do Sul\b/.test(n.desc));
+          toques++;
           if (lojaNo) { await tocarEm(lojaNo, 4000); continue; }
           await sh('input swipe 540 1800 540 900 450'); await esperar(2000); continue;
         }
       }
-      return nos;
+      if (!pronto || pronto(nos) || carregando >= ESPERA_PRONTO) {
+        if (pronto && !pronto(nos)) log(`! apps: ${loja}: o app abriu, mas não mostrou o começo em ${Math.round(ESPERA_PRONTO / 1000)} s`);
+        return nos;
+      }
+      carregando += PASSO_ABRIR_APP;
+      await esperar(PASSO_ABRIR_APP);
     }
     return telaOuFalha(loja);
   }
@@ -371,7 +475,12 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     const memoria = paginasLidas ? (paginasLidas[loja] || {}) : null;
     const janela = limites.diasLidas * 86400000;
     const guardar = async () => {
-      const buf = await tirarPrint();
+      let buf = await tirarPrint();
+      if (fotoVazia(buf)) { // tela apagada ou página ainda em branco: nunca vira página lida
+        await liberarTela(); await esperar(2500);
+        buf = await tirarPrint();
+        if (fotoVazia(buf)) throw new Error('a foto do encarte saiu vazia');
+      }
       if (!buf || !buf.length) return false;
       const d = digest(buf);
       if (vistos.has(d)) return false;
@@ -551,43 +660,118 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     }
     return { produtos, capturas, digests, encartes };
   }
+  /**
+   * Lista de promoções do Catarinão: cresce de 20 em 20 conforme rola, e a árvore da tela guarda tudo o que já carregou.
+   * Medido no aparelho em 22/12/2026: cada grupo pede umas 6 roladas, e o app diz o total ("808 produtos encontrados").
+   * Rola 4 vezes por leitura; termina no total, ou depois de `paciencia` leituras sem produto novo.
+   */
+  async function lerListaCatarinao({ rolagens = 4, paciencia = 4, maxLeituras = 110 } = {}) {
+    await voltarTopo();
+    let lidos = [], total = null, paradas = 0, parou = 'teto';
+    for (let t = 0; t < maxLeituras; t++) {
+      let v;
+      try { v = await olhar('catarinao'); }
+      catch (e) { if (!lidos.length) throw e; log('! apps: catarinao: lista interrompida: ' + e.message); parou = 'erro'; break; }
+      await registrarFechou('catarinao', v);
+      const codigo = v.codigo || L.pedidoDaTela(v.nos);
+      if (codigo) { if (!lidos.length) throw Object.assign(new Error(codigo), { codigo }); parou = codigo; break; }
+      for (const n of v.nos) { const m = /^(\d[\d.]*) produtos encontrados$/i.exec(String(n.texto || '').trim()); if (m) total = Number(m[1].replace(/\./g, '')); }
+      const agoraLidos = L.lerOfertas('catarinao', v.nos, { agora: agora() });
+      paradas = agoraLidos.length > lidos.length ? 0 : paradas + 1;
+      if (agoraLidos.length >= lidos.length) lidos = agoraLidos;
+      if (total !== null && lidos.length >= total) { parou = 'fim'; break; }
+      if (paradas >= paciencia) { parou = total === null || lidos.length >= total * 0.95 ? 'fim' : 'parouDeCarregar'; break; }
+      for (let i = 0; i < rolagens; i++) { await sh('input swipe 540 1800 540 700 300'); await esperar(600); }
+      await esperar(900);
+    }
+    log(`apps: catarinao: ${lidos.length} de ${total === null ? 'total desconhecido' : total} promoções, parou: ${parou}`);
+    return { produtos: lidos, lista: { lidas: lidos.length, total, parou } };
+  }
+  /**
+   * Espera a página do encarte parar de mudar: a mesma imagem duas vezes seguidas, sem a barra do relógio. A conta é
+   * feita no próprio celular (não traz a foto). O "Carregando..." do Catarinão fica na árvore mesmo com a página pronta.
+   */
+  async function esperarFotoParada(vezes = 12) {
+    let antes = null;
+    for (let i = 0; i < vezes; i++) {
+      const d = (/^[0-9a-f]{32}/.exec((await sh('screencap | tail -c +1100000 | md5sum')).trim()) || [])[0];
+      if (!d) { await esperar(3000); return false; }
+      if (d === antes) return true;
+      antes = d;
+      await esperar(1200);
+    }
+    return false;
+  }
+  const RE_CODIGO_IMAGEM = /^[A-Za-z0-9+/]{16,}=*$/;
+  /** Nomes dos encartes à vista: a coluna de texto ao lado da miniatura, em maiúsculas ou não. */
+  const encartesDoCatarinao = (ns) => ns.filter((n) => n.x1 >= 200 && n.x1 <= 300 && n.y1 > 400 && n.y1 < 2150 && String(n.texto || '').trim().length > 3 && !/^Novo$/i.test(n.texto) && !/^V[áa]lid|^At[ée] \d/i.test(n.texto) && !RE_CODIGO_IMAGEM.test(n.texto));
+  /** Todos os encartes da lista, rolando enquanto aparecer nome novo. */
+  async function listarEncartesCatarinao(primeira) {
+    const nomes = [];
+    let nos = primeira;
+    for (let i = 0; i < 6; i++) {
+      const novos = encartesDoCatarinao(nos).map((n) => n.texto.trim()).filter((t) => !nomes.includes(t));
+      nomes.push(...novos);
+      if (!novos.length || nomes.length < 7) break;
+      await sh('input swipe 540 1900 540 900 500'); await esperar(1500);
+      nos = await telaOuFalha('catarinao');
+    }
+    log(`apps: catarinao: ${nomes.length} encartes na lista (${nomes.join(' | ')})`);
+    return nomes;
+  }
+  async function abrirEncarteCatarinao(nome) {
+    const achar = async () => encartesDoCatarinao(await telaOuFalha('catarinao')).find((n) => n.texto.trim() === nome);
+    let alvo = await achar();
+    if (!alvo) await voltarTopo();
+    for (let i = 0; i < 6 && !(alvo = alvo || await achar()); i++) { await sh('input swipe 540 1900 540 900 500'); await esperar(1500); }
+    if (!alvo) throw new Error('o encarte "' + nome + '" não apareceu na lista');
+    await tocarEm({ x: 540, y: alvo.y }, 3000);
+    await esperarFotoParada();
+  }
+  /**
+   * Catarinão: a tela inicial tem os atalhos Promoções e Encartes. "Voltar" na inicial sai do app, então só voltamos
+   * de uma tela que sabemos ser outra; se mesmo assim o app sair, reabre uma vez e vai direto aos Encartes.
+   */
   async function lerCatarinao() {
     let nos = await abrirApp('catarinao');
+    const atalhoEncartes = (ns) => ns.find((n) => /^Encartes$/.test(n.texto || '') && n.y1 > 500 && n.y1 < 1300);
+    const emPromocoes = (ns) => ns.some((n) => /^Promoções$/.test(n.texto || '') && n.y1 > 0 && n.y1 < 300);
     if (!nos.some((n) => /^Promoções$/.test(n.texto || '') && n.y1 < 300)) {
       const p = nos.find((n) => /^Promoções$/.test(n.texto || '') && n.y1 > 300);
       if (p) { await tocarEm(p, 4000); nos = await esperarTela('catarinao', (ns) => ns.some((n) => /^Promoções$/.test(n.texto || '') && n.y1 < 300)); }
     }
     const tab = nos.find((n) => /^Em Promoção$/i.test(n.texto || '') && n.y1 > 0);
     if (tab) { await tocarEm(tab, 3000); nos = await esperarTela('catarinao', (ns) => ns.some((n) => /produtos encontrados/i.test(n.texto || '')) || ns.some((n) => /^Em Promoção$/i.test(n.texto || '')), { tentativas: 4, ms: 1200 }); }
-    const produtos = await lerLista('catarinao', { paciencia: 5 });
+    if (!emPromocoes(nos) && !atalhoEncartes(nos)) throw Object.assign(new Error('semCaminho'), { codigo: 'semCaminho' });
+    const { produtos, lista } = emPromocoes(nos) ? await lerListaCatarinao() : { produtos: [], lista: null };
     // Encartes (Jornal)
-    await sh('input keyevent BACK'); await esperar(2500);
-    nos = await telaOuFalha('catarinao');
-    for (let i = 0; i < 3 && !nos.some((n) => /^Encartes$/.test(n.texto || '') && n.y1 > 500 && n.y1 < 1300); i++) {
-      await sh('input keyevent BACK'); await esperar(1500); nos = await telaOuFalha('catarinao');
+    if (produtos.length || emPromocoes(nos)) {
+      await voltarTopo();
+      nos = await telaOuFalha('catarinao');
+      for (let i = 0; i < 4 && !atalhoEncartes(nos); i++) {
+        if (PRONTO.catarinao(nos) && !emPromocoes(nos)) break; // já é a inicial: voltar sairia do app
+        await sh('input keyevent BACK'); await esperar(2500);
+        const v = await olhar('catarinao');
+        if (v.codigo === 'naoAbriu') { log('! apps: catarinao: o "voltar" saiu do app; reabrindo para ler os encartes'); nos = await abrirApp('catarinao'); break; }
+        if (v.codigo) throw Object.assign(new Error(v.codigo), { codigo: v.codigo });
+        nos = v.nos;
+      }
     }
     const capturas = [], digests = {};
     let encartes = null;
-    const tile = nos.find((n) => /^Encartes$/.test(n.texto || '') && n.y1 > 500 && n.y1 < 1300);
+    const tile = atalhoEncartes(nos);
     if (tile) {
       await tocarEm(tile, 3500);
-      const en = await esperarTela('catarinao', (ns) => ns.some((n) => /OFERTAS DE DEZEMBRO|TABLÓIDE|PROMOÇÃO|FESTIVAL/i.test(n.texto || '')));
-      const linhas = en.filter((n) => n.texto && /^[A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9][A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9\s]{4,}$/.test(n.texto) && n.y1 > 400 && n.y1 < 2100 && !/^Novo$/.test(n.texto));
+      const en = await esperarTela('catarinao', (ns) => encartesDoCatarinao(ns).length > 0 && !emPromocoes(ns));
+      const nomes = await listarEncartesCatarinao(en);
       const lido = await lerEncarte('catarinao', {
-        modo: 'horizontal', encartes: linhas,
-        abrir: async (linha) => {
-          await tocarEm({ x: 540, y: linha.y }, 4500);
-          for (let t = 0; t < 6; t++) {
-            let d = null; try { d = await telaOuFalha('catarinao'); } catch { /* ainda carregando */ }
-            if (d && !d.some((n) => /Carregando/.test(n.texto || ''))) break;
-            await esperar(3000);
-          }
-        },
+        modo: 'horizontal', encartes: nomes, maxEncartes: limitesEncarte?.maxEncartes ?? 20,
+        abrir: abrirEncarteCatarinao,
         voltar: async () => { await sh('input keyevent BACK'); await esperar(3000); },
       });
       capturas.push(...lido.capturas); Object.assign(digests, lido.digests); encartes = lido.resumo;
     }
-    return { produtos, capturas, digests, encartes };
+    return { produtos, capturas, digests, encartes, lista };
   }
   async function lerBrasil() {
     let nos = await abrirApp('brasilAtacadista');
@@ -629,7 +813,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       const produtos = [...uniq.values()];
       const capturas = r.capturas || [];
       if (!produtos.length && !capturas.length) return falhou(loja, 'semProduto');
-      return { loja, produtos, capturas, digests: r.digests || {}, encartes: r.encartes || null, codigo: null, motivo: null };
+      return { loja, produtos, capturas, digests: r.digests || {}, encartes: r.encartes || null, lista: r.lista || null, codigo: null, motivo: null };
     });
   }
 
@@ -742,6 +926,6 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     }
     return itens.slice(0, 20);
   }
-  return { disponivel, capturarTela, comTela, lerMercado, buscarNaLoja, promocoesDaLoja, ofertasDoApp, pesquisar, pedidos, lerEncarte, marcarLidas, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
+  return { disponivel, restaurarTela, capturarTela, comTela, lerMercado, buscarNaLoja, promocoesDaLoja, ofertasDoApp, pesquisar, pedidos, lerEncarte, marcarLidas, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
 }
-module.exports = { criarAppsCelular, indicadorDePagina, digestDaPagina, LIMITES_ENCARTE, LOJAS_APP, MERCADOS, LOJAS, CAMINHOS, codificar, MAX_TELAS_MERCADO };
+module.exports = { criarAppsCelular, indicadorDePagina, digestDaPagina, fotoVazia, LIMITES_ENCARTE, LOJAS_APP, MERCADOS, LOJAS, CAMINHOS, codificar, MAX_TELAS_MERCADO };
