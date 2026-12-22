@@ -10,13 +10,13 @@ for (const parte of ['agora', 'mes', 'longo-prazo', 'cartoes', 'extrato']) {
       vigiaFontes: [{ chave: 'banco-saldo', nome: 'Saldo teste', estado: 'sem_leitura' }, { chave: 'apps-mercado', nome: 'Outras fontes' }] };
     const tela = app.ctx.dinheiroComAtalhos(d, ...app.destinoAtual().slice(1));
     assert.match(texto(tela), /Mês.*Contas.*Extrato.*Longo prazo/s);
-    if (parte === 'agora') {
+    if (parte === 'longo-prazo') {
       assert.match(texto(tela), /Saldo teste.*sem leitura válida/is);
       assert.doesNotMatch(texto(tela), /Outras fontes/);
     }
     const blocos = doTipo(tela, 'details').filter(n => n.classList.contains('din-bloco'));
-    assert.equal(blocos.length, parte === 'agora' ? 0 : parte === 'longo-prazo' ? 2 : 5);
-    assert.deepEqual(blocos.filter(n => n.open).map(n => n.dataset.dobra), ['cartoes','extrato'].includes(parte) ? ['din-' + parte] : []);
+    assert.equal(blocos.length, { agora: 2, mes: 2, 'longo-prazo': 1, cartoes: 0, extrato: 2 }[parte]);
+    assert.deepEqual(blocos.filter(n => n.open).map(n => n.dataset.dobra), []);
   });
 }
 test('Destino conforme os componentes do total', () => {

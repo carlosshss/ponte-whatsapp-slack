@@ -9344,6 +9344,7 @@ require('./teste-f08-aspirador');
 require('./teste-f08-publicacoes');
 require('./teste-f11-casca');
 require('./teste-f11-totais');
+require('./teste-f11-dinheiro');
 
 require('./teste-casa-pendencias');
 require('./teste-casa-acoes');
