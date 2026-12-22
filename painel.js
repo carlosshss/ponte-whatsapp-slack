@@ -424,17 +424,8 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     }
     const maisCompra = [...porItem.values()].sort((a, b) => b.total - a.total).map((e) => ({ ...e, total: brl(e.total) }));
     const A = estado.avisos || {};
-    // Água e calorias de hoje (bemestar) — só números do dia, nada de refeições detalhadas.
-    const B = estado.bemestar || {};
-    const refHoje = (B.refeicoes || []).filter((r) => r.dia === diaHoje);
-    const aguaHoje = ((B.agua && B.agua.copos) || []).filter((c) => c.dia === diaHoje).reduce((s, c) => s + (Number(c.ml) || 0), 0);
-    const bemEstar = {
-      kcal: refHoje.reduce((s, r) => s + (Number(r.kcal) || 0), 0),
-      refeicoes: refHoje.length,
-      metaKcal: Number(B.metaKcal) || 0,
-      aguaMl: aguaHoje,
-      metaAguaMl: Number((B.agua && B.agua.metaMl) || 0),
-    };
+    // Água, refeições de hoje, últimos 14 dias e a meta de calorias (bemestar-meta.js).
+    const bemEstar = require('./bemestar-meta').resumoPainel(estado.bemestar, hoje);
     const medicao = diagnostico();
     const servidor = await dadosServidor(), melhorias = melhoriasLista(), dia = casa ? casa.dados({ trs: trsDoBanco() }) : null, doBanco = banco();
     const bateria = aparelho ? await Promise.resolve().then(() => aparelho()).then((x) => x?.bateria || null).catch(() => null) : null;
@@ -629,7 +620,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const reg = lerSenha();
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const nome = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');
-      if (!/^(index\.html|app\.js|app-(?:nucleo|dinheiro|dinheiro-telas|casa|casa-telas|ofertas|compras|arvore|robo|aspirador|aspirador-planta|extrato|casca)\.js|app\.css|tema\.js|manifest\.webmanifest|icone-(?:180|192|512)\.png)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
+      if (!/^(index\.html|app\.js|app-(?:nucleo|bemestar|dinheiro|dinheiro-telas|casa|casa-telas|ofertas|compras|arvore|robo|aspirador|aspirador-planta|extrato|casca)\.js|app\.css|tema\.js|manifest\.webmanifest|icone-(?:180|192|512)\.png)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
       let e;
       try {
         const arq = path.join(PASTA, nome), mtimeMs = fs.statSync(arq).mtimeMs;
@@ -1056,6 +1047,15 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       if (!c || typeof c.acao !== 'string') return json(res, 400, { erro: 'Ação de agenda inválida.' });
       const r = await agenda.acao(c);
       return json(res, r?.ok ? 200 : 400, r?.ok ? r : { erro: r?.texto || 'Agenda indisponível.' });
+    }
+    if (url.pathname === '/api/bemestar' && req.method === 'POST') {
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c; try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      const meta = require('./bemestar-meta');
+      const r = meta.acaoPainel((estado.bemestar = estado.bemestar || {}), c);
+      if (!r.ok) return json(res, 400, { erro: r.texto });
+      if (r.gravar) { salvarEstado(); log('painel: meta de calorias atualizada'); } // peso, altura e idade nunca vão para o log
+      return json(res, 200, { ok: true, texto: r.texto, conta: r.conta ? { ok: r.conta.ok, texto: meta.textoDaConta(r.conta) } : null, bemEstar: r.gravar ? meta.resumoPainel(estado.bemestar) : null });
     }
     if (url.pathname === '/api/aspirador' || url.pathname === '/api/aspirador/estado') {
       if (!aspirador) return json(res, 503, { erro: 'Robô aspirador indisponível neste painel.' });

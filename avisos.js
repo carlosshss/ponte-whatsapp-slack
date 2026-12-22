@@ -21,8 +21,9 @@ const TIPOS = {
   remedio: 'remédio da manhã', agua: 'água', mercado: 'mercado (estoque, preços, relatório semanal)', resumos: 'resumo do dia',
   prazos: 'prazos, manutenções e aniversários', grupos: 'resumo e menções em grupos', empresas: 'empresas (protocolo, golpe, cobrar resposta)', emails: 'e-mails (contas, rastreio)', banco: 'banco (saídas sem explicação e entradas)',
   aparelho: 'aparelho (S20 fora da tomada, bateria baixa, quente, memória cheia ou reiniciado)',
+  refeicoes: 'refeições de sempre (pergunta no café, almoço e janta se você comeu aquilo)',
 };
-const ALIAS = { remedio: 'remedio', remedios: 'remedio', agua: 'agua', mercado: 'mercado', estoque: 'mercado', resumo: 'resumos', resumos: 'resumos', prazo: 'prazos', prazos: 'prazos', aniversario: 'prazos', aniversarios: 'prazos', grupo: 'grupos', grupos: 'grupos', empresa: 'empresas', empresas: 'empresas', email: 'emails', emails: 'emails', banco: 'banco', bancos: 'banco', aparelho: 'aparelho', celular: 'aparelho', servidor: 'aparelho', bateria: 'aparelho' };
+const ALIAS = { remedio: 'remedio', remedios: 'remedio', agua: 'agua', mercado: 'mercado', estoque: 'mercado', resumo: 'resumos', resumos: 'resumos', prazo: 'prazos', prazos: 'prazos', aniversario: 'prazos', aniversarios: 'prazos', grupo: 'grupos', grupos: 'grupos', empresa: 'empresas', empresas: 'empresas', email: 'emails', emails: 'emails', banco: 'banco', bancos: 'banco', aparelho: 'aparelho', celular: 'aparelho', servidor: 'aparelho', bateria: 'aparelho', refeicao: 'refeicoes', refeicoes: 'refeicoes', comida: 'refeicoes', calorias: 'refeicoes' };
 
 function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersistido = () => null, destinoGrupo = () => null, abrirQr, paginaQr, acharNavegador, argsNavegador = [], fallback, aoReceber = null, aoVotar = null, aoGrupo = null, aoDireto = null, motor = 'baileys', silencio = () => false }) {
   const path = require('path');
@@ -665,6 +666,9 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       return true;
     } catch (e) { log(`! avisos: enquete falhou (${e.message})`); return false; }
   }
+  /** Pergunta de um tipo desligável, com código para reconhecer o toque: só fora do silêncio (geral e do tipo) e com o canal no ar. */
+  const podePerguntar = (tipo) => A.tipos[tipo] !== false && !silencio() && !silencioDoTipo(tipo) && !!(A.ativo && estaPronto() && destino() && cli);
+  const pergunta = async (titulo, opcoes, tipo) => (podePerguntar(tipo) ? telaMenu(`🔔 ${titulo}`, opcoes) : null);
   /** Tela do menu: devolve o código da enquete (para saber depois qual foi tocada) ou null se não deu. */
   async function telaMenu(titulo, opcoes) {
     const alvo = destino();
@@ -779,6 +783,6 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     } catch (e) { log(`! avisos: arquivo não saiu (${e.message})`); return false; }
   }
 
-  return { historicoDe: (ids) => (mb && mb.historicoDe ? mb.historicoDe(ids) : Promise.resolve({ ok: false, motivo: 'número de avisos desconectado', mensagens: [] })), direto, arquivoDireto, numeroAvisos: () => numero, resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,adiadosSilencio:filaSilencio.total(),conectado:estaPronto(),historico: caixaAvisos.listar() }), moverNotificacao: caixaAvisos.mover, origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []), fecharAssuntos, fecharLotes, ordemDeEntrega };
+  return { podePerguntar, pergunta, historicoDe: (ids) => (mb && mb.historicoDe ? mb.historicoDe(ids) : Promise.resolve({ ok: false, motivo: 'número de avisos desconectado', mensagens: [] })), direto, arquivoDireto, numeroAvisos: () => numero, resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,adiadosSilencio:filaSilencio.total(),conectado:estaPronto(),historico: caixaAvisos.listar() }), moverNotificacao: caixaAvisos.mover, origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []), fecharAssuntos, fecharLotes, ordemDeEntrega };
 }
 module.exports = { criarAvisos, TIPOS };

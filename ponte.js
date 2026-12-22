@@ -1611,6 +1611,8 @@ async function iniciarSlack() {
         const rc = compromissos.votarConfirmacaoAgendamento(opcao, idEnquete, quem);
         if (rc !== undefined) return rc;
       }
+      // refeição de sempre ("Comi isso" / "Outra coisa" / "Não comi"): resposta exata, reconhecida pelo código da enquete
+      if (bemestar && statusEstado().gravavel) { const rb = bemestar.tocar(opcao, idEnquete); if (rb !== undefined) return rb; }
       // enquete de seleção múltipla da Amazon ("quais itens ponho no carrinho"): marcar não responde; o item "🛒 Pôr os marcados" executa
       if (compras?.tocarEscolha && info?.escolhidas) { const re = await compras.tocarEscolha(info.escolhidas); if (re !== undefined) return re; }
       if (agente?.tocarSelecaoLojas && info?.escolhidas) { const rl = await agente.tocarSelecaoLojas(info.escolhidas); if (rl !== undefined) return rl; } // contato com lojas: marcar não responde; as ações agem
@@ -1823,6 +1825,11 @@ async function iniciarSlack() {
         }
       }
       { const cr = await require('./robo-comandos').confirmacaoDigitada(texto, depsRobo()).catch(() => null); if (cr) return cr; } // "confirmar aspirador CÓDIGO" digitado pelo dono, antes do Claude
+      { const rm = bemestar?.comandoMeta(texto); if (rm) return rm; } // "meu peso 82": dado pessoal, responde aqui sem IA nem histórico de pedidos
+      const refeicaoEsperada = () => { // resposta de "Outra coisa" na pergunta da refeição de sempre
+        const e = bemestar?.respostaEsperada(texto);
+        return e ? { retorno: e.registrar ? midia('refeicao', (r) => bemestar.registrarTexto(texto, r.autorizado)) : e.texto } : null;
+      };
       if (operacoesAtivas && agente) {
         const confirmacao = agente.confirmacaoDireta(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, { enviarArquivo: responderDireto.arquivo });
         if (confirmacao) return confirmacao;
@@ -1830,6 +1837,7 @@ async function iniciarSlack() {
         // "comi ..." continua exato; o menu só responde quando espera uma resposta dele. cfg.avisosClaudePrimeiro=false volta ao modo antigo.
         if (cfg.avisosClaudePrimeiro !== false && !/^comi\s/i.test(texto)) {
           if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); }
+          { const re = refeicaoEsperada(); if (re) return re.retorno; }
           if (msg.deAudio && msg.tarefaAudio) return agente.interpretarAudioNaTarefa(texto, responderDireto, msg.tarefaAudio, !operacoesAtivas);
           const responderPedido = async (t, opcoes) => {
             const entregue = await responderDireto(anotar(t), opcoes);
@@ -1862,6 +1870,7 @@ async function iniciarSlack() {
       const lembrete = await compromissos?.lembreteNatural(texto);
       if (lembrete) return lembrete;
       if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
+      { const re = refeicaoEsperada(); if (re) return re.retorno; }
       if (/^comi\s+.{3,}/i.test(texto)) {
         return midia('refeicao', (r) => bemestar.registrarTexto(texto.replace(/^comi\s+/i, ''), r.autorizado));
       }
@@ -1943,6 +1952,8 @@ async function iniciarSlack() {
   bemestar = require('./bemestar').criarBemEstar({
     estado, salvarEstado, log, enviar: async (texto) => { if (/^💧 Hora/.test(texto) && avisos && avisos.pronto() && await avisos.enquete('Hora de beber água. Quanto bebeu?', ['Bebi 250 ml', 'Bebi 500 ml', 'Mais tarde'], 'agua')) return; return avisar(texto, 'agua'); },
     silencio: () => (compromissos ? compromissos.naoPerturbe() : false),
+    // refeições de sempre: enquete só no número de avisos, tipo desligável "refeicoes"
+    podePerguntar: () => !!avisos?.podePerguntar('refeicoes'), perguntar: (titulo, opcoes) => avisos.pergunta(titulo, opcoes, 'refeicoes'),
     claude: claudeFundo,
   });
   rotinas.incluir('bemestar', { nome: 'Bem-estar', intervalo: 60000, disponivel: () => waPronto, executar: () => bemestar.tique() });

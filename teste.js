@@ -9398,6 +9398,7 @@ require('./teste-f11-casca');
 require('./teste-f11-totais');
 require('./teste-f11-dinheiro');
 require('./teste-f11-hoje');
+require('./teste-bemestar');
 require('./teste-f11-bugs');
 require('./teste-ready-unico');
 require('./teste-cache-compatibilidade');

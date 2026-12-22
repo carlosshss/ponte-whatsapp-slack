@@ -7,6 +7,7 @@ Gerada por `node painel-matriz.js --md` a partir de `painel-matriz.js`. O teste 
 | Pendências do robô (painel-casa.hoje) | `hoje` | `/api/dados` | `hoje/pendencias` | completa |  |
 | Agenda e lembretes (compromissos.js) | `compromissos` | `/api/dados` | `hoje/agenda` | resumo | próximos 8 dias; a agenda completa vem de /api/agenda |
 | Agenda e lembretes (compromissos.js) | `agenda (lista, semana, mês)` | `/api/agenda` | `hoje/agenda` | completa |  |
+| Bem-estar (bemestar-meta.js) | `meta de calorias (peso, altura, idade)` | `/api/bemestar` | `casa/bem-estar` | completa | só grava; peso, altura e idade ficam no estado e nunca vão para o log |
 | Fila do WhatsApp e pendências | `tarefas` | `/api/dados` | `hoje/tarefas` | completa |  |
 | Autorizações do WhatsApp e revisões de compra | `autorizacoes` | `/api/dados` | `robo/autorizacoes` | completa |  |
 | Atendimentos (conversas.js) | `conversas` | `/api/dados` | `hoje/conversas` | resumo | metadados; o texto das conversas não é exposto |
@@ -32,7 +33,7 @@ Gerada por `node painel-matriz.js --md` a partir de `painel-matriz.js`. O teste 
 | Ofertas locais (ofertas.js) | `dia.ofertasLocais` | `/api/dados` | `casa/ofertas` | completa |  |
 | Contas da casa por empresa (contas-busca.js) | `dia.contasCasa` | `/api/dados` | `casa/faturas` | completa |  |
 | Compras já feitas (estado.mercadoProd.compras) | `maisCompra` | `/api/dados` | `casa/compras` | completa |  |
-| Bem-estar do dia (bemestar.js) | `bemEstar` | `/api/dados` | `casa/bem-estar` | resumo | só números do dia; refeições detalhadas não são expostas |
+| Bem-estar do dia (bemestar.js) | `bemEstar` | `/api/dados` | `casa/bem-estar` | resumo | água, refeições de hoje, últimos 14 dias e a meta de calorias |
 | Carrinho, pedidos e entregas (compras.js) | `compras e pedidos` | `/api/compras` | `casa/carrinho` | completa |  |
 | Carrinho, pedidos e entregas (compras.js) | `encomendas` | `/api/dados` | `casa/encomendas` | completa |  |
 | Mercado Livre (compras-mercado-livre.js) | `conexão, oferta, frete e pedido da loja` | `/api/compras/conexao` | `robo/integracoes` | resumo | sem os tokens |
