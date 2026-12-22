@@ -187,15 +187,23 @@ test('leitor fora por mais tempo que o combinado: a Ponte pede para religar, de 
   await new Promise((ok) => http.listen(0, '127.0.0.1', ok));
   const { port } = http.address();
   await new Promise((ok) => http.close(ok)); // porta livre: ninguém responde ainda
-  const c = criarLeitorCliente({ base, url: 'http://127.0.0.1:' + port, limites: { espera: 50, tentar: 10, religar: 100, passoReligar: 100 },
+  // relógio do teste: num celular ocupado, 60 ms de verdade podiam passar dos 100 do limite. Os prazos são os de fábrica (3 min e 1 min)
+  let t = Date.parse('2026-12-22T12:00:00Z');
+  const linhas = [];
+  const c = criarLeitorCliente({ base, url: 'http://127.0.0.1:' + port, agora: () => t, log: (x) => linhas.push(x), limites: { espera: 50, tentar: 10 },
     religar: async () => { if (++vezes === 2) await new Promise((ok) => http.listen(port, '127.0.0.1', ok)); } });
   c.motorDe({ dados: { apps: {}, feitos: {}, horarios: {}, leituras: {} }, salvar() {}, lista: () => [], entregar() {}, contarCompativeis: () => 0, depoisDasFotos: async () => {} });
   c.iniciar();
   try {
-    await dormir(60);
+    await ate(() => linhas.some((x) => /não respondeu/.test(x)), 'perceber que ele está fora');
+    t += 179000; await dormir(100);
     assert.equal(vezes, 0, 'um reinício rápido dele não conta');
-    await ate(() => vezes === 2, 'religar duas vezes');
-    await dormir(400);
+    t += 1000; await ate(() => vezes === 1, 'religar com 3 minutos fora');
+    t += 59000; await dormir(100);
+    assert.equal(vezes, 1, 'não insiste antes de 1 minuto');
+    t += 1000; await ate(() => vezes === 2, 'religar duas vezes');
+    await ate(() => linhas.some((x) => /respondendo de novo/.test(x)), 'perceber que ele voltou');
+    t += 600000; await dormir(400);
     assert.equal(vezes, 2, 'voltou a responder: não religa mais');
   } finally { await c.parar(); http.closeAllConnections(); await new Promise((ok) => http.close(ok)); fs.rmSync(base, { recursive: true, force: true }); }
 });

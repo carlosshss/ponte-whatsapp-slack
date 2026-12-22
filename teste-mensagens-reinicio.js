@@ -256,5 +256,7 @@ test('reinício: SIGTERM/SIGINT da ponte esperam as mensagens antes de salvar o 
   assert.match(corpo, /process\.on\('SIGINT'.*encerrar\(0\)/);
   const prazo = Number(/const PRAZO_MENSAGENS_MS = (\d+)/.exec(fonte)[1]);
   assert.ok(prazo > 0 && prazo < 40000, 's20/aplicar.js espera 40 s pelo /parar antes de mandar SIGTERM; o prazo fica abaixo');
-  assert.ok(fs.readFileSync(path.join(__dirname, '.gitignore'), 'utf8').split('\n').includes('mensagens-dono.json'), 'registro fora do git');
+  // a cópia que o publicador testa não leva o .gitignore: lá não há git para proteger
+  const ignorados = path.join(__dirname, '.gitignore');
+  if (fs.existsSync(ignorados)) assert.ok(fs.readFileSync(ignorados, 'utf8').split('\n').includes('mensagens-dono.json'), 'registro fora do git');
 });
