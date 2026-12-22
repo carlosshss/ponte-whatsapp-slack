@@ -11,25 +11,6 @@ const NOMES_PROCESSOS = {
   ia: ['Estação de IA', 'Respostas dos modelos'],
   vigia: ['Monitoramento', 'Detecção de quedas e recuperação'],
 };
-function preferencia(a, rota, [titulo, descricao] = [maiuscula(a.nome)]) {
-  return el('div', { class: 'item preferencia' }, el('div', {},
-    el('h3', { class: 'nome' }, titulo), descricao ? el('p', { class: 'suave' }, descricao) : null),
-  botao(a.ligado ? 'Ativado' : 'Desativado', { chave: a.chave, ligado: !a.ligado },
-    { rota, classe: 'interruptor', rotuloLongo: titulo, extra: { role: 'switch', 'aria-checked': String(a.ligado) } }));
-}
-function preferenciasRobo(d) {
-  const grupo = (titulo, opcoes, texto, rota, nomes, rodape) => opcoes.length ? el('div', { class: 'robo-preferencias-grupo' },
-    el('div', { class: 'linha' }, el('h3', {}, titulo), el('span', { class: 'suave' }, opcoes.filter((a) => a.ligado).length + ' de ' + opcoes.length + ' ativados')),
-    el('p', { class: 'suave' }, texto), lista(opcoes.map((a) => preferencia(a, rota, nomes?.[a.chave]))), rodape) : null;
-  return secao('preferencias', 'Avisos', el('div', { class: 'robo-preferencias-grade' },
-    grupo('Mensagens no chat', d.opcoes, 'Escolha quais detalhes aparecem nas respostas e nos avisos de andamento.', '/api/opcoes', NOMES_CHAT),
-    grupo('Avisos que você recebe', d.avisos, 'Os lembretes que você pede sempre chegam.', '/api/avisos', null,
-      dobra('avisos-em-lote', 'Alterar todos os tipos de aviso', el('div', { class: 'botoes' },
-        botao('Ligar todos', { chave: 'todos', ligado: true }, { rota: '/api/avisos' }),
-        botao('Desligar todos', { chave: 'todos', ligado: false }, { rota: '/api/avisos', pergunta: 'Desligar todos os avisos?' }))))),
-    !d.opcoes.length && !d.avisos.length ? vazio('Nenhuma preferência disponível.') : null);
-}
-
 async function carregarRegistro(nome) {
   const requisicao = { nome, carregando: true };
   registro = requisicao;
@@ -136,18 +117,19 @@ function secaoAparelho() {
   return el('div', { class: 'aparelho' }, el('div', { id: 'aparelho-vivo' }, partesAparelho()), el('div', { id: 'aparelho-dia' }, graficosAparelho()));
 }
 async function lerAparelho() {
-  if (aparelho.lendo || !csrf || document.visibilityState !== 'visible' || !noDiagnostico()) return;
-  aparelho.lendo = true;
+  if (aparelho.lendo || !csrf || document.visibilityState !== 'visible' || (!noDiagnostico() && (telaDoRobo() !== 'estado' || Date.now() - aparelho.consultaEm < 60000))) return;
+  aparelho.lendo = true; aparelho.consultaEm = Date.now();
   const comSerie = Date.now() - aparelho.serieEm > 5 * 60000;
   try {
     const r = await api('/api/aparelho' + (comSerie ? '?serie=1' : ''));
-    aparelho.dados = r; aparelho.erro = '';
+    aparelho.dados = r; aparelho.lidoEm = r.em || Date.now(); aparelho.erro = '';
     if (r.serie) { aparelho.serie = r.serie; aparelho.serieEm = Date.now(); }
   } catch (e) {
     if (e.status === 401) { aparelho.lendo = false; return abrirLogin('Sua sessão expirou. Entre para continuar.'); }
     aparelho.erro = e.status === 404 ? 'As medidas do aparelho não estão disponíveis.' : 'Não consegui medir agora. Tento de novo em instantes.';
   }
   aparelho.lendo = false;
+  atualizarEstadoAparelho();
   document.getElementById('aparelho-vivo')?.replaceChildren(...partesAparelho());
   if (comSerie) {
     const dia = document.getElementById('aparelho-dia'), dobraHoras = dia?.querySelector('[data-dobra]');
@@ -170,11 +152,7 @@ function diagnosticoRobo(d) {
       el('div', {}, el('h3', { class: 'nome' }, nome), detalhe ? el('p', { class: 'suave' }, detalhe) : null),
       etiqueta(a.vivo ? 'No ar' : 'Parado', a.vivo ? 'bom' : 'atencao'),
       a.vivo && (numeroDisponivel(a.pss) || numeroDisponivel(a.rss)) ? el('span', { class: 'suave' }, 'Memória ' + Math.round((numeroDisponivel(a.pss) ? a.pss : a.rss) / 1048576) + ' MB') : null,
-      el('div', { class: 'botoes' }, ver,
-        a.reiniciavel ? botao('Reiniciar', { nome: a.nome }, {
-          rota: '/api/agentes/reiniciar', rotuloLongo: 'Reiniciar ' + nome, classe: 'leve',
-          pergunta: 'Reiniciar ' + nome + '?' + (a.aviso ? '\n\n' + a.aviso : ''),
-        }) : null)),
+      el('div', { class: 'botoes' }, ver)),
     aberto ? el('div', { id: 'registro-agente', class: 'registro-agente' },
       registro.carregando ? el('p', { class: 'suave', role: 'status' }, 'Carregando registro…')
         : el('div', {}, el('div', { class: 'linha' }, el('span', { class: 'suave' }, 'Últimas 120 linhas'),
@@ -206,93 +184,6 @@ function diagnosticoRobo(d) {
     sistema.length ? dobra('sistema', 'Informações do sistema', el('ul', { class: 'suave' }, sistema.map((t) => el('li', {}, t)))) : null);
 }
 
-function desempenhoIA(ia) {
-  const nomes = { codex: 'Codex', deepseek: 'DeepSeek' };
-  if (!ia) return null;
-  const ordem = (ia.ordemReservaLocal || []).map((motor) => nomes[motor]).filter(Boolean);
-  const motores = Object.entries(nomes).map(([motor, nome]) => {
-    const m = ia[motor] || {}, limite = ia.limiteDiarioLocal?.[motor];
-    const detalhes = [
-      m.modelo,
-      Number.isFinite(m.latenciaMs) ? 'Última execução em ' + (m.latenciaMs / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' s' : '',
-      limite && numeroDisponivel(limite.limite) ? limite.chamadas + ' de ' + limite.limite + ' chamadas locais hoje' : '',
-      m.pausaAte > Date.now() ? 'Pausado até ' + quandoLeitura(m.pausaAte) : '',
-      m.ultimoErro ? 'Último erro: ' + m.ultimoErro : '',
-    ].filter(Boolean);
-    return el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, nome),
-      etiqueta(m.disponivel ? 'Disponível' : 'Indisponível', 'neutro')),
-      detalhes.length ? el('p', { class: 'suave' }, detalhes.join(' · ')) : null);
-  });
-  return secao('desempenho-ia', 'IA de reserva',
-    ordem.length ? el('p', { class: 'suave' }, 'Ordem local: ' + ordem.join(' → ')) : null, lista(motores));
-}
-
-function desempenhoRobo(d){
-  const m=d.metricasWhatsApp, a=d.entregaAvisos;
-  const tempo=v=>Number.isFinite(v)?(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})+' s':'Sem amostra';
-  const medida=(titulo,x)=>el('div',{class:'cartao indicador'},el('dt',{},titulo),el('dd',{},tempo(x?.ms)),el('dd',{class:'suave'},'Quase todos levam até isso · '+(x?.amostra||0)+' pedidos medidos'));
-  return [secao('desempenho','Pedidos do WhatsApp',m?el('dl',{class:'indicadores'},medida('Primeira resposta',m.primeiraResposta),medida('Espera na fila',m.espera),medida('Duração da execução',m.duracao)):vazio('Métricas ainda indisponíveis.'),
-    m?el('p',{class:'suave'},m.fila+' na fila · '+m.rodando+' processando · '+m.falhas+' falhas · '+m.interrompidos+' interrompidos. Amostra: '+m.total+' registros recentes. Primeira resposta inclui aviso de andamento; não comprova leitura pelo destinatário.'):null,
-    m?.desde != null ? el('p',{class:'suave'},'Registros recebidos de '+quandoLeitura(m.desde)+' até '+quandoLeitura(m.ate)+'.') : null,
-    m?.canais?.length ? el('div',{class:'resumo-areas'},m.canais.map(c=>el('article',{class:'cartao'},
-      el('h3',{},c.canal), el('p',{class:'suave'},quantidade(c.total,'pedido registrado','pedidos registrados')),
-      el('dl',{class:'indicadores'},medida('Primeira resposta',c.primeiraResposta),medida('Espera na fila',c.espera)),
-      el('p',{class:'suave'},c.ate3s.amostra ? c.ate3s.quantidade+' de '+c.ate3s.amostra+' primeiras respostas medidas em até 3 s.' : 'Ainda sem primeiras respostas medidas.'),
-      el('p',{class:'suave'},c.semPrimeiraResposta+' sem primeira resposta medida · '+c.falhas+' falhas · '+c.contagem.parcial+' parciais · '+c.contagem.cancelado+' cancelados.')))) : null,
-    el('p',{class:'suave'},'Os tempos juntam pedidos rápidos e demorados.'),
-    atalho('hoje/tarefas','Ver tarefas')),
-    secao('entregas','Notificações',a?el('div',{class:'resumo-areas'},
-      ...[['Enviados por avisos',a.avisos],['Enviados ao grupo',a.grupo],['Juntando para enviar',a.lotes],['Reenvios pendentes',a.pendentes],['Falhas de entrega',a.falhas],['Suprimidos por preferência',a.mudo]].map(([k,v])=>el('div',{class:'cartao'},el('p',{class:'suave'},k),el('strong',{class:'g'},v)))):vazio('Sem leitura do transporte de avisos.'),
-      el('p',{class:'suave'},'Contadores de notificações desde a inicialização; não incluem mensagens diretas.'),
-      atalho('robo/notificacoes','Histórico de notificações'),atalho('robo/preferencias','Configurar notificações')), desempenhoIA(d.ias)];
-}
-function centralNotificacoes(d) {
-  const a = d.entregaAvisos;
-  const rotulos = {
-    avisos: 'Aceito pelo número de avisos', grupo: 'Aceito pelo grupo', espera: 'Aguardando reenvio',
-    falhas: 'Não foi enviado', mudo: 'Suprimido por preferência', reenviado: 'Reenvio aceito',
-    silencio: 'Adiado por horário de silêncio', descartado: 'Descartado', expirado: 'Prazo de envio vencido', desconhecido: 'Resultado do envio desconhecido',
-  };
-  const caixa = { nova: 'Nova', lida: 'Lida', adiada: 'Adiada', arquivada: 'Arquivada', resolvida: 'Resolvida' };
-  const categorias = new Map((d.avisos || []).map((i) => [i.chave, i.nome]));
-  const itens = a?.historico || [];
-  // eventos repetidos já chegam agrupados do servidor (P1/M15); sem agrupamento cada evento é um grupo de um
-  const grupos = a?.grupos || itens.map((i) => ({ ...i, ids: [i.id], repeticoes: 1, primeiraEm: i.em, ultimaEm: i.em, confirmadas: i.entregueEm ? 1 : 0, naoConfirmadas: i.entregueEm ? 0 : 1 }));
-  const mudar = (i, acao, texto) => botao(texto + (i.repeticoes > 1 ? ' (' + i.repeticoes + ')' : ''), i.repeticoes > 1 ? { ids: i.ids, acao } : { id: i.id, acao }, { rota: '/api/notificacoes', classe: 'leve' });
-  const linhas = grupos.map((i) => {
-    const tipo = (i.tipos || []).map((k) => maiuscula(categorias.get(k) || k)).join(' · ') || 'Outros';
-    const nome = caixa[i.caixa] || 'Nova';
-    // só chama de entrega o que tem confirmação; falha ou resultado desconhecido continua aparecendo como tal
-    const situacao = i.repeticoes > 1
-      ? (i.confirmadas === i.repeticoes ? 'Entrega confirmada em todos' : i.confirmadas ? i.confirmadas + ' de ' + i.repeticoes + ' com entrega confirmada · ' + (rotulos[i.situacao] || 'Estado desconhecido') : rotulos[i.situacao] || 'Estado desconhecido')
-      : i.entregueEm ? 'Entrega confirmada ' + quandoLeitura(i.entregueEm) : rotulos[i.situacao] || 'Estado desconhecido';
-    const emAberto = i.caixa === 'nova' || i.caixa === 'lida';
-    return {
-      termo: [tipo, situacao, i.situacao, nome, i.privado ? 'privado' : 'comum'].join(' '), tipo: i.caixa || 'nova', tipos: i.tipos?.length ? i.tipos : ['outros'],
-      no: el('article', { class: 'item aviso-historico' },
-        el('div', { class: 'linha' }, el('strong', { class: 'nome' }, tipo), etiqueta(nome, i.caixa === 'nova' ? 'info' : 'neutro')),
-        (i.textos?.length || i.texto) ? (i.textos?.length ? i.textos : [i.texto]).map((t) => el('p', { class: 'texto-aviso' }, t)) : el('p', { class: 'suave' }, 'O texto deste aviso não foi guardado (registro antigo).'),
-        el('p', { class: 'suave' }, [situacao, i.repeticoes > 1 ? quantidade(i.repeticoes, 'evento igual', 'eventos iguais') + ' de ' + quandoLeitura(i.primeiraEm) + ' a ' + quandoLeitura(i.ultimaEm) : quandoLeitura(i.em), i.privado ? 'Privada' : 'Comum', quantidade(i.quantidade || 1, 'mensagem', 'mensagens')].filter(Boolean).join(' · ')),
-        i.adiadoAte ? el('p', { class: 'suave' }, 'Volta à caixa em ' + quandoLeitura(i.adiadoAte)) : null,
-        i.ids?.length && i.ids.every(Boolean) ? el('div', { class: 'botoes' },
-          i.caixa === 'nova' ? mudar(i, 'lida', 'Marcar como lida') : mudar(i, 'nova', 'Voltar à caixa'),
-          emAberto ? mudar(i, 'adiada', 'Adiar por 1 hora') : null,
-          emAberto ? mudar(i, 'resolvida', 'Resolver') : null,
-          i.caixa !== 'arquivada' ? mudar(i, 'arquivada', 'Arquivar') : null) : null),
-    };
-  });
-  return [secao('notificacoes', 'Central de notificações',
-    !a ? vazio('Transporte de avisos indisponível nesta leitura.') : el('div', { class: 'resumo-areas' },
-      ...[[grupos.filter((i) => i.caixa === 'nova').length, 'Na caixa'], [a.pendentes, 'Reenvios privados'], [a.adiadosSilencio, 'Avisos comuns em silêncio'], [grupos.filter((i) => i.situacao === 'falhas').length, 'Não enviados']]
-        .map(([v, t]) => el('div', { class: 'cartao' }, el('p', { class: 'suave' }, t), el('strong', { class: 'g' }, numeroDisponivel(v) ? v : 'Indisponível')))),
-    el('p', { class: 'suave' }, 'Histórico operacional dos últimos 120 eventos. As ações organizam a caixa do painel.'),
-    el('div', { class: 'botoes' }, atalho('robo/preferencias', 'Preferências de avisos'), atalho('robo/desempenho', 'Ver desempenho')),
-    filtravel('historico-avisos', 'Buscar categoria ou situação', [['', 'Todas as notificações'], ...Object.entries(caixa)], linhas,
-      'lista', 'Nenhum evento de notificação registrado.', 'Nenhuma notificação corresponde aos filtros.', 'Estado na caixa', [
-        { chave: 'categoria', rotulo: 'Categoria', opcoes: [['', 'Todas as categorias'], ...[...categorias].map(([k, n]) => [k, n]), ['outros', 'Outros']], combina: (l, v) => l.tipos.includes(v) }]),
-    a?.testes?.length ? dobra('avisos-teste', 'Mensagens de teste (' + a.testes.length + ')', el('p', { class: 'suave' }, 'Envios feitos para testar o número de avisos. Ficam guardados aqui, mas não contam como avisos reais nem entram no Resumo do dia.'),
-      lista(a.testes.map((i) => el('div', { class: 'item' }, el('p', { class: 'texto-aviso' }, i.texto), el('p', { class: 'suave' }, quandoLeitura(i.em)))))) : null)];
-}
 let conexaoMercadoLivre = null, requisicaoConexaoMercadoLivre = null, formConexaoMercadoLivre = null;
 
 function carregarConexaoMercadoLivre() {
@@ -377,19 +268,6 @@ function abaIntegracoes(d) {
       el('code', {}, 'node google.js autorizar'), el('br'), el('code', {}, 'node google.js revogar')));
 }
 
-const ROTA_LEGIVEL = { '/api/login': 'Entrada no painel', '/api/sair': 'Saída do painel', '/api/reautenticar': 'Confirmação de senha', '/api/acao': 'Ação no painel', '/api/conversas': 'Atendimento', '/api/notificacoes': 'Notificações', '/api/integracoes/testar': 'Teste de integração', '/api/senha': 'Troca de senha', '/api/chat': 'Chat', '/api/acesso-remoto/desligar': 'Desligar acesso de fora' };
-const resultadoLegivel = (n) => (n < 400 ? 'deu certo' : n === 401 ? 'senha recusada' : n === 403 ? 'sem permissão' : n === 429 ? 'muitas tentativas' : n < 500 ? 'recusado' : 'erro');
-function abaAuditoria(d) {
-  const linhas = (d.auditoria || []).map((i) => ({
-    termo: [i.rota, i.id, i.resultado, i.pedido].join(' '), tipo: i.resultado >= 400 ? 'falhas' : 'sucesso',
-    no: el('article', { class: 'item' },
-      el('div', { class: 'linha' }, el('strong', { class: 'nome' }, ROTA_LEGIVEL[i.rota] || i.rota), etiqueta(resultadoLegivel(i.resultado), i.resultado >= 400 ? 'aviso' : 'neutro')),
-      el('p', { class: 'suave' }, quandoLeitura(i.em)),
-      i.pedido ? atalho('hoje/tarefas/' + i.pedido, 'Abrir ' + i.pedido) : null),
-  }));
-  return secao('auditoria', 'Registro do painel', filtravel('auditoria', 'Buscar no registro', [['', 'Todos'], ['sucesso', 'Sucesso'], ['falhas', 'Falhas']],
-    linhas, 'lista', 'Nenhuma operação recente registrada.', 'Nenhuma operação corresponde aos filtros.'));
-}
 let painelMemoria = null, requisicaoMemoria = null;
 function carregarMemoria() {
   if (requisicaoMemoria) return requisicaoMemoria;
@@ -411,7 +289,7 @@ function abaMemoria() {
   const m = painelMemoria;
   if (!m) return secao('memoria', 'Memória da Ponte', el('p', { role: 'status' }, 'Carregando preferências…'));
   if (m.erro && !m.itens) return secao('memoria', 'Memória da Ponte', vazio('Não consegui ler as preferências.'),
-    el('button', { type: 'button', onclick: () => carregarMemoria() }, 'Tentar novamente'));
+    el('button', { type: 'button', onclick: () => carregarMemoria().then(pintarJanelaRobo) }, 'Tentar novamente'));
   if (!m.disponivel) return secao('memoria', 'Memória da Ponte', vazio('Memória cifrada indisponível. Confira PONTE_SENHA no S20.'));
   const canais = { painel: 'Chat do painel', avisos: 'WhatsApp privado', meu: 'Grupo Meu' };
   const tipos = m.tipos || { preferencia: 'Preferência' };
@@ -466,165 +344,448 @@ function abaMemoria() {
         ...i.tags, i.perfil, ...(i.canais || ['painel']).map((c) => canais[c])].filter(Boolean).join(' · ')),
       dobra('memoria-editar-' + i.id, 'Editar ou remover', formulario(i))))) : vazio('Nenhum registro na memória.'));
 }
-function abaAutorizacoes(d) {
-  const rotulos = { apagar: 'Apagar item do cofre', apagar_perfil: 'Apagar perfil', entregar: 'Entregar item do cofre',
-    parar: 'Encerrar atendimento', agendada: 'Agendar mensagem', compra: 'Revisar compra' };
-  const situacoes = { pendente: 'Aguarda confirmação', expirada: 'Vencida', consumida: 'Confirmação utilizada',
-    atendida: 'Operação processada', recusada: 'Revisão recusada', indeterminada: 'Resultado desconhecido', cancelada: 'Cancelada' };
-  const linhas = (d.autorizacoes || []).map((i) => ({
-    termo: [rotulos[i.tipo], i.canal, situacoes[i.situacao]].join(' '), tipo: i.situacao,
-    no: el('article', { class: 'item' }, el('div', { class: 'linha' },
-      el('strong', { class: 'nome' }, rotulos[i.tipo] || 'Operação'), etiqueta(situacoes[i.situacao] || i.situacao, 'neutro')),
-      el('p', { class: 'suave' }, [i.canal, quandoLeitura(i.em), i.situacao === 'pendente' ? 'Vence ' + quandoLeitura(i.ate) : ''].filter(Boolean).join(' · ')),
-      i.destino ? atalho(i.destino, 'Abrir revisão') : i.situacao === 'pendente' ? vazio('Confirme na conversa que solicitou a operação.') : null),
-  }));
-  return secao('autorizacoes', 'Autorizações', el('p', {}, 'Registro do que você autorizou o robô a fazer. Vazio quer dizer que nada foi registrado ainda.'), el('div', { class: 'botoes' }, atalho('arvore', 'Publicações'), atalho('robo/auditoria', 'Registro do painel')),
-    filtravel('autorizacoes', 'Buscar operação ou canal', [['', 'Todas as situações'], ...Object.entries(situacoes)], linhas, 'lista',
-      'Nenhuma autorização registrada.', 'Nenhuma autorização corresponde aos filtros.'));
-}
-
 const ROTINA_COM_PROBLEMA = new Set(['falhou', 'tempo excedido', 'interrompida', 'dependência indisponível']);
-// o "armado" fica fora do botão: a tela pode ser redesenhada entre o primeiro e o segundo toque
-let desligarArmadoEm = 0;
-function cartaoAcessoExterno() {
-  const armado = () => Date.now() - desligarArmadoEm < 8000;
-  return el('div',{class:'cartao'},el('h3',{},'Acesso externo'),
-    el('p',{class:'suave'},acessoRemotoAtivo?'Ligado por HTTPS. Para desligar são dois toques; depois só dá para religar no celular do robô.':'Desligado no painel local. A ativação só pode ser feita no S20.'),
-    acessoRemotoAtivo ? el('button',{type:'button',class:'leve','data-foco':'desligar-externo',onclick:async(ev)=>{
-      const b=ev.currentTarget;
-      if(!armado()){desligarArmadoEm=Date.now();b.textContent='Confirmar: desligar agora';avisar('Toque de novo para desligar.',true);setTimeout(()=>{if(!armado()&&b.isConnected)b.textContent='Desligar acesso externo';},8100);return;}
-      if(Date.now()-desligarArmadoEm<600) return;
-      desligarArmadoEm=0;
-      try { await api('/api/acesso-remoto/desligar',{}); acessoRemotoAtivo=false; abrirLogin(); raiz.replaceChildren(el('main',{class:'entrada'},el('div',{class:'cartao'},el('h1',{},'Acesso externo desligado'),el('p',{},'O robô continua funcionando. Para reativar, use o painel local no S20.')))); }
-      catch(e){avisar('Não consegui confirmar o desligamento. Pare o túnel no S20.',true);}
-    }},armado() ? 'Confirmar: desligar agora' : 'Desligar acesso externo') : null);
-}
-function fontesDoRobo(d) {
-  const r = d.coerencia;
-  const fontes = Array.isArray(d.vigiaFontes) ? d.vigiaFontes : [];
-  return [
-    fontes.length ? lista(fontes.map(linhaFonteVigiada)) : vazio('Fontes sem informação.'),
-    el('h3', {}, 'Checagem diária'),
-    r ? el('div', {}, el('p', {}, resumoChecagem(r)),
-      (r.divergencias || []).map(x => el('p', {}, x.numero + ' · ' + x.onde,
-        el('br'), Object.entries(x.valores || {}).map(([k,v]) => k + ' ' + (v ?? 'sem dado')).join(' · '))),
-      (r.naoConferidos || []).map(x => el('p', {}, 'Não conferido · ' + x))) : vazio('Sem checagem registrada.'),
-  ];
-}
 function resumoChecagem(r) {
   if (!r?.dia) return 'Sem checagem registrada';
   const estado = r.ok === false ? 'Divergências' : r.ok === true ? 'Sem divergências detectadas' : 'Resultado indisponível';
   return estado + ' em ' + r.dia.split('-').reverse().join('/') + (r.naoConferidos?.length ? ' · checagem parcial' : '');
 }
 
-function abaRobo(d, parte, id, apelido) {
-  const grupo = APELIDOS_DESTINO.robo[parte] || parte;
-  const nav = subsecoes('robo', grupo, [['conexao', 'Conexão'], ['historico', 'Histórico'], ['configuracoes', 'Configurações']]);
-  nav.classList.add('casa-nav');
-  const o = [cabecalho('Robô'), nav];
-  const bloco = (chave, nome, ...nos) => {
-    abrirBlocoPeloApelido('robo-' + chave, [chave], apelido || parte);
-    const detalhe = dobra('robo-' + chave, nome, ...nos);
-    detalhe.classList.add('robo-bloco');
-    o.push(detalhe);
-  };
-  if (grupo === 'historico') {
-    bloco('auditoria', 'Registro do painel', abaAuditoria(d));
-    bloco('autorizacoes', 'Autorizações', abaAutorizacoes(d));
-    bloco('notificacoes', 'Avisos enviados', centralNotificacoes(d));
-    bloco('desempenho', 'Desempenho', desempenhoRobo(d));
-    return o;
+// ---------- f11-robo: Estado, Atividade e Ajustes (protótipo P11, P12 e P13) ----------
+// Cada tela é uma função que devolve só o corpo; o roteador da casca (f11-1) põe título e abas.
+// Funções expostas para o roteador: desenharRoboEstado(d), desenharRoboAtividade(d), desenharRoboAjustes(d).
+const TELA_DO_ROBO = { conexao: 'estado', estado: 'estado', historico: 'atividade', atividade: 'atividade', configuracoes: 'ajustes', ajustes: 'ajustes' };
+const telaDoRobo = () => { const [aba, parte] = destinoAtual(); return aba === 'robo' ? TELA_DO_ROBO[APELIDOS_DESTINO.robo[parte] || parte] || 'estado' : ''; };
+/** Redesenha a tela do Robô mesmo quando o dado que mudou não está na lista que o roteador compara. */
+function redesenharRobo() { if (D && telaDoRobo()) { telaAtual = ''; desenhar(); } }
+const horaCurta = (em) => { const d = new Date(em); return Number.isFinite(d.getTime()) ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''; };
+const emMs = (v) => (typeof v === 'number' ? v : Date.parse(v));
+function emBreve(v) {
+  const dif = emMs(v) - Date.now();
+  if (!Number.isFinite(dif)) return '';
+  if (dif < 60000) return 'agora';
+  const min = Math.round(dif / 60000);
+  if (min < 60) return 'em ' + min + ' min';
+  return min < 1440 ? 'em ' + Math.floor(min / 60) + ' h' : quandoLeitura(emMs(v));
+}
+function rotuloDia(em) {
+  const d = new Date(em), h = new Date(), zero = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const dif = Math.round((zero(h) - zero(d)) / 86400000);
+  if (dif === 0) return 'Hoje';
+  if (dif === 1) return 'Ontem';
+  return maiuscula(d.toLocaleDateString('pt-BR', { weekday: 'long' })) + ', ' + d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+}
+const seloRobo = (texto, tom = 'neutral') => el('span', { class: 'chip ' + tom }, texto);
+/** Uma linha de item: nome e apoio à esquerda, selo ou ação à direita; a linha toda abre quando tem `abre` ou `href`. */
+function linhaRobo({ hora, icone: simbolo, nome, meta, selo, abre, href, extra, classe = '', foco = '' }) {
+  const texto = [el('div', { class: 'name' }, nome), meta ? el('div', { class: 'meta' }, meta) : null];
+  const miolo = abre ? el('button', { type: 'button', class: 'l robo-abre', 'data-foco': foco || null, onclick: abre }, texto)
+    : href ? el('a', { class: 'l robo-abre', href: '#' + href }, texto) : el('div', { class: 'l' }, texto);
+  return el('div', { class: 'row ' + classe },
+    hora ? el('span', { class: 'time' }, hora) : null, simbolo ? el('span', { class: 'ic', 'aria-hidden': 'true' }, simbolo) : null,
+    miolo, selo || null, extra || null, (abre || href) && !selo && !extra ? el('span', { class: 'more', 'aria-hidden': 'true' }, '›') : null);
+}
+const blocoRobo = (titulo, ...nos) => el('div', { class: 'block' }, titulo ? (typeof titulo === 'string' ? el('div', { class: 'bhead' }, el('h3', {}, titulo)) : titulo) : null, ...nos);
+const vazioRobo = (simbolo, texto) => el('div', { class: 'empty' }, el('span', { class: 'chip ok', 'aria-hidden': 'true' }, simbolo), el('span', {}, texto));
+/** Menu "⋯": botões de ação dentro de um details. */
+const menuMais = (rotulo, ...itens) => el('details', { class: 'robo-mais' }, el('summary', { class: 'btn sm', 'aria-label': rotulo }, '⋯'), el('div', { class: 'menu' }, itens));
+
+// ----- janela de detalhe (provisória até o componente da casca; o roteador pode trocar esta função) -----
+let janelaRobo = null;
+function fecharJanelaRobo() {
+  const j = janelaRobo; janelaRobo = null;
+  if (j?.fechar) return j.fechar();
+  if (j) { try { j.no.close(); } catch { /* já fechada */ } j.no.remove(); }
+}
+function pintarJanelaRobo() {
+  if (!janelaRobo) return;
+  const { titulo, sub, corpo } = janelaRobo.montar();
+  if (janelaRobo.fechar) return janelaRobo.no.replaceChildren(...[corpo].flat(Infinity).filter(Boolean));
+  janelaRobo.no.replaceChildren(
+    el('div', { class: 'dhead' }, el('div', {}, el('h2', { class: 'tj', id: 'robo-janela-titulo' }, titulo), sub ? el('div', { class: 'upd' }, sub) : null),
+      el('button', { type: 'button', class: 'x', 'aria-label': 'Fechar', 'data-foco': 'robo-janela-fechar', onclick: fecharJanelaRobo }, '✕')),
+    ...[corpo].flat(Infinity).filter(Boolean));
+}
+function abrirJanelaRobo(montar) {
+  fecharJanelaRobo();
+  if (typeof abrirJanelaDetalhe === 'function') {
+    const { titulo, sub, corpo } = montar();
+    const no = el('div', { class: 'robo-tela' }, [corpo].flat(Infinity));
+    const { fechar } = abrirJanelaDetalhe({ titulo, apoio: sub, corpo: no, aoFechar: () => { janelaRobo = null; } });
+    janelaRobo = { no, montar, fechar };
+    return;
   }
-  if (grupo === 'configuracoes') {
-    o.push(secao('tema', 'Aparência', botaoTema()));
-    const ajustes = [['preferencias', 'Avisos'], ['assistente', 'Assistente'], ['memoria', 'Memória'], ['acesso', 'Acesso externo']];
-    const conteudo = {
-      preferencias: preferenciasRobo(d),
-      assistente: d.dia ? assistenteDaCasa(d.dia.assistente) : vazio('A leitura do assistente está indisponível.'),
-      memoria: abaMemoria(),
-      acesso: cartaoAcessoExterno(),
+  const no = el('dialog', { class: 'robo-tela robo-janela', 'aria-labelledby': 'robo-janela-titulo',
+    onclick: (ev) => { if (ev.target === no) fecharJanelaRobo(); },
+    onclose: () => { if (janelaRobo?.no === no) { janelaRobo = null; no.remove(); } } });
+  janelaRobo = { no, montar };
+  pintarJanelaRobo();
+  (raiz || document.body).append(no);
+  no.showModal?.();
+}
+
+/** Pedido que muda ajuste: o mesmo caminho do botao(), para seletores e interruptores que não são botões. */
+async function enviarRobo(rota, corpo, { aoDar = null, ok = '' } = {}) {
+  if (emAcao) return false;
+  aoProcessar(true);
+  try {
+    await buscaAtual;
+    if (!csrf) return false;
+    const r = await api(rota, corpo);
+    if (aoDar) await aoDar();
+    if (rota === '/api/agenda' && typeof carregarAgenda === 'function') { await requisicaoAgenda; await carregarAgenda(); }
+    if (rota === '/api/memoria') { await requisicaoMemoria; await carregarMemoria(); }
+    avisar(r.texto || ok || 'Feito.');
+    await carregar();
+    redesenharRobo();
+    return true;
+  } catch (e) {
+    if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+    else avisar(e.status ? e.message : 'A conexão caiu. Atualize para conferir se a ação foi registrada.', true);
+    return false;
+  } finally { aoProcessar(false); }
+}
+/** Seletor que mostra o valor que está valendo e muda ali mesmo. */
+function seletorRobo(chave, rotulo, atual, opcoes, corpo) {
+  const lista = opcoes.some(([v]) => v === String(atual)) ? opcoes : [[String(atual), atual === '' ? 'Padrão' : String(atual)], ...opcoes];
+  const s = el('select', { class: 'sel', 'data-foco': 'ajuste-' + chave, 'aria-label': rotulo,
+    onchange: async () => { if (!await enviarRobo('/api/acao', corpo(s.value))) s.value = String(atual); } }, lista.map(([v, n]) => el('option', { value: v, disabled: v === '' || null }, n)));
+  s.value = String(atual);
+  return s;
+}
+const linhaAjuste = (nome, meta, controle) => el('div', { class: 'row' }, el('div', { class: 'l' }, el('div', { class: 'name' }, nome), meta ? el('div', { class: 'meta' }, meta) : null), controle);
+
+// ----- Estado -----
+const DEFEITOS_ROTINA = new Set(['falhou', 'tempo excedido', 'interrompida']);
+const SITUACAO_ROTINA = { 'aguarda dependência': 'Esperando outro serviço', 'dependência indisponível': 'Um serviço está fora do ar', falhou: 'Falhou', 'tempo excedido': 'Demorou demais', interrompida: 'Interrompida', executando: 'Executando' };
+const atencaoRotina = (r) => ROTINA_COM_PROBLEMA.has(r.situacao) || r.situacao === 'aguarda dependência';
+const FONTE_ESTADO = { atualizada: ['Em dia', 'ok'], atrasada: ['Atrasada', 'warn'], sem_leitura: ['Sem leitura', 'neutral'] };
+function linhaFonteRobo(f) {
+  const [rotulo, tom] = FONTE_ESTADO[f.estado] || FONTE_ESTADO.sem_leitura;
+  const dias = Number(f.prazo) / 86400000;
+  const meta = [f.validaEm ? 'última leitura boa ' + quandoLeitura(f.validaEm) : 'sem leitura válida', Number.isFinite(dias) && dias > 0 ? 'prazo de ' + (dias < 1 ? 'menos de 1 dia' : dias.toLocaleString('pt-BR') + (dias === 1 ? ' dia' : ' dias')) : '',
+    f.silenciadaAte ? 'aviso silenciado até ' + quandoLeitura(f.silenciadaAte) : '', f.motivo && f.estado !== 'atualizada' ? 'erro: ' + f.motivo : ''].filter(Boolean).join(' · ');
+  return linhaRobo({ nome: f.nome || f.chave, meta, selo: seloRobo(rotulo, tom) });
+}
+const nivelBateria = () => {
+  const b = aparelho.dados?.bateria;
+  if (b && numeroDisponivel(b.nivel)) return b.nivel;
+  return (aparelho.serie || []).filter((p) => numeroDisponivel(p.bat)).at(-1)?.bat ?? null;
+};
+function tileBateria() {
+  const n = nivelBateria(), b = aparelho.dados?.bateria;
+  const em = numeroDisponivel(b?.nivel) ? aparelho.lidoEm : aparelho.serie?.filter(p => numeroDisponivel(p.bat)).at(-1)?.em;
+  return el('div', { class: 'tile', id: 'robo-bateria' }, el('div', { class: 'lab' }, 'Bateria do S20'), el('div', { class: 'big md' }, n == null ? '—' : n + '%'),
+    el('div', { class: 'sub' }, n == null ? (aparelho.erro ? 'sem leitura agora' : 'medindo…') : [b && !b.naTomada && !b.carregando ? el('span', { class: 'tom-warn' }, '▲ ') : null,
+      b ? (b.carregando ? 'carregando' : b.naTomada ? 'na tomada' : 'fora da tomada') : 'último valor lido', em ? ' · lido às ' + horaCurta(em) : '']));
+}
+function resumoAparelho() {
+  const a = aparelho.dados, m = a?.memoria, n = nivelBateria();
+  const pc = (v) => (numeroDisponivel(v) ? Math.round(v) + '%' : '—');
+  return 'Processador ' + pc(a?.cpu) + ' · Memória ' + pc(m ? m.usada / m.total * 100 : null) + ' · Bateria ' + pc(n);
+}
+function atualizarEstadoAparelho() {
+  document.getElementById('robo-bateria')?.replaceWith(tileBateria());
+  const r = document.getElementById('robo-resumo-tec');
+  if (r) r.textContent = resumoAparelho();
+}
+/** O que olhar primeiro: tudo que não está bem, do mais grave ao mais leve. */
+function problemasDoRobo(d) {
+  const s = d.servidor || {}, e = s.estacao || {}, ia = d.ias, p = [];
+  const ordem = { bad: 0, warn: 1, neutral: 2 };
+  const add = (nome, meta, tom, rotulo) => p.push({ nome, meta, tom, rotulo });
+  if (d.estadoDisco && !d.estadoDisco.gravavel) add('Armazenamento do robô', d.estadoDisco.motivo || 'não está gravando', 'bad', 'Parado');
+  if (!(e.pronto && e.ok)) add('WhatsApp', e.ok ? 'desconectado' : 'fora do ar', 'bad', 'Sem conexão');
+  for (const a of d.agentes || []) if (!a.vivo) add((NOMES_PROCESSOS[a.nome] || [a.descricao || a.nome])[0], 'processo parado', 'bad', 'Parado');
+  if (ia && ia.modo !== 'deepseek' && ia.claude?.estado !== 'disponivel') add('Assistente (Claude)', ia.claude?.voltaAs ? 'volta às ' + ia.claude.voltaAs : 'indisponível agora', 'warn', 'Fora');
+  const rotinas = (d.rotinas || []).filter(atencaoRotina);
+  for (const r of rotinas) add(r.nome, [SITUACAO_ROTINA[r.situacao] || r.situacao, r.ultima ? 'última ' + idadeDeMs(Date.now() - emMs(r.ultima)) : ''].filter(Boolean).join(' · '), DEFEITOS_ROTINA.has(r.situacao) ? 'bad' : 'warn', DEFEITOS_ROTINA.has(r.situacao) ? 'Com problema' : 'Esperando');
+  for (const f of Array.isArray(d.vigiaFontes) ? d.vigiaFontes : []) if (f.estado !== 'atualizada') add(f.nome || f.chave, f.validaEm ? 'última leitura boa ' + quandoLeitura(f.validaEm) : 'sem leitura válida', f.estado === 'atrasada' ? 'warn' : 'neutral', (FONTE_ESTADO[f.estado] || FONTE_ESTADO.sem_leitura)[0]);
+  if (d.coerencia && d.coerencia.ok === false) add('Checagem diária dos números', resumoChecagem(d.coerencia), 'warn', 'Divergência');
+  for (const i of d.integracoes || []) if (i.falhou || i.teste?.ok === false) add(i.nome, i.teste?.ok === false ? 'último teste: ' + (i.teste.erro || 'não deu certo') : 'falha na última tentativa', 'warn', 'Com erro');
+  return p.sort((a, b) => ordem[a.tom] - ordem[b.tom]);
+}
+async function testarTodasIntegracoes(d) {
+  const nomes = (d.integracoes || []).filter((i) => i.testavel).map((i) => i.nome);
+  if (!nomes.length || emAcao) return;
+  aoProcessar(true);
+  let ok = 0;
+  try {
+    await buscaAtual;
+    for (const nome of nomes) { try { const r = await api('/api/integracoes/testar', { nome }); if (r.texto === 'Teste deu certo.') ok++; } catch (e) { if (e.status === 401) return abrirLogin('Sua sessão expirou. Entre para continuar.'); } }
+    avisar(ok === nomes.length ? 'Todas as ' + nomes.length + ' integrações responderam.' : ok + ' de ' + nomes.length + ' integrações responderam. As outras estão marcadas com erro.', ok !== nomes.length);
+    await carregar();
+  } finally { aoProcessar(false); redesenharRobo(); }
+}
+function acoesDoRobo(d) {
+  const ia = d.ias, processos = (d.agentes || []).filter((a) => a.reiniciavel);
+  return el('div', { class: 'actbox' }, el('h3', {}, 'Ações do robô'),
+    el('p', {}, 'Use só se o robô parar de responder. Todas pedem confirmação.'),
+    el('div', { class: 'btns' }, botaoReiniciar('btn danger'),
+      ia ? botao(ia.modo === 'deepseek' ? 'Voltar para o Claude' : 'Usar só o DeepSeek', { modo: ia.modo === 'deepseek' ? 'auto' : 'deepseek' }, { rota: '/api/ia', classe: 'btn',
+        pergunta: ia.modo === 'deepseek' ? 'Voltar a usar o Claude como assistente principal?' : 'Usar só o DeepSeek?\n\nO assistente deixa de usar o Claude até você voltar. Nada é apagado.' }) : null),
+    processos.length ? dobra('robo-processos', 'Reiniciar só um processo', el('div', { class: 'btns' }, processos.map((a) => {
+      const nome = (NOMES_PROCESSOS[a.nome] || [a.descricao || a.nome])[0];
+      return botao(nome, { nome: a.nome }, { rota: '/api/agentes/reiniciar', classe: 'btn sm', rotuloLongo: 'Reiniciar ' + nome,
+        pergunta: 'Reiniciar ' + nome + '?' + (a.aviso ? '\n\n' + a.aviso : '\n\nNada é apagado.') });
+    }))) : null);
+}
+function integracoesDoRobo(d) {
+  const linhas = (d.integracoes || []).map((i) => {
+    const erro = i.falhou || i.teste?.ok === false;
+    return linhaRobo({ nome: i.nome, selo: seloRobo(i.teste?.ok === false ? 'Com erro' : i.teste?.ok ? 'Testada' : i.estado, erro ? 'warn' : i.teste?.ok ? 'ok' : 'neutral'),
+      meta: [i.teste ? (i.teste.ok ? 'teste deu certo ' + quandoLeitura(i.teste.em) : 'erro ' + quandoLeitura(i.teste.em) + ': ' + i.teste.erro) : i.testavel ? 'ainda não testada' : '', i.ultimoRecebido ? 'último evento ' + quandoLeitura(i.ultimoRecebido) : '', i.em ? 'último sucesso ' + quandoLeitura(i.em) : ''].filter(Boolean).join(' · '),
+      extra: i.testavel && erro ? botao('Testar de novo', { nome: i.nome }, { rota: '/api/integracoes/testar', rotuloLongo: 'Testar ' + i.nome, classe: 'btn sm' }) : null });
+  });
+  return [linhas.length ? el('div', { class: 'robo-lista' }, linhas) : vazio('Não há leitura disponível.'), conexaoDoMercadoLivre(),
+    dobra('integracoes-google', 'Autorizar ou cancelar o Google',
+      el('p', { class: 'suave' }, 'É feito no próprio celular do robô, com o seu login. Comandos para quem for fazer:'),
+      el('code', {}, 'node google.js autorizar'), el('br'), el('code', {}, 'node google.js revogar'))];
+}
+const dobraRobo = (chave, titulo, ...nos) => { const x = dobra(chave, titulo, ...nos); x.classList.add('robo-dobra'); return x; };
+function desenharRoboEstado(d, apelido = '') {
+  setTimeout(() => lerAparelho(), 0);
+  if (d.integracoes?.some((i) => i.nome) && !conexaoMercadoLivre) carregarConexaoMercadoLivre();
+  const s = d.servidor || {}, e = s.estacao || {}, ia = d.ias, problemas = problemasDoRobo(d);
+  const rotinas = d.rotinas || [], fontes = Array.isArray(d.vigiaFontes) ? d.vigiaFontes : [];
+  const rotinasOk = rotinas.filter((r) => !atencaoRotina(r)).length, fontesOk = fontes.filter((f) => f.estado === 'atualizada').length;
+  const grave = problemas.some((p) => p.tom === 'bad'), n = problemas.length;
+  const verificado = ultimaLeitura ? horaCurta(ultimaLeitura.getTime()) : '';
+  const titulo = !n ? 'Tudo funcionando' + (rotinas.length ? ' · ' + quantidade(rotinas.length, 'rotina', 'rotinas') : '') + (fontes.length ? ' · ' + quantidade(fontesOk, 'fonte em dia', 'fontes em dia') : '')
+    : grave ? 'Com problema: ' + problemas.filter((p) => p.tom === 'bad').slice(0, 2).map((p) => p.nome).join(' e ')
+      : 'Funcionando, com ' + quantidade(n, 'aviso', 'avisos');
+  const subtitulo = [rotinas.length ? rotinasOk + ' de ' + rotinas.length + ' rotinas ok' : '', fontes.length ? fontesOk + ' de ' + fontes.length + ' fontes em dia' : '', verificado ? 'verificado às ' + verificado : ''].filter(Boolean).join(' · ');
+  const uso = s.memoria?.total > 0 && numeroDisponivel(s.memoria.livre) ? Math.round(Math.max(0, Math.min(1, 1 - s.memoria.livre / s.memoria.total)) * 100) : null;
+  const assistente = !ia ? null : ia.modo === 'deepseek' ? ['DeepSeek', 'ativo', true] : ia.claude?.estado === 'disponivel' ? ['Claude', 'disponível', true] : ['Claude', ia.claude?.voltaAs ? 'volta às ' + ia.claude.voltaAs : 'indisponível', false];
+  for (const c of [['fontes'], ['rotinas'], ['integracoes'], ['diagnostico']]) abrirBlocoPeloApelido('robo-' + c[0], c, apelido);
+  const ordemRotina = (r) => (atencaoRotina(r) ? 0 : r.situacao === 'executando' ? 1 : 2);
+  const linhaRotina = (r) => linhaRobo({ nome: r.nome, selo: seloRobo(SITUACAO_ROTINA[r.situacao] || (r.situacao ? maiuscula(r.situacao) : 'Programada'), atencaoRotina(r) ? (DEFEITOS_ROTINA.has(r.situacao) ? 'bad' : 'warn') : r.situacao === 'executando' ? 'warn' : 'ok'),
+    meta: [r.ultima ? idadeDeMs(Date.now() - emMs(r.ultima)) : 'ainda não rodou', r.proxima && r.situacao !== 'executando' ? 'próxima ' + emBreve(r.proxima) : ''].filter(Boolean).join(' · ') });
+  return el('div', { class: 'robo-tela robo-estado' },
+    el('div', { class: 'banner ' + (grave ? 'bad' : n ? 'warn' : '') }, el('span', { class: 'banner-ic', 'aria-hidden': 'true' }, grave ? '✕' : n ? '▲' : '✓'),
+      el('div', {}, el('div', { class: 'big', role: 'status' }, titulo), el('div', { class: 'sub' }, subtitulo))),
+    el('div', { class: 'tiles' },
+      el('div', { class: 'tile' }, el('div', { class: 'lab' }, 'WhatsApp'), el('div', { class: 'big md ' + (e.pronto && e.ok ? 'tom-ok' : 'tom-bad') }, e.ok ? (e.pronto ? 'Conectado' : 'Desconectado') : 'Fora do ar')),
+      tileBateria(),
+      assistente ? el('div', { class: 'tile so-pc' }, el('div', { class: 'lab' }, 'Assistente'), el('div', { class: 'big md ' + (assistente[2] ? 'tom-ok' : 'tom-warn') }, assistente[0]), el('div', { class: 'sub' }, assistente[1])) : null,
+      uso != null ? el('div', { class: 'tile so-pc' }, el('div', { class: 'lab' }, 'Memória do S20'), el('div', { class: 'big md' }, uso + '%'),
+        el('div', { class: 'sub' }, 'em uso' + (s.disco ? ' · disco livre: ' + (s.disco.livre / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' GB' : ''))) : null),
+    el('div', { class: 'cols' },
+      el('div', {},
+        n ? blocoRobo(el('div', { class: 'bhead' }, el('h3', {}, 'Precisa de atenção ', el('span', { class: 'count' }, n))),
+          problemas.slice(0, 5).map((p) => linhaRobo({ nome: p.nome, meta: p.meta, selo: seloRobo(p.rotulo, p.tom) })),
+          n > 5 ? el('div', { class: 'collapsed' }, el('span', {}, '+ ' + (n - 5) + ' abaixo, nas listas recolhidas')) : null)
+          : blocoRobo(null, vazioRobo('✓', 'Nada precisa de você agora.')),
+        blocoRobo(null,
+          dobraRobo('robo-fontes', 'Fontes · ' + fontesOk + ' de ' + fontes.length + ' em dia', fontes.length ? el('div', { class: 'robo-lista' }, fontes.map(linhaFonteRobo)) : vazio('Fontes sem informação.'),
+            el('h3', {}, 'Checagem diária'), d.coerencia ? el('div', {}, el('p', {}, resumoChecagem(d.coerencia)),
+              (d.coerencia.divergencias || []).map((x) => el('p', {}, x.numero + ' · ' + x.onde, el('br'), Object.entries(x.valores || {}).map(([k, v]) => k + ' ' + (v ?? 'sem dado')).join(' · '))),
+              (d.coerencia.naoConferidos || []).map((x) => el('p', {}, 'Não conferido · ' + x))) : vazio('Sem checagem registrada.')),
+          rotinas.length ? dobraRobo('robo-rotinas', 'Rotinas · ' + rotinas.length + ' · ' + rotinasOk + ' ok' + (rotinas.length - rotinasOk ? ', ' + (rotinas.length - rotinasOk) + ' com aviso' : ''),
+            el('div', { class: 'robo-lista' }, rotinas.slice().sort((a, b) => ordemRotina(a) - ordemRotina(b)).map(linhaRotina))) : null,
+          dobraRobo('robo-integracoes', 'Integrações · ' + quantidade((d.integracoes || []).length, 'conexão', 'conexões'),
+            el('div', { class: 'botoes' }, (d.integracoes || []).some((i) => i.testavel) ? el('button', { type: 'button', class: 'btn sm', 'data-foco': 'testar-todas', 'data-acao': true,
+              'aria-disabled': String(emAcao), onclick: () => testarTodasIntegracoes(d) }, 'Testar todas') : null), integracoesDoRobo(d)))),
+      el('div', {}, acoesDoRobo(d),
+        blocoRobo(null, dobraRobo('robo-diagnostico', el('span', {}, 'Detalhes técnicos · ', el('span', { id: 'robo-resumo-tec' }, resumoAparelho())), diagnosticoRobo(d),
+          d.dia?.assistente?.versao?.commit ? el('p', {}, 'Versão no ar: ' + d.dia.assistente.versao.commit) : null)))));
+}
+
+// ----- Ajustes -----
+const AVISOS_A_MOSTRAR = 3;
+function toggleRobo(a, rota, rotulo) {
+  return botao('', { chave: a.chave, ligado: !a.ligado }, { rota, classe: 'toggle' + (a.ligado ? ' on' : ''), rotuloLongo: rotulo || maiuscula(a.nome), aoDar: fecharJanelaRobo, extra: { role: 'switch', 'aria-checked': String(a.ligado) } });
+}
+function janelaAvisos() {
+  abrirJanelaRobo(() => {
+    const d = D || {}, avisos = d.avisos || [], chat = d.opcoes || [];
+    const ligados = avisos.filter((a) => a.ligado).length, ligadosChat = chat.filter((a) => a.ligado).length;
+    const linha = (a, rota, nomes) => el('div', { class: 'trow' }, el('span', {}, (nomes?.[a.chave] || [maiuscula(a.nome)])[0]), toggleRobo(a, rota, (nomes?.[a.chave] || [maiuscula(a.nome)])[0]));
+    return { titulo: 'Avisos', sub: ligados + ' de ' + avisos.length + ' avisos ligados · ' + ligadosChat + ' de ' + chat.length + ' mensagens no chat',
+      corpo: [el('div', { class: 'linha-acoes' }, el('span', { class: 'cap' }, 'Avisos que você recebe'),
+        el('span', {}, botao('Ligar todos', { chave: 'todos', ligado: true }, { rota: '/api/avisos', aoDar: fecharJanelaRobo, classe: 'link' }), ' ',
+          botao('Desligar todos', { chave: 'todos', ligado: false }, { rota: '/api/avisos', aoDar: fecharJanelaRobo, classe: 'link', pergunta: 'Desligar todos os avisos?' }))),
+      el('div', {}, avisos.map((a) => linha(a, '/api/avisos'))),
+      d.dia?.assistente ? linhaAjuste('Respostas no WhatsApp', null, botao(d.dia.assistente.whatsapp ? 'Desligar' : 'Ligar', { acao: d.dia.assistente.whatsapp ? 'avisosDesligar' : 'avisosLigar' }, { aoDar: fecharJanelaRobo })) : null,
+      chat.length ? [el('div', { class: 'cap' }, 'Mensagens no chat'), el('div', {}, chat.map((a) => linha(a, '/api/opcoes', NOMES_CHAT)))] : null,
+      !avisos.length && !chat.length ? vazio('Nenhuma preferência disponível.') : null,
+      el('p', { class: 'note' }, 'Os lembretes que você pede sempre chegam.')] };
+  });
+}
+function janelaAcompanha() {
+  abrirJanelaRobo(() => {
+    const s = D?.dia?.assistente, itens = s?.acompanhamentos || [];
+    const horaSP2 = (em) => (em ? new Date(em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+    return { titulo: 'O que ele acompanha', sub: itens.length ? quantidade(itens.length, 'assunto', 'assuntos') + ' · ele avisa quando algo muda' : 'nada em acompanhamento',
+      corpo: [itens.length ? el('div', { class: 'block sem-margem' }, itens.map((x) => el('div', { class: 'row' }, el('div', { class: 'l' }, el('div', { class: 'name' }, x.assunto),
+        el('div', { class: 'meta' }, ({ pendente: 'ainda não ativo', sem_fonte: 'sem fonte', indisponivel: 'fonte fora do ar', pausado: 'pausado', ativo: 'ativo' }[x.estado] || x.estado) + (x.motivo ? ' (' + x.motivo + ')' : '') + (x.novidade ? ' · ' + x.novidade : '')),
+        el('div', { class: 'meta' }, [x.ultimaVerificacao ? 'última leitura ' + horaSP2(x.ultimaVerificacao.em) : '', x.proximaEm ? 'próxima ' + horaSP2(x.proximaEm) : ''].filter(Boolean).join(' · '))),
+        x.estado === 'pausado' ? botao('Retomar', { acao: 'acompanhamentoRetomar', id: x.id }, { classe: 'btn sm', aoDar: fecharJanelaRobo }) : botao('Pausar', { acao: 'acompanhamentoPausar', id: x.id }, { classe: 'btn sm', aoDar: fecharJanelaRobo }),
+        menuMais('Mais ações', botao('Encerrar', { acao: 'acompanhamentoEncerrar', id: x.id }, { classe: 'menu-item red', pergunta: 'Encerrar o acompanhamento "' + x.assunto + '"?', aoDar: fecharJanelaRobo }))))) : vazio('Nenhum assunto em acompanhamento.'),
+      el('p', { class: 'note' }, 'Para acompanhar algo novo, peça no WhatsApp: "acompanha o preço do arroz".')] };
+  });
+}
+function janelaLembra() {
+  if (!painelMemoria) carregarMemoria().then(pintarJanelaRobo);
+  abrirJanelaRobo(() => {
+    const m = painelMemoria;
+    if (!m) return { titulo: 'O que ele lembra', corpo: el('p', { role: 'status' }, 'Carregando preferências…') };
+    if (m.erro && !m.itens) return { titulo: 'O que ele lembra', corpo: [vazio('Não consegui ler as preferências.'), el('button', { type: 'button', class: 'btn', onclick: () => carregarMemoria().then(pintarJanelaRobo) }, 'Tentar novamente')] };
+    if (!m.disponivel) return { titulo: 'O que ele lembra', corpo: vazio('A memória está indisponível agora. Confira PONTE_SENHA no S20.') };
+    const canais = { painel: 'Chat do painel', avisos: 'WhatsApp privado', meu: 'Grupo Meu' }, tipos = m.tipos || { preferencia: 'Preferência' };
+    const formulario = (i) => {
+      const chave = 'lembra-' + (i?.id || 'nova');
+      const texto = campo(chave + '-texto', 'textarea', { maxlength: 420, rows: 3, required: true, placeholder: 'Ex.: prefiro respostas curtas' });
+      if (!rascunhos.has(texto.dataset.foco)) texto.value = i?.texto || '';
+      const escolhas = Object.entries(canais).map(([canal, nome]) => {
+        const caixa = campo(chave + '-canal-' + canal, 'input', { type: 'checkbox', checked: (i?.canais || ['painel']).includes(canal) });
+        return { canal, caixa, no: el('label', { class: 'opcao' }, caixa, ' ' + nome) };
+      });
+      const tipo = campo(chave + '-tipo', 'select'); tipo.append(...Object.entries(tipos).map(([value, label]) => el('option', { value }, label))); tipo.value = rascunhos.get(tipo.dataset.foco) ?? i?.tipo ?? 'preferencia';
+      const projeto = campo(chave + '-projeto', 'input', { maxlength: 60, placeholder: 'Nome que aparece no pedido' }); if (!rascunhos.has(projeto.dataset.foco)) projeto.value = i?.projeto || '';
+      const expira = campo(chave + '-expira', 'input', { type: 'date' }); if (!rascunhos.has(expira.dataset.foco)) expira.value = i?.expira || '';
+      const confianca = campo(chave + '-confianca', 'select'); confianca.append(el('option', { value: 'confirmada' }, 'Confirmado'), el('option', { value: 'hipotese' }, 'Hipótese')); confianca.value = rascunhos.get(confianca.dataset.foco) ?? i?.confianca ?? 'confirmada';
+      const tags = campo(chave + '-tags', 'input', { maxlength: 180, placeholder: 'relatórios trabalho' }); if (!rascunhos.has(tags.dataset.foco)) tags.value = i?.tags?.join(' ') || '';
+      const perfil = campo(chave + '-perfil', 'select'); perfil.append(el('option', { value: '' }, 'Preferência geral'), ...(m.perfis || []).map((nome) => el('option', { value: nome }, nome))); perfil.value = rascunhos.get(perfil.dataset.foco) ?? i?.perfil ?? '';
+      const campos = [texto, tags, perfil, tipo, projeto, expira, confianca, ...escolhas.map(({ caixa }) => caixa)];
+      const palavras = () => tags.value.trim() || (texto.value.toLowerCase().match(/\p{L}{4,}/gu) || []).slice(0, 6).join(' ');
+      return el('div', { class: 'form-robo' }, el('div', { class: 'fld' }, el('label', {}, 'O que lembrar', texto)),
+        el('div', { class: 'fld' }, el('span', { class: 'rotulo' }, 'Onde usar'), el('div', { class: 'opcoes' }, escolhas.map(({ no }) => no))),
+        dobra(chave + '-avancado', 'Avançado · tipo, validade e palavras do pedido', el('div', { class: 'campos' }, el('label', {}, 'Tipo', tipo), el('label', {}, 'Projeto (quando se aplicar)', projeto), el('label', {}, 'Confiança', confianca), el('label', {}, 'Válido até', expira)),
+          el('label', {}, 'Palavras que aparecem no pedido (se vazio, uso as do texto)', tags), el('label', {}, 'Perfil', perfil)),
+        el('div', { class: 'btns' }, botao(i ? 'Guardar mudança' : 'Guardar', () => texto.reportValidity() && palavras() ? {
+          acao: 'salvar', tipo: tipo.value, projeto: projeto.value, confianca: confianca.value, expira: expira.value, id: i?.id, revisao: i?.revisao, texto: texto.value, tags: palavras(), perfil: perfil.value,
+          canais: escolhas.filter(({ caixa }) => caixa.checked).map(({ canal }) => canal) } : null, { rota: '/api/memoria', classe: 'btn p', chave: chave + '-salvar', aoDar: () => { limparCampos(...campos); fecharJanelaRobo(); } }),
+        i ? botao('Remover', { acao: 'apagar', id: i.id, revisao: i.revisao }, { rota: '/api/memoria', classe: 'btn danger', pergunta: 'Remover este registro?', aoDar: () => { limparCampos(...campos); fecharJanelaRobo(); } }) : null));
     };
-    for (const [chave, titulo] of ajustes) bloco(chave, titulo, conteudo[chave]);
-    return [...o, ...segurancaDoPainel()];
-  }
-  const s = d.servidor || {}, e = s.estacao || {}, ia = d.ias;
-  const st = (n, t, classe = '', nota) => el('div', { class: 'cartao indicador' }, el('dt', {}, n), el('dd', { class: classe }, t),
-    nota ? el('dd', { class: 'suave' }, nota) : null);
-  const conectado = e.pronto && e.ok;
-  // (o botão de tema fica no topo; ver botaoTema em atualizarCabecalho)
-  const linhas = [st('WhatsApp', e.ok ? (e.pronto ? 'Conectado' : 'Desconectado') : 'Fora do ar', conectado ? 'ok' : 'aviso',
-    conectado ? null : atalho('robo/diagnostico', 'Ver diagnóstico', 'robo-atalho'))];
-  if (ia) {
-    const disponivel = ia.claude?.estado === 'disponivel';
-    linhas.push(st('Assistente', ia.modo === 'deepseek' ? 'DeepSeek ativo' : disponivel ? 'Claude disponível' : ia.claude?.voltaAs ? 'Claude volta às ' + ia.claude.voltaAs : 'Claude indisponível',
-      disponivel || ia.modo === 'deepseek' ? 'ok' : 'aviso'));
-  }
-  if (s.memoria?.total > 0) {
-    const uso = Math.round(Math.max(0, Math.min(1, 1 - s.memoria.livre / s.memoria.total)) * 100);
-    linhas.push(st('Memória em uso', uso + '%', '', el('meter', { min: 0, max: 100, high: 90, optimum: 0, value: uso, 'aria-label': 'Memória em uso' })));
-  }
-  if (s.disco) linhas.push(st('Armazenamento livre', (s.disco.livre / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' GB'));
-  o.push(secao('conexao', 'Conexão e servidor', el('dl', { class: 'indicadores' }, linhas),
-    dobra('manutencao', 'Manutenção', el('div', { class: 'botoes' }, botaoReiniciar(), ia ? botao(ia.modo === 'deepseek' ? 'Voltar para o Claude' : 'Usar só o DeepSeek', { modo: ia.modo === 'deepseek' ? 'auto' : 'deepseek' }, { rota: '/api/ia' }) : null))));
-  if (d.rotinas?.length) {
-    const linha = (r) => el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, r.nome), etiqueta(({ 'aguarda dependência': 'Esperando outro serviço', 'dependência indisponível': 'Um serviço está fora do ar' })[r.situacao] || r.situacao || 'Programada', ROTINA_COM_PROBLEMA.has(r.situacao) ? 'aviso' : 'neutro')),
-      r.ultima ? el('p', { class: 'suave' }, 'Última execução ' + new Date(r.ultima).toLocaleString('pt-BR')) : null,
-      r.proxima && r.situacao !== 'executando' ? el('p', { class: 'suave' }, 'Próxima ' + new Date(r.proxima).toLocaleString('pt-BR')) : null);
-    const comProblema = d.rotinas.filter((r) => ROTINA_COM_PROBLEMA.has(r.situacao));
-    o.push(secao('rotinas', 'Rotinas automáticas', comProblema.length ? lista(comProblema.map(linha)) : el('p', { class: 'suave' }, 'Todas funcionando.'),
-      dobra('rotinas-todas', 'Ver todas as rotinas (' + d.rotinas.length + ')', lista(d.rotinas.map(linha)))));
-  }
-  bloco('fontes', 'Fontes e checagem diária', fontesDoRobo(d));
-  bloco('diagnostico', 'Diagnóstico', diagnosticoRobo(d));
-  bloco('integracoes', 'Integrações e Mercado Livre', abaIntegracoes(d));
-  return o;
+    return { titulo: 'O que ele lembra', sub: 'preferências e decisões que ele usa ao responder',
+      corpo: [m.erro ? el('p', { class: 'info' }, 'Exibindo a última leitura.') : null,
+        !m.itens.length ? el('p', { class: 'info' }, 'Nada guardado ainda. Exemplo do que guardar: "prefiro respostas curtas".') : null,
+        formulario(null),
+        m.itens.length ? el('div', { class: 'block sem-margem' }, m.itens.map((i) => el('div', { class: 'item-memoria' }, el('div', { class: 'row' }, el('div', { class: 'l' }, el('div', { class: 'name quebra' }, i.texto),
+          el('div', { class: 'meta' }, [tipos[i.tipo] || 'Preferência', i.vencida ? 'validade vencida' : i.confianca === 'hipotese' ? 'hipótese' : '', i.projeto, i.expira ? 'validade ' + i.expira.split('-').reverse().join('/') : ''].filter(Boolean).join(' · '))),
+          ), dobra('lembra-editar-' + i.id, 'Editar ou remover', formulario(i))))) : null] };
+  });
 }
-
-function segurancaDoPainel() {
-  const o = [];
-  o.push(cartaoSenha());
-  o.push(el('button', { type: 'button', class: 'leve', 'data-foco': 'sair', onclick: async () => {
-    try { await api('/api/sair', {}); abrirLogin(); }
-    catch (e) {
-      if (e.status === 401) abrirLogin();
-      else avisar('Não consegui encerrar a sessão. Tente novamente.', true);
-    }
-  } }, 'Sair do painel'));
-  return o;
-}
-
-// ---------- Senha do painel ----------
-function cartaoSenha() {
-  const atual = campo('senha-atual', 'input', { type: 'password', autocomplete: 'current-password', required: true });
-  const nova = campo('senha-nova', 'input', { type: 'password', autocomplete: 'new-password', minlength: '10', required: true });
-  const confirma = campo('senha-confirma', 'input', { type: 'password', autocomplete: 'new-password', minlength: '10', required: true });
+function formularioSenha(aoTrocar) {
+  const atual = el('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const nova = el('input', { type: 'password', autocomplete: 'new-password', minlength: '10', required: true });
+  const confirma = el('input', { type: 'password', autocomplete: 'new-password', minlength: '10', required: true });
   const erro = el('p', { class: 'erro', role: 'alert', hidden: true });
-  const codigo = exigeSegundoFator ? campo('senha-codigo', 'input', { type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', maxlength: '6', required: true }) : null;
-  const enviar = el('button', { class: 'on', type: 'submit' }, 'Redefinir senha');
-  const form = el('form', { onsubmit: async (ev) => {
+  const codigo = exigeSegundoFator ? el('input', { type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', maxlength: '6', required: true }) : null;
+  const enviar = el('button', { class: 'btn p full', type: 'submit' }, 'Trocar senha');
+  return el('form', { class: 'form-robo', onsubmit: async (ev) => {
     ev.preventDefault();
     erro.hidden = true;
     if (nova.value.length < 10) { erro.textContent = 'A nova senha precisa ter pelo menos 10 caracteres.'; erro.hidden = false; return; }
     if (nova.value !== confirma.value) { erro.textContent = 'As senhas novas não conferem.'; erro.hidden = false; return; }
     if (emAcao) return;
-    aoProcessar(true);
-    enviar.disabled = true;
-    enviar.textContent = 'Salvando…';
+    aoProcessar(true); enviar.disabled = true; enviar.textContent = 'Salvando…';
     try {
       const r = await api('/api/senha', { atual: atual.value, nova: nova.value, ...(codigo ? { codigo: codigo.value } : {}) });
       limparCampos(atual, nova, confirma, ...(codigo ? [codigo] : []));
       avisar(r.texto || 'Senha alterada.');
+      if (aoTrocar) aoTrocar();
     } catch (e) {
       if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
       else { erro.textContent = e.status ? e.message : 'Sem conexão com o robô. Tente novamente.'; erro.hidden = false; }
-    } finally {
-      enviar.disabled = false;
-      enviar.textContent = 'Redefinir senha';
-      aoProcessar(false);
-    }
-  } }, el('label', {}, 'Senha atual', atual), el('label', {}, 'Nova senha (mínimo 10 caracteres)', nova), el('label', {}, 'Repita a nova senha', confirma),
-    codigo ? el('label', {}, 'Código do autenticador', codigo) : null, enviar, erro);
-  return secao('senha', 'Senha do painel', el('div', { class: 'cartao' },
-    el('p', { class: 'suave' }, 'Troque a senha de acesso ao painel. As outras sessões abertas serão encerradas.'), form));
+    } finally { enviar.disabled = false; enviar.textContent = 'Trocar senha'; aoProcessar(false); }
+  } }, el('div', { class: 'fld' }, el('label', {}, 'Senha atual', atual)), el('div', { class: 'fld' }, el('label', {}, 'Nova senha · mínimo de 10 caracteres', nova)),
+  el('div', { class: 'fld' }, el('label', {}, 'Repita a nova senha', confirma)), codigo ? el('div', { class: 'fld' }, el('label', {}, 'Código do autenticador', codigo)) : null,
+  el('p', { class: 'info' }, 'As outras sessões abertas do painel serão encerradas.'), enviar, erro);
+}
+const janelaSenha = () => abrirJanelaRobo(() => ({ titulo: 'Trocar senha', sub: 'senha de acesso ao painel', corpo: formularioSenha(fecharJanelaRobo) }));
+async function desligarAcessoExterno() {
+  if (!confirm(acentuar('Desligar o acesso de fora?\n\nO robô continua funcionando. Depois só dá para religar no celular do robô (S20).'))) return;
+  try {
+    await api('/api/acesso-remoto/desligar', {}); acessoRemotoAtivo = false; abrirLogin();
+    raiz.replaceChildren(el('main', { class: 'entrada' }, el('div', { class: 'cartao' }, el('h1', {}, 'Acesso externo desligado'), el('p', {}, 'O robô continua funcionando. Para reativar, use o painel local no S20.'))));
+  } catch (e) { avisar('Não consegui confirmar o desligamento. Pare o túnel no S20.', true); }
+}
+function horariosDeLeitura(a) {
+  const h = a?.horariosApps;
+  if (!h) return null;
+  const grupos = [['mercados', 'Mercados', 'horário de Brasília'], ['lojas', 'Lojas', 'Shopee, Mercado Livre…']];
+  const atual = (g) => rascunhos.get('horarios-' + g) ?? (h[g] || []).join(',');
+  const lista = (g) => atual(g).split(',').filter(Boolean).sort();
+  const mudou = grupos.some(([g]) => lista(g).join(',') !== (h[g] || []).slice().sort().join(','));
+  const guardar = (g, itens) => { rascunhos.set('horarios-' + g, [...new Set(itens)].sort().join(',')); redesenharRobo(); };
+  return blocoRobo('Leitura dos apps', grupos.map(([g, nome, meta]) => {
+    const novo = el('input', { type: 'time', class: 'hora-nova', 'aria-label': 'Acrescentar horário de ' + nome.toLowerCase(), 'data-foco': 'horario-novo-' + g, onchange: (ev) => { if (ev.target.value) guardar(g, [...lista(g), ev.target.value]); } });
+    return el('div', { class: 'row' }, el('div', { class: 'l' }, el('div', { class: 'name' }, nome), el('div', { class: 'meta' }, meta)),
+      el('span', { class: 'chips horas' }, lista(g).map((x) => el('button', { type: 'button', class: 'hora', 'aria-label': 'Tirar ' + x, 'data-foco': 'horario-' + g + '-' + x, onclick: () => guardar(g, lista(g).filter((y) => y !== x)) }, x + ' ✕')), novo));
+  }), el('div', { class: 'row fim' }, mudou ? el('button', { type: 'button', class: 'btn p sm', 'data-foco': 'horarios-salvar', onclick: () => salvarHorariosLeitura(a) }, 'Salvar horários') : null));
+}
+async function salvarHorariosLeitura(a) {
+  const h = a?.horariosApps || {};
+  for (const g of ['mercados', 'lojas']) {
+    const novo = rascunhos.get('horarios-' + g);
+    if (novo == null || novo === (h[g] || []).slice().sort().join(',')) continue;
+    if (!novo) { avisar('Deixe pelo menos um horário em ' + g + '.', true); return false; }
+    const ok = await enviarRobo('/api/acao', { acao: 'appsHorarios', grupo: g, horarios: novo.split(',').join(', ') }, { aoDar: () => rascunhos.delete('horarios-' + g) });
+    if (!ok) return false;
+  }
+  return true;
+}
+async function mostrarLojasRobo() {
+  await carregarCompras();
+  if (telaDoRobo() !== 'ajustes' || !csrf) return;
+  const lojas = painelCompras.dados?.capacidade || [];
+  abrirJanelaRobo(() => ({ titulo: 'O que cada loja permite', corpo: lojas.length ? lojas.map(l =>
+    blocoRobo(l.nome, (l.matriz || []).map(m => linhaAjuste(m.nome, textoSimples(String(m.estado || '')), null)))) : vazio('Não consegui ler as lojas agora.') }));
+}
+function desenharRoboAjustes(d, apelido = '') {
+  abrirBlocoPeloApelido('robo-memoria', ['memoria'], apelido);
+  if (!painelMemoria && csrf) carregarMemoria();
+  if (csrf && typeof carregarAgenda === 'function' && !agendaPainel.silencio && !agendaPainel.erro) carregarAgenda().then(redesenharRobo);
+  const a = d.dia?.assistente, cfg = a?.config || {}, ia = a?.ia || {}, avisos = d.avisos || [], chat = d.opcoes || [];
+  const cfgAcao = (campoCfg) => (valor) => ({ acao: 'assistenteConfig', campo: campoCfg, valor });
+  const todos = avisos.length + chat.length, ligados = [...avisos, ...chat].filter((x) => x.ligado).length;
+  const sil = agendaPainel.silencio, memoria = painelMemoria;
+  const teto = cfg.tetoCustoDiaUsd ?? ia.tetoCustoDia ?? 0;
+  const guardados = (memoria?.itens || []).length;
+  const acompanhados = a?.acompanhamentos || [];
+  const temaAtual = temaSalvo();
+  const seg = el('span', { class: 'seg', role: 'group', 'aria-label': 'Tema' }, TEMAS.slice().sort((x, y) => ['claro', 'escuro', 'auto'].indexOf(x[0]) - ['claro', 'escuro', 'auto'].indexOf(y[0])).map(([k, nome]) =>
+    el('button', { type: 'button', 'aria-pressed': String(k === temaAtual), 'data-foco': 'tema-' + k, onclick: (ev) => { aplicarTema(k); for (const b of ev.currentTarget.parentNode.children) b.setAttribute('aria-pressed', String(b === ev.currentTarget)); } }, nome)));
+  const [de, ate] = [sil?.de || '22:00', sil?.ate || '07:00'];
+  const botaoSilencio = sil ? botao('', sil.ligado ? { acao: 'agendaSilencio', revisao: sil.revisao, ligado: false } : { acao: 'agendaSilencio', revisao: sil.revisao, ligado: true, de, ate }, { rota: '/api/agenda', classe: 'toggle' + (sil.ligado ? ' on' : ''), rotuloLongo: 'Horário de silêncio', extra: { role: 'switch', 'aria-checked': String(!!sil.ligado) } }) : null;
+  const inicio = sil ? campo('ajuste-silencio-de', 'input', { type: 'time', required: true, 'aria-label': 'Início do silêncio' }) : null, fim = sil ? campo('ajuste-silencio-ate', 'input', { type: 'time', required: true, 'aria-label': 'Fim do silêncio' }) : null;
+  if (sil) { if (!rascunhos.has('ajuste-silencio-de')) inicio.value = de; if (!rascunhos.has('ajuste-silencio-ate')) fim.value = ate; }
+  return el('div', { class: 'robo-tela robo-ajustes' }, el('div', { class: 'cols' },
+    el('div', {},
+      blocoRobo('Assistente', a ? [
+        linhaAjuste('Limite de IA por conversa', null, seletorRobo('limite-ia', 'Limite de IA por conversa', String(cfg.orcamentoIaPorCanal || 0), [['0', 'Sem limite'], ['10', '10 por dia'], ['20', '20 por dia'], ['50', '50 por dia']], cfgAcao('orcamentoIaPorCanal'))),
+        linhaAjuste('Modelo', 'o econômico custa menos e responde mais rápido', seletorRobo('modelo', 'Modelo econômico', String(cfg.modeloEconomico || ''), [['haiku', 'Econômico (haiku)'], ['sonnet', 'Sonnet']], cfgAcao('modeloEconomico'))),
+        linhaAjuste('Teto de gasto com IA', null, seletorRobo('teto', 'Teto de gasto com IA', String(teto), [['0', 'Sem teto'], ['2', 'US$ 2 por dia'], ['5', 'US$ 5 por dia']], cfgAcao('tetoCustoDiaUsd'))),
+      ] : vazio('A leitura do assistente está indisponível.'),
+      linhaRobo({ nome: 'O que ele lembra', meta: memoria?.disponivel === false ? 'memória indisponível' : guardados ? 'preferências e decisões · ' + quantidade(guardados, 'guardada', 'guardadas') : 'preferências e decisões · nada guardado ainda', abre: janelaLembra, foco: 'ajuste-lembra' }),
+      a ? linhaRobo({ nome: 'O que ele acompanha', meta: acompanhados.length ? acompanhados.slice(0, 2).map((x) => x.assunto).join(' e ') + (acompanhados.length > 2 ? ' e mais ' + (acompanhados.length - 2) : '') : 'nada em acompanhamento', selo: el('span', { class: 'val' }, String(acompanhados.length)), abre: janelaAcompanha, foco: 'ajuste-acompanha' }) : null,
+      a ? dobraRobo('robo-conversa', 'Conversa guardada', linhaAjuste('Conversa guardada', a.conversa?.turnos ? 'as ' + quantidade(a.conversa.turnos, 'mensagem mais recente', 'mensagens mais recentes') : 'vazia',
+        botao('Limpar', { acao: 'limparConversaBalcao' }, { classe: 'btn sm', pergunta: 'Limpar a conversa guardada do balcão?\n\nO assistente deixa de lembrar o que vocês acabaram de conversar.' }))) : null),
+      apelido === 'memoria' ? dobraRobo('robo-memoria', 'Memória', abaMemoria()) : null,
+      horariosDeLeitura(a), a ? el('button', { type: 'button', class: 'link', onclick: mostrarLojasRobo }, 'O que cada loja permite ›') : null),
+    el('div', {},
+      blocoRobo(el('div', { class: 'bhead' }, el('h3', {}, 'Avisos ', el('span', { class: 'count' }, todos ? ligados + ' de ' + todos + ' ligados' : '')),
+        null),
+      a ? linhaAjuste('Avisos por dia', null, seletorRobo('alertas-dia', 'Avisos por dia', String(cfg.maxProativosDia || 3), [['1', '1'], ['3', '3'], ['5', '5'], ['10', '10']], cfgAcao('maxProativosDia'))) : null,
+      a ? linhaAjuste('Horário dos avisos', null, seletorRobo('horario-avisos', 'Horário dos avisos automáticos', String(cfg.janelaProativa || '8-22'), [['8-22', 'Só das 8h às 22h'], ['0-24', 'A qualquer hora']], cfgAcao('janelaProativa'))) : null,
+      sil ? linhaAjuste('Horário de silêncio', sil.ligado ? 'nada das ' + sil.de + ' às ' + sil.ate + (sil.ativo ? ' · ativo agora' : '') : 'desligado · quando ligado, nada das ' + de + ' às ' + ate, botaoSilencio) : null,
+      sil ? el('div', { class: 'row' }, el('details', { class: 'robo-silencio' }, el('summary', {}, 'Mudar o horário de silêncio'),
+        el('div', { class: 'campos' }, el('label', {}, 'Início', inicio), el('label', {}, 'Fim', fim)),
+        botao('Salvar horário', () => (inicio.reportValidity() && fim.reportValidity() ? { acao: 'agendaSilencio', revisao: sil.revisao, ligado: true, de: inicio.value, ate: fim.value } : null), { rota: '/api/agenda', classe: 'btn p sm', chave: 'ajuste-silencio-salvar', aoDar: () => limparCampos(inicio, fim) }))) : null,
+      linhaRobo({ nome: 'Escolher avisos', abre: janelaAvisos, foco: 'ajuste-avisos', meta: avisos.slice(0, AVISOS_A_MOSTRAR).map(x => x.nome).join(', ') || 'Mensagens no chat' })),
+      blocoRobo('Conta e acesso',
+        linhaAjuste('Tema', null, seg),
+        linhaRobo({ nome: 'Trocar senha', abre: janelaSenha, foco: 'ajuste-senha' }),
+        linhaAjuste('Acesso externo', acessoRemotoAtivo ? 'ligado · se desligar, só religa no celular do robô' : 'desligado · só dá para ligar no celular do robô', acessoRemotoAtivo ? el('button', { type: 'button', class: 'btn sm danger', 'data-foco': 'desligar-externo', onclick: desligarAcessoExterno }, 'Desligar') : null),
+        linhaAjuste('Sair do painel', 'também fica no ⋯ do topo', el('button', { type: 'button', class: 'btn sm', 'data-foco': 'sair', onclick: async () => {
+          try { await api('/api/sair', {}); abrirLogin(); } catch (e) { if (e.status === 401) abrirLogin(); else avisar('Não consegui encerrar a sessão. Tente novamente.', true); } } }, 'Sair'))))));
 }
 
+function abaRobo(d, parte, id, apelido) {
+  const tela = TELA_DO_ROBO[APELIDOS_DESTINO.robo[parte] || parte] || 'estado';
+  const nav = subsecoes('robo', { estado: 'conexao', atividade: 'historico', ajustes: 'configuracoes' }[tela], [['conexao', 'Estado'], ['historico', 'Atividade'], ['configuracoes', 'Ajustes']]);
+  nav.classList.add('casa-nav');
+  return [cabecalho('Robô'), nav, tela === 'atividade' ? desenharRoboAtividade(d, apelido || parte) : tela === 'ajustes' ? desenharRoboAjustes(d, apelido || parte) : desenharRoboEstado(d, apelido || parte)];
+}
