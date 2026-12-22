@@ -104,7 +104,7 @@ test('Casa G4: lidoEm e atualizadoEm vêm da última gravação real do estado, 
 
 test('Casa G4: estado-disco grava salvoEm na hora real e não regrava sem mudança', () => {
   const { abrirEstado } = require('./estado-disco');
-  const arq = path.join(os.tmpdir(), 'ponte-g4-' + process.pid + '.json');
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-g4-')), arq = path.join(pasta, 'estado.json');
   const { estado, gravar } = abrirEstado(arq, { extras: {} });
   estado.extras.estoque = { cafe: { qtd: 1 } };
   gravar();
@@ -118,7 +118,7 @@ test('Casa G4: estado-disco grava salvoEm na hora real e não regrava sem mudan�
   gravar();
   const salvo2 = JSON.parse(fs.readFileSync(arq, 'utf8')).salvoEm;
   assert.ok(salvo2 > salvo1, 'a nova gravação carrega a hora nova');
-  fs.rmSync(arq, { force: true });
+  fs.rmSync(pasta, { recursive: true, force: true });
 });
 
 test('Casa G4: fonte que falha vira erro com "Tentar novamente", nunca zero silencioso', (t) => {

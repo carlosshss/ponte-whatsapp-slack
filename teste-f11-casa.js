@@ -266,7 +266,8 @@ test('f11-3 m) sem dados da casa as subtelas avisam e oferecem tentar de novo; p
 
 // ---------- 22/12: Casa simples (linhas enxutas; o detalhe na janela) ----------
 const DIA = 86400000;
-const noRelogio = (app) => app.definir('Date.now = () => ' + AGORA);
+// o Date da tela é o mesmo do processo: troca só o da tela, senão o relógio para para todos os testes da fatia
+const noRelogio = (app) => app.definir('Date = class extends Date { static now() { return ' + AGORA + '; } }');
 
 test('casa simples: a linha mostra nome, preço e Comprei; preço por kg e hora da leitura só na janela', () => {
   const d = payload();
