@@ -102,8 +102,8 @@ test('UX40: definir valida mês real, valor BRL e não atribui data ausente a m�
 test('UX40: tela separa gasto doméstico, compromisso comprovado, a classificar e total conhecido', () => {
   const a = app();
   const orc = a.slice(a.indexOf('function orcamentoDaCasa'), a.indexOf('// "Este mês R$ 0,00'));
-  for (const texto of ['Gasto doméstico identificado', 'Compromissos comprovados', 'A classificar (fora do total)', 'Total conhecido da Casa', 'Pago ou registrado',
-    'categoria bancária', 'classificação doméstica', 'filtravel(\'orc-outros\'', 'nenhum lançamento é reclassificado automaticamente']) assert.ok(orc.includes(texto), texto);
+  for (const texto of ['Já gasto', 'Ainda a pagar', 'Para classificar (fora do total)', 'Total da casa',
+    'no banco: ', 'na casa: ', 'filtravel(\'orc-outros\'', 'Nada muda de categoria sozinho']) assert.ok(orc.includes(texto), texto);
 });
 
 test('UX46: saúde genérica não vira higiene da casa nem some do diagnóstico', () => {

@@ -1,39 +1,93 @@
 'use strict';
-// ---------- Dinheiro em 3 telas (f08 etapa 4): Agora, O mês, Longo prazo ----------
-// Estas funções só COMPÕEM as que já existem (visaoDinheiro, blocoSaldoAgora, blocoFaltaPagar, blocoContas, blocoCartoes, blocoGastos,
-// blocoBanco, conferirMeses, abaExtrato, telaFinanciamentos, telaProjecao, fontesFinanceiras...): os números vêm do payload e a tela não
-// recalcula nada. Cada tela é uma página, com o principal aberto no topo e o resto em blocos recolhidos (dobra) que abrem com um toque.
-// Os hashes antigos (contas, cartoes, gastos, extrato, banco, projecao, financiamentos) abrem a tela nova com o bloco certo aberto.
-
-// f11-1: as sub-abas do Dinheiro são Mês, Contas, Extrato e Longo prazo (SUBABAS). Por enquanto apontam para o conteúdo de antes:
-// Mês = Agora + O mês; Contas e Extrato = O mês com o bloco certo aberto; Longo prazo igual. As etapas seguintes separam cada uma.
+// ---------- Dinheiro: Mês, Contas, Extrato e Longo prazo ----------
+// Os números vêm do payload e a tela não recalcula nada. Cada tela responde uma pergunta; o que é detalhe abre na janela lateral.
+// Os hashes antigos (contas, cartoes, gastos, extrato, banco, projecao, financiamentos) abrem a tela, a vista ou a janela certa.
 const TELAS_DINHEIRO = SUBABAS.dinheiro;
 // Estado de cada fonte do vigia (vigia-fontes.js): "sem leitura" nunca aparece como "em dia".
 const ESTADO_VIGIA = { atualizada: ['em dia', 'bom'], atrasada: ['atrasada', 'aviso'], sem_leitura: ['sem leitura válida', 'neutro'] };
 
-/** Bloco recolhido do Dinheiro. O título do bloco substitui o h2 de abertura da função que ele guarda (escondido por CSS). */
-function blocoDin(chave, titulo, ...conteudo) {
-  const bloco = dobra('din-' + chave, titulo, ...conteudo);
-  bloco.classList.add('din-bloco');
-  return bloco;
-}
-/** O extrato só é pedido ao servidor quando o bloco abre (ou quando o hash antigo #dinheiro/extrato abriu o bloco). */
-function blocoDinExtrato(titulo, ...conteudo) {
-  const bloco = blocoDin('extrato', titulo, ...conteudo);
-  bloco.addEventListener('toggle', () => {
-    if (!bloco.isConnected) return;
-    if (bloco.open) {
-      abertos.add('din-extrato');
-      carregarExtrato();
-    } else abertos.delete('din-extrato');
-  });
-  return bloco;
-}
-/** A tela do extrato é a antiga (#dinheiro/extrato/<id>) ou o bloco do extrato dentro de "O mês". */
+/** A tela do extrato: a sub-aba Extrato (o endereço dela é traduzido para "mes" + apelido) ou um lançamento aberto (#dinheiro/extrato/<id>). */
 function naTelaDoExtrato() {
-  const [aba, parte] = destinoAtual();
-  return aba === 'dinheiro' && (parte === 'extrato' || (parte === 'mes' && abertos.has('din-extrato')));
+  const [aba, parte, id, apelido] = destinoAtual();
+  return aba === 'dinheiro' && (parte === 'extrato' || subAbaPublica(aba, parte, id, apelido) === 'extrato');
 }
+
+// ----- Peças do Dinheiro: janela que acompanha os dados, linhas "Mais detalhes" e barra de busca, mês e filtros -----
+let janelaViva = null;
+/** Janela lateral cujo conteúdo é refeito quando os dados mudam (marcar, classificar, salvar), sem fechar: guarda rolagem, dobras abertas e foco. */
+function abrirJanelaViva(d, { titulo, valor = '', apoio = '', montar }) {
+  const area = el('div', { class: 'din-janela' });
+  const pintar = () => {
+    for (const x of area.querySelectorAll('details')) { if (x.open) abertos.add(x.dataset.dobra); else abertos.delete(x.dataset.dobra); }
+    const ativo = area.contains && area.contains(document.activeElement) ? document.activeElement : null, foco = ativo && ativo.dataset.foco;
+    const cursor = ativo ? [ativo.selectionStart, ativo.selectionEnd] : [], rolagem = janelaViva ? janelaViva.janela.janela.scrollTop : 0;
+    area.replaceChildren(...[montar(D || d)].flat(Infinity).filter((no) => no && no.nodeType));
+    if (!janelaViva) return;
+    janelaViva.janela.janela.scrollTop = rolagem;
+    if (!ativo) return;
+    const volta = foco && [...area.querySelectorAll('[data-foco]')].find((n) => n.dataset.foco === foco);
+    (volta || janelaViva.janela.janela).focus({ preventScroll: true });
+    if (volta && cursor[0] != null && typeof volta.setSelectionRange === 'function') volta.setSelectionRange(...cursor);
+  };
+  area.addEventListener('click', (ev) => { if (ev.target && ev.target.closest && ev.target.closest('a[href^="#"]')) fecharJanela(); });
+  pintar();
+  const janela = abrirJanelaDetalhe({ titulo, valor, apoio, corpo: area, aoFechar: () => { janelaViva = null; } });
+  janelaViva = { janela, pintar };
+  return janela;
+}
+/** Depois de redesenhar a tela, a janela aberta mostra os mesmos dados novos. */
+const atualizarJanelaViva = () => setTimeout(() => { if (janelaViva && janelaDetalhe === janelaViva.janela) janelaViva.pintar(); }, 0);
+/** Endereço antigo que hoje é uma janela (#dinheiro/cartoes, #dinheiro/projecao): abre uma vez por navegação, sem reabrir a cada leitura. */
+function abrirJanelaPeloApelido(chave, apelido, abrir) {
+  const marca = 'casa-abriu-din-' + chave;
+  if (apelido !== chave) { rascunhos.delete(marca); return; }
+  if (rascunhos.get(marca)) return;
+  rascunhos.set(marca, '1');
+  setTimeout(abrir, 0);
+}
+/** Linha que abre uma janela com o detalhe. */
+const linhaAbre = (nome, apoio, valor, aoAbrir) => {
+  const no = linhaItem({ nome, apoio, valor, aoAbrir, acao: el('span', { class: 'din-seta', 'aria-hidden': 'true' }, '›') });
+  no.classList.add('din-linha-abre');
+  no.querySelector('button')?.setAttribute('aria-haspopup', 'dialog');
+  return no;
+};
+/** Um bloco só com o que é detalhe da tela; cada linha abre na janela lateral. */
+const blocoMais = (...linhas) => { const l = linhas.filter(Boolean); return l.length ? blocoPn('Mais detalhes', '', null, ...l) : null; };
+/** Botões lado a lado que trocam o que a tela mostra. */
+const alternador = (rotulo, atual, opcoes, trocar) => el('div', { class: 'din-seg', role: 'group', 'aria-label': rotulo }, opcoes.map(([chave, nome]) =>
+  el('button', { type: 'button', class: chave === atual ? 'on' : '', 'aria-pressed': String(chave === atual), 'data-foco': 'seg-' + chave, onclick: () => trocar(chave) }, nome)));
+/** Busca e mês à vista; os outros filtros atrás do botão "Filtros", que diz quantos estão ligados. */
+function barraFiltros(chave, busca, mes, campos, ativos, limpar) {
+  const marca = 'filtros-' + chave, painel = el('div', { class: 'din-filtros', id: marca }, campos.map(([rotulo, c]) => el('label', {}, rotulo, c)));
+  painel.hidden = !abertos.has(marca);
+  const abrir = el('button', { type: 'button', class: 'btn-secundario din-abre-filtros', 'data-foco': marca, 'aria-controls': marca, 'aria-expanded': String(!painel.hidden), onclick: () => {
+    painel.hidden = !painel.hidden;
+    if (painel.hidden) abertos.delete(marca); else abertos.add(marca);
+    abrir.setAttribute('aria-expanded', String(!painel.hidden));
+  } }, 'Filtros' + (ativos ? ' · ' + ativos : ''));
+  return el('div', { class: 'din-barra' }, busca, mes, abrir, limpar, painel);
+}
+const nomeMesAno = (m) => maiuscula(nomeMes(m)) + ' de ' + m.slice(0, 4);
+const somarMes = (m, n) => { const x = Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1 + n; return Math.floor(x / 12) + '-' + doisDigitos(x % 12 + 1); };
+/** "Hoje", "Ontem" ou "21/12, segunda". */
+function nomeDoDia(dia) {
+  if (!dia) return 'Sem data';
+  const h = new Date(), iso = (x) => x.getFullYear() + '-' + doisDigitos(x.getMonth() + 1) + '-' + doisDigitos(x.getDate()), agora = iso(h);
+  if (dia === agora) return 'Hoje';
+  if (dia === iso(new Date(h.getFullYear(), h.getMonth(), h.getDate() - 1))) return 'Ontem';
+  return diaMes(dia) + (dia.slice(0, 4) === agora.slice(0, 4) ? '' : '/' + dia.slice(0, 4)) + ', ' + ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][new Date(dia + 'T12:00:00').getDay()];
+}
+/** Lista separada por dia, na ordem em que os itens chegam. */
+function listaPorDia(itens, diaDe, linha) {
+  const grupos = [];
+  for (const i of itens) { const dia = diaDe(i) || ''; if (!grupos.length || grupos[grupos.length - 1][0] !== dia) grupos.push([dia, []]); grupos[grupos.length - 1][1].push(linha(i)); }
+  return grupos.map(([dia, linhas]) => el('section', { class: 'din-dia', 'aria-label': nomeDoDia(dia) }, el('h3', {}, nomeDoDia(dia)), linhas));
+}
+const paginador = (texto, anterior, proxima) => el('div', { class: 'din-paginas' }, anterior, el('span', { class: 'suave', role: 'status' }, texto), proxima);
+/** Lista cinza enquanto os dados chegam; quem usa leitor de tela ouve `texto`. */
+const esqueletoLista = (texto, n = 6) => el('div', { class: 'din-pn-bloco din-esqueleto', role: 'status' }, el('span', { class: 'sr-only' }, texto),
+  Array.from({ length: n }, () => el('div', { class: 'esq-linha', 'aria-hidden': 'true' }, el('div', { class: 'esq-textos' }, el('span', { class: 'esqueleto din-esq-nome' }), el('span', { class: 'esqueleto din-esq-apoio' })), el('span', { class: 'esqueleto esq-valor' }))));
 
 /** Fontes do banco no vigia (payload vigiaFontes, só as de chave "banco-"): nome, estado em texto, última leitura boa, prazo e silêncio. */
 function blocoFontesBanco(d) {
@@ -52,47 +106,6 @@ function linhaFonteVigiada(f) {
     f.silenciadaAte ? el('div', { class: 'suave' }, 'Aviso silenciado até ' + quandoLeitura(f.silenciadaAte)) : null,
     f.motivo && f.estado !== 'atualizada' ? el('div', { class: 'suave' }, 'Último erro: ' + f.motivo) : null),
   etiqueta(rotulo, tom));
-}
-
-/** Agora: o que sobra, o que falta pagar e para onde ir, o que resolver, a próxima saída a classificar e as fontes do banco. */
-function telaAgora(d) {
-  const [principal, ...resto] = visaoDinheiro(d, [...blocoSaldoAgora(d), ...blocoFaltaPagar(d)]);
-  const classificar = blocoClassificar(d);
-  return [principal, classificar.length ? el('div', { class: 'din-classificar' }, classificar) : null, blocoFontesBanco(d), ...resto];
-}
-
-/** O mês: como o mês fecha (aberto, é o resumo) e, recolhidos, contas, cartões, gastos, banco e extrato do mês. */
-function telaMes(d, { apelido }) {
-  const c = d.dia && d.dia.contas;
-  for (const [chave, apelidos] of [['contas', ['contas']], ['cartoes', ['cartoes']], ['gastos', ['gastos']], ['banco', ['banco']], ['extrato', ['extrato']]]) abrirBlocoPeloApelido('din-' + chave, apelidos, apelido);
-  const vazioBloco = (t) => vazio(t || 'Nenhum dado disponível nesta seção.');
-  const contas = blocoContas(d);
-  if (c && c.anteriores && c.anteriores.length) contas.push(conferirMeses(c));
-  const casa = d.dia && d.dia.contasCasa;
-  if (casa && ((casa.faltando || []).length + (casa.recebidas || []).length)) contas.push(dobra('contas-faturas-casa', 'Faturas da casa (pedir e acompanhar)', faturasDaCasa(casa)));
-  const cartoes = blocoCartoesDoMes(d);
-  const aPagar = c && Array.isArray(c.aPagar) ? c.aPagar.length : 0;
-  return [
-    ...blocoComoMesFecha(d),
-    blocoDin('contas', 'Contas do mês' + (aPagar ? ' (' + quantidade(aPagar, 'a pagar', 'a pagar') + ')' : ''), contas.length ? contas : vazioBloco()),
-    blocoDin('cartoes', 'Cartões e compras parceladas', cartoes.length ? cartoes : vazioBloco('Nenhum cartão lido do banco agora.')),
-    // o financiamento da casa não repete aqui: mora em Longo prazo
-    blocoDin('gastos', 'Gastos', blocoGastosDoMes(d), blocoGastosPorCategoria(d), blocoOutrosGastos(d, false)),
-    blocoDin('banco', 'Banco, mês a mês', d.banco && d.banco.conectado ? blocoBanco(d.banco) : vazioBloco('Banco não conectado agora.')),
-    blocoDinExtrato('Extrato do mês', abaExtrato()),
-    fontesFinanceiras(d),
-  ];
-}
-
-/** Longo prazo: financiamentos e a projeção do mês que vem. Blocos recolhidos. */
-function telaLongoPrazo(d, { apelido }) {
-  abrirBlocoPeloApelido('din-financiamentos', ['financiamentos'], apelido);
-  abrirBlocoPeloApelido('din-projecao', ['projecao'], apelido);
-  return [
-    blocoDin('financiamentos', 'Financiamentos', telaFinanciamentos(d)),
-    blocoDin('projecao', 'Próximo mês (projeção)', telaProjecao(d.dia && d.dia.projecao)),
-    fontesFinanceiras(d),
-  ];
 }
 
 // ---------- f11-2: as quatro sub-abas do protótipo (Mês, Contas, Extrato, Longo prazo) ----------
@@ -180,6 +193,12 @@ function abrirCategoria(x, m) {
 }
 
 // ----- Mês -----
+function abrirComoCalculamos(d) {
+  return abrirJanelaDetalhe({ titulo: 'Como calculamos', corpo: el('div', { class: 'din-janela' },
+    [['Pode gastar agora', 'Saldo em conta menos o que falta pagar nos próximos 30 dias. As reservas não entram.'], ['Entrou', 'O que o controle de contas prevê receber no mês.'],
+      ['Saiu', 'Os gastos do mês já lançados.'], ['Sobra prevista', 'Entrou menos Saiu.']].map(([nome, t]) => el('p', { class: 'din-explica' }, el('strong', {}, nome), t)),
+    blocoComoMesFecha(d)) });
+}
 /** Mês: Pode gastar agora e Saldo atual, Entrou/Saiu/Sobra, de onde veio, Falta pagar (5), gastos por categoria com teto e o próximo mês em uma linha. */
 function desenharDinheiroMes(d) {
   const t = totaisDinheiro(d), c = d.dia && d.dia.contas, fp = t && t.faltaPagar, pg = t && t.podeGastar, m = t && t.mes;
@@ -191,13 +210,13 @@ function desenharDinheiroMes(d) {
   const larg = m && numeroDisponivel(m.entrou) && m.entrou > 0 && numeroDisponivel(m.saiu) ? Math.min(100, Math.max(0, m.saiu / m.entrou * 100)) : null;
   const celula = (rotulo, no, cls = '') => el('div', { class: 'din-esb-celula ' + cls }, el('span', { class: 'din-esb-rotulo' }, rotulo), no);
   const fecha = el('section', { class: 'din-pn-bloco din-fecha', 'aria-label': 'Como o mês fecha' },
-    el('div', { class: 'din-pn-cab' }, el('h3', {}, 'Como ' + (m && m.rotulo ? m.rotulo.split(' de ')[0] : 'o mês') + ' fecha')),
+    el('div', { class: 'din-pn-cab' }, el('h3', {}, 'Como ' + (m && m.rotulo ? m.rotulo.split(' de ')[0] : 'o mês') + ' fecha'),
+      el('button', { type: 'button', class: 'btn-link', 'aria-haspopup': 'dialog', onclick: () => abrirComoCalculamos(d) }, 'Como calculamos')),
     larg === null ? null : el('div', { class: 'din-pilha', 'aria-hidden': 'true' }, el('span', { class: 'din-pilha-saiu', style: 'width:' + larg.toFixed(1) + '%' }), el('span', { class: 'din-pilha-sobra', style: 'width:' + (100 - larg).toFixed(1) + '%' })),
     el('div', { class: 'din-esb' },
       celula('Entrou', m && numeroDisponivel(m.entrou) ? mov(m.entrou, 'din-esb-valor') : el('span', { class: 'din-esb-valor' }, 'Não disponível')),
       celula('Saiu', m && numeroDisponivel(m.saiu) ? mov(-m.saiu, 'din-esb-valor') : el('span', { class: 'din-esb-valor' }, 'Não disponível')),
-      celula('Sobra prevista', el('span', { class: 'din-esb-valor' + (sobra > 0 ? ' entra' : sobra < 0 ? ' sai' : '') }, reaisOuNada(sobra)))),
-    dobra('din-como-calculamos', 'ⓘ Como calculamos', el('p', { class: 'suave' }, 'Entrou: o que o controle de contas prevê receber no mês. Saiu: os gastos do mês já lançados. Sobra prevista = Entrou − Saiu. Pode gastar agora = saldo em conta − o que falta pagar nos próximos 30 dias; as reservas não entram.'), blocoComoMesFecha(d)));
+      celula('Sobra prevista', el('span', { class: 'din-esb-valor' + (sobra > 0 ? ' entra' : sobra < 0 ? ' sai' : '') }, reaisOuNada(sobra)))));
   const lista5 = fp && Array.isArray(fp.contas) ? fp.contas.slice(0, 5) : [];
   const falta = blocoPn('Falta pagar' + (ate ? ' · ' + ate : ''), fp ? reaisOuNada(fp.total) : '', fp && fp.quantidade > 0 ? verTudo('dinheiro/contas', 'Ver as ' + fp.quantidade + ' ›') : null,
     ...(fp ? (lista5.length ? lista5.map((x) => linhaFalta(x, c)) : [vazio('Nenhuma conta para os próximos 30 dias.')]) : [vazio('Sem leitura das contas agora.')]));
@@ -210,7 +229,7 @@ function desenharDinheiroMes(d) {
       : [vazio(entradas ? 'Nenhuma entrada neste mês.' : 'Sem o detalhe das entradas agora.')]));
   const cats = t && Array.isArray(t.categorias) ? t.categorias.slice(0, 5) : [];
   const escala = Math.max(1, ...cats.map((x) => Number(x.total) || 0), ...cats.map((x) => Number(x.teto) || 0));
-  const gastos = blocoPn('Para onde foi' + mesNome, m && numeroDisponivel(m.saiu) ? reais(m.saiu) : '', verTudo('dinheiro/extrato', 'Ver todas ›'),
+  const gastos = blocoPn('Para onde foi' + mesNome, m && numeroDisponivel(m.saiu) ? reais(m.saiu) : '', verTudo('dinheiro/gastos', 'Ver todas ›'),
     ...(cats.length ? cats.map((x) => {
       const passou = numeroDisponivel(x.teto) && x.total > x.teto;
       return linhaCategoria(() => abrirCategoria(x, m), 'Ver movimentações de ' + x.nome + ', ' + reais(x.total),
@@ -224,11 +243,13 @@ function desenharDinheiroMes(d) {
     apoio: proj && numeroDisponivel(proj.doMes) ? (proj.doMes < 0 ? 'Se nada mudar, vai faltar ' : 'Se nada mudar, deve sobrar ') + reais(Math.abs(proj.doMes)) : 'Previsão ainda sem leitura do banco',
     acao: el('button', { type: 'button', class: 'btn-link', onclick: () => abrirJanelaDetalhe({ titulo: 'Próximo mês: ' + maiuscula(nomeMes(prox.mes)), apoio: 'Previsão: muda quando entram contas e faturas novas.', corpo: telaProjecao(proj) }) }, 'Ver ' + nomeMes(prox.mes) + ' ›') })) : null;
   return [hero, fecha, el('div', { class: 'din-colunas' }, el('div', { class: 'din-coluna' }, veio, falta), gastos), janeiro,
-    blocoDin('orcamento', 'Orçamento da casa', orcamentoDaCasa(d)), blocoDin('economia', 'Economia das compras', economiaDaCasa(d))];
+    el('div', { class: 'din-par' }, orcamentoDaCasa(d), economiaDaCasa(d))];
 }
+/** De onde vem o valor de uma conta, em duas palavras; a explicação inteira está na tela da conta. */
+const origemCurta = (origem, fixo) => { const t = { anterior: 'valor estimado', chegou: 'conta chegou', fixa: 'valor fixo' }[origem] || ORIGEM_CONTA[origem] || (fixo ? 'fixa' : ''); return t ? ' · ' + t : ''; };
 function linhaFalta(x, c) {
   const cheia = c && Array.isArray(c.aPagar) ? c.aPagar.find((l) => l.n === x.n) : null;
-  const origem = cheia && ORIGEM_CONTA[cheia.origem] ? ' · ' + ORIGEM_CONTA[cheia.origem] : x.fixo ? ' · fixa' : '';
+  const origem = origemCurta(cheia && cheia.origem, x.fixo);
   return linhaItem({ nome: acentuar(x.nome), apoio: 'vence ' + diaMes(x.vence) + origem, valor: numeroDisponivel(x.valor) ? reais(x.valor) : 'sem valor', href: 'dinheiro/contas/' + x.n,
     acao: botaoPequeno('Paguei', { acao: 'pagar', id: x.n }, { classe: 'btn-principal', rotuloLongo: 'Marcar como paga: ' + x.nome }) });
 }
@@ -245,7 +266,7 @@ function abrirOpcoesConta(l, c) {
   return abrirJanelaDetalhe({ titulo: nome, valor: numeroDisponivel(l.valor) ? reais(l.valor) : '', apoio: 'vence ' + diaMes(l.data || l.vence) + (rec ? ' · ' + rotuloRecorrencia(rec) : ''), acoes });
 }
 function linhaContaDin(l, c, { rotulo = 'Paguei', acao = 'pagar' } = {}) {
-  const origem = ORIGEM_CONTA[l.origem] ? ' · ' + ORIGEM_CONTA[l.origem] : l.fixo ? ' · fixa' : '';
+  const origem = origemCurta(l.origem, l.fixo);
   const no = linhaItem({ nome: acentuar(l.nome), apoio: 'vence ' + diaMes(l.data || l.vence) + origem, valor: numeroDisponivel(l.valor) ? reais(l.valor) : 'sem valor', href: 'dinheiro/contas/' + l.n,
     acao: [botaoPequeno(rotulo, { acao, id: l.n }, { classe: 'btn-principal', rotuloLongo: (acao === 'pagar' && rotulo === 'Paguei' ? 'Marcar como paga: ' : 'Marcar como recebida: ') + l.nome }),
       el('button', { type: 'button', class: 'btn-link din-mais', 'aria-label': 'Mais opções de ' + l.nome, onclick: () => abrirOpcoesConta(l, c) }, '⋯')] });
@@ -255,22 +276,23 @@ function linhaContaDin(l, c, { rotulo = 'Paguei', acao = 'pagar' } = {}) {
 function janelaNovaConta() {
   return abrirJanelaDetalhe({ titulo: 'Nova conta', apoio: 'Conta a pagar ou dinheiro que entra', corpo: formConta(fecharJanela) });
 }
-/** Contas: A pagar (próximos 30 dias), Pagas e Meses anteriores; cartões e faturas ficam recolhidos embaixo. */
+const abrirCartoes = (d) => abrirJanelaViva(d, { titulo: 'Cartões e faturas', montar: (x) => { const l = blocoCartoesDoMes(x).slice(1); return el('div', { class: 'din-tela' }, l.length ? l : vazio('Nenhum cartão lido do banco agora.')); } });
+/** Contas: A pagar (próximos 30 dias), Pagas e Meses anteriores; ao lado, cartões, a receber e o que é detalhe. */
 function desenharDinheiroContas(d, { apelido = '' } = {}) {
-  abrirBlocoPeloApelido('din-cartoes', ['cartoes'], apelido);
+  abrirJanelaPeloApelido('cartoes', apelido, () => abrirCartoes(D || d));
   const t = totaisDinheiro(d), c = d.dia && d.dia.contas, fp = t && t.faltaPagar;
   if (!c) return [vazio('Ainda não li as contas. Tente em alguns minutos.')];
   const visao = ['pagar', 'pagas', 'anteriores'].includes(rascunhos.get('din-contas-visao')) ? rascunhos.get('din-contas-visao') : 'pagar';
   const aPagar = fp && Array.isArray(fp.contas) ? fp.contas : (c.aPagar || []).map((l) => ({ ...l, vence: l.data }));
   const feitas = Array.isArray(c.feitas) ? c.feitas : [];
-  const opcao = (chave, rotulo) => el('button', { type: 'button', class: chave === visao ? 'on' : '', 'aria-pressed': String(chave === visao), onclick: () => { rascunhos.set('din-contas-visao', chave); forcarTela(); desenhar(); } }, rotulo);
   const topo = el('div', { class: 'din-contas-topo' },
-    el('div', { class: 'din-seg' }, opcao('pagar', 'A pagar · ' + (fp ? fp.quantidade : aPagar.length)), opcao('pagas', 'Pagas · ' + feitas.length), opcao('anteriores', 'Meses anteriores')),
+    alternador('Quais contas mostrar', visao, [['pagar', 'A pagar · ' + (fp ? fp.quantidade : aPagar.length)], ['pagas', 'Pagas · ' + feitas.length], ['anteriores', 'Meses anteriores']],
+      (chave) => { rascunhos.set('din-contas-visao', chave); forcarTela(); desenhar(); }),
     el('button', { type: 'button', class: 'btn-principal', onclick: janelaNovaConta }, '+ Nova conta'));
   const filtrar = (area, campoBusca) => campoBusca.addEventListener('input', () => {
     for (const no of area.querySelectorAll('.din-linha-conta')) no.hidden = !combinaBusca(no.getAttribute('data-termo') || '', campoBusca.value || '');
   });
-  const o = [topo];
+  const o = [], lado = [];
   if (visao === 'pagar') {
     const hoje = new Date(), iso = (x) => x.getFullYear() + '-' + doisDigitos(x.getMonth() + 1) + '-' + doisDigitos(x.getDate());
     const hojeIso = iso(hoje), limite = iso(new Date(hoje.getTime() + 10 * 86400000));
@@ -279,10 +301,8 @@ function desenharDinheiroContas(d, { apelido = '' } = {}) {
     const busca = campo('din-contas-busca', 'input', { type: 'search', placeholder: 'Buscar conta', autocomplete: 'off', 'aria-label': 'Buscar conta' });
     const area = el('div', { class: 'din-contas-lista' }, grupos.length ? grupos.map(([titulo, l]) => blocoPn(titulo, quantidade(l.length, 'conta', 'contas'), null, ...l.map((x) => linhaContaDin({ ...(c.aPagar || []).find((y) => y.n === x.n), ...x }, c)))) : [vazio('Nenhuma conta para os próximos 30 dias.')]);
     filtrar(area, busca);
-    o.push(busca, area);
-    if (fp) o.push(el('p', { class: 'din-rodape' }, 'Total a pagar ' + rotuloAte(fp) + ': ', el('strong', {}, reaisOuNada(fp.total)), ' · o mesmo número de Hoje e de Dinheiro › Mês'));
-    if (c.atrasadas && c.atrasadas.length) o.push(blocoDin('antigas', 'Antigas sem marcação (' + c.atrasadas.length + ')', el('p', { class: 'suave' }, 'Ficam fora do total acima. Marque as que já pagou.'), c.atrasadas.map((l) => linhaContaDin(l, c))));
-    if (Array.isArray(c.aReceber) && c.aReceber.length) o.push(blocoPn('A receber', '', null, ...c.aReceber.map((l) => linhaContaDin(l, c, { rotulo: 'Recebi' }))));
+    o.push(el('div', { class: 'din-total-linha' }, fp ? el('p', { class: 'din-total' }, 'Total a pagar ' + rotuloAte(fp) + ': ', el('strong', {}, reaisOuNada(fp.total))) : null, busca), area);
+    if (Array.isArray(c.aReceber) && c.aReceber.length) lado.push(blocoPn('A receber', '', null, ...c.aReceber.map((l) => linhaContaDin(l, c, { rotulo: 'Recebi' }))));
     if (c.podeCopiar) o.push(botao('Repetir as contas do mês passado (' + c.podeCopiar + ')', { acao: 'copiarMes' }, { classe: 'btn-secundario', pergunta: 'Copiar as contas do mês passado para este mês?' }));
   } else if (visao === 'pagas') {
     const pago = c.totaisFeitas && c.totaisFeitas.pagas;
@@ -292,31 +312,144 @@ function desenharDinheiroContas(d, { apelido = '' } = {}) {
         acao: l.doBanco && l.pago ? selo('✓ no banco', 'ok') : botaoPequeno('Desfazer', { acao: 'naoPagar', id: l.n }, { classe: 'btn-link', rotuloLongo: 'Desfazer: ' + l.nome, pergunta: 'Desfazer a baixa de ' + acentuar(l.nome) + '? A conta volta para "a pagar".' }) })),
         ...faturas.map((f) => linhaItem({ nome: 'Fatura paga' + (f.conta ? ' · ' + f.conta : ''), apoio: [f.data ? diaMes(f.data) : '', f.descricao || ''].filter(Boolean).join(' · '), valor: '− ' + reais(Math.abs(Number(f.valor) || 0)), selo: selo('✓ no banco', 'ok') }))] : [vazio('Nenhuma conta paga neste mês.')])));
   } else o.push(c.anteriores && c.anteriores.length ? conferirMeses(c) : vazio('Nenhum mês anterior para conferir.'));
-  if (c.cartoes) o.push(blocoDin('cartoes', 'Cartões e faturas', blocoCartoesDoMes(d)));
-  const casa = d.dia && d.dia.contasCasa;
-  if (casa && ((casa.faltando || []).length + (casa.recebidas || []).length)) o.push(blocoDin('faturas-casa', 'Faturas da casa (pedir e acompanhar)', faturasDaCasa(casa)));
-  return o;
+  const k = c.cartoes, casa = d.dia && d.dia.contasCasa;
+  if (k) lado.unshift(blocoPn('Cartões', numeroDisponivel(k.total) ? reais(k.total) : '', null,
+    ...(k.lista || []).map((x) => linhaAbre(x.nome, [x.fecha ? 'fecha ' + diaMes(x.fecha) : '', x.vence ? 'vence ' + diaMes(x.vence) : ''].filter(Boolean).join(' · '), numeroDisponivel(x.aVista) ? (x.aVista < 0 ? 'crédito de ' : '') + reais(Math.abs(x.aVista)) : 'Não disponível', () => abrirCartoes(D || d))),
+    linhaAbre('Faturas, compras e parcelas', (k.parcelas || []).length ? quantidade(k.parcelas.length, 'compra parcelada', 'compras parceladas') : 'O que já está em cada fatura', '', () => abrirCartoes(D || d))));
+  const antigas = c.atrasadas || [], pedidos = casa ? (casa.faltando || []).length + (casa.recebidas || []).length : 0;
+  lado.push(blocoMais(
+    antigas.length ? linhaAbre('Antigas sem marcação', quantidade(antigas.length, 'conta', 'contas') + ' fora do total a pagar', '', () => abrirJanelaViva(d, { titulo: 'Antigas sem marcação', apoio: 'Ficam fora do total a pagar. Marque as que já pagou.',
+      montar: (x) => { const y = x.dia.contas, l = y.atrasadas || []; return l.length ? el('div', { class: 'din-tela' }, l.map((i) => linhaContaDin(i, y))) : vazio('Tudo marcado.'); } })) : null,
+    pedidos ? linhaAbre('Faturas da casa', (casa.faltando || []).length ? quantidade(casa.faltando.length, 'conta ainda não chegou', 'contas ainda não chegaram') : 'Pedir e acompanhar', '', () => abrirJanelaViva(d, { titulo: 'Faturas da casa', montar: (x) => el('div', { class: 'din-tela' }, faturasDaCasa(x.dia.contasCasa)) })) : null));
+  const colunaLado = lado.filter(Boolean);
+  return [topo, colunaLado.length ? el('div', { class: 'din-contas' }, el('div', { class: 'din-coluna' }, o), el('div', { class: 'din-coluna' }, colunaLado)) : o];
 }
 
 // ----- Extrato -----
-/** Extrato: a fila "Classificar" no topo e um extrato só; gastos anotados (com filtros) e banco mês a mês ficam recolhidos. */
+// Uma lista por vez, para não misturar as fontes: tudo o que entrou e saiu (banco, cartões e anotados, sem contar duas vezes), só os gastos anotados, ou o banco mês a mês.
+const VISTAS_EXTRATO = [['tudo', 'Entradas e saídas'], ['gastos', 'Só gastos'], ['banco', 'Por mês']];
+/** Vista escolhida; um link antigo (#dinheiro/gastos, #dinheiro/banco) escolhe a dele uma vez por navegação. */
+function vistaDoExtrato(apelido) {
+  const marca = 'casa-abriu-din-vista';
+  if (!rascunhos.get(marca)) { rascunhos.set(marca, '1'); rascunhos.set('din-extrato-vista', apelido === 'gastos' || apelido === 'banco' ? apelido : 'tudo'); }
+  return rascunhos.get('din-extrato-vista') || 'tudo';
+}
 function desenharDinheiroExtrato(d, { apelido = '' } = {}) {
-  for (const [chave, apelidos] of [['gastos', ['gastos']], ['banco', ['banco']]]) abrirBlocoPeloApelido('din-' + chave, apelidos, apelido);
-  const t = totaisDinheiro(d), sem = t && t.semCategoria, fila = filaClassificar(d);
+  const vista = vistaDoExtrato(apelido), t = totaisDinheiro(d), sem = t && t.semCategoria, fila = filaClassificar(d);
   retomarClassificar(d);
-  const faixa = sem && sem.quantidade > 0 ? blocoPn('A classificar', '', null, linhaItem({ nome: quantidade(sem.quantidade, 'gasto sem categoria', 'gastos sem categoria') + ' · ' + reaisOuNada(sem.total),
-    apoio: 'Um por vez: o robô sugere a categoria, e você confirma ou troca', acao: fila.length ? botaoClassificar(d, 'Classificar agora', 'btn-principal') : null })) : null;
-  const resumo = t && t.mes ? el('p', { class: 'din-rodape' }, (t.mes.rotulo ? maiuscula(t.mes.rotulo) + ': ' : '') + 'entrou ', numeroDisponivel(t.mes.entrou) ? mov(t.mes.entrou) : 'Não disponível', ' · saiu ', numeroDisponivel(t.mes.saiu) ? mov(-t.mes.saiu) : 'Não disponível') : null;
-  return [faixa, resumo, el('div', { class: 'din-extrato' }, abaExtrato()),
-    blocoDin('gastos', 'Gastos anotados (com filtros)', blocoGastosDoMes(d), blocoGastosPorCategoria(d), blocoOutrosGastos(d, false)),
-    blocoDin('banco', 'Banco, mês a mês', d.banco && d.banco.conectado ? blocoBanco(d.banco) : vazio('Banco não conectado agora.'))];
+  const faixa = sem && sem.quantidade > 0 ? el('div', { class: 'din-pn-bloco din-faixa' }, linhaItem({ nome: quantidade(sem.quantidade, 'gasto sem categoria', 'gastos sem categoria'), apoio: reaisOuNada(sem.total), acao: fila.length ? botaoClassificar(d, 'Classificar agora', 'btn-secundario') : null })) : null;
+  const banco = () => (d.banco && d.banco.conectado ? blocoBanco(d.banco).slice(1) : vazio('Banco não conectado agora.'));
+  return [alternador('O que mostrar', vista, VISTAS_EXTRATO, (v) => { rascunhos.set('din-extrato-vista', v); forcarTela(); desenhar(); }), vista === 'banco' ? null : faixa,
+    el('div', { class: 'din-extrato' }, vista === 'gastos' ? blocoGastosDoMes(d).slice(1) : vista === 'banco' ? banco() : abaExtrato(d))];
+}
+
+const fimDoMes = (m) => m + '-' + doisDigitos(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate());
+/** O período pedido, do jeito que o campo Mês mostra: 'AAAA-MM', 'tudo' ou 'outro' (datas escolhidas em Filtros). */
+function periodoDoExtrato() {
+  const de = String(rascunhos.get('extrato-de') || ''), ate = String(rascunhos.get('extrato-ate') || '');
+  if (!de && !ate) return rascunhos.get('extrato-tudo') ? 'tudo' : inicioDoMes().slice(0, 7);
+  const m = de.slice(0, 7);
+  return de === m + '-01' && ate === fimDoMes(m) ? m : 'outro';
+}
+function campoMesExtrato() {
+  const atual = inicioDoMes().slice(0, 7), periodo = periodoDoExtrato(), meses = Array.from({ length: 12 }, (_, n) => somarMes(atual, -n));
+  if (/^\d{4}-/.test(periodo) && !meses.includes(periodo)) meses.push(periodo);
+  const c = el('select', { 'aria-label': 'Mês', 'data-foco': 'extrato-mes' }, meses.map((m) => el('option', { value: m }, nomeMesAno(m))), el('option', { value: 'tudo' }, 'Todo o período'), periodo === 'outro' ? el('option', { value: 'outro' }, 'Datas escolhidas') : null);
+  c.value = periodo;
+  c.addEventListener('change', () => {
+    if (c.value === 'outro') return;
+    if (c.value === 'tudo') mudarExtrato({ de: '', ate: '', tudo: '1', id: '' });
+    else mudarExtrato(c.value === atual ? { de: '', ate: '', tudo: '', id: '' } : { de: c.value + '-01', ate: fimDoMes(c.value), tudo: '', id: '' });
+  });
+  return c;
+}
+/** Uma linha do extrato; o que o banco mandou e os avisos abrem na janela. */
+function linhaLancamento(x, comData = false) {
+  const marcas = marcasDoLancamento(x).map(([t]) => t.split(':')[0]);
+  const no = linhaItem({ nome: tituloDoLancamento(x), apoio: [comData && x.data ? diaMes(x.data) : '', marcas.join(' · '), contaOuCartao(x.conta || x.cartao), x.categoria ? rotuloGasto(x.categoria) : ''].filter(Boolean).join(' · '),
+    valor: x.centavos === null ? 'sem valor' : mov(x.centavos / 100), aoAbrir: () => abrirLancamento(x) });
+  if (x.fora) no.classList.add('din-fora');
+  if (x.id && x.id === destaqueExtrato) no.classList.add('lancamento-aberto');
+  no.setAttribute('data-lancamento', x.id || '');
+  return no;
+}
+function abrirLancamento(x) {
+  const gastoId = /^g:([1-9]\d*)$/.exec(x.id)?.[1], fora = x.fora ? FORA_DO_TOTAL[x.fora] : null;
+  const ver = gastoId ? atalho('dinheiro/gastos/' + gastoId, 'Ver lançamento', 'btn-secundario') : null;
+  if (ver) ver.addEventListener('click', fecharJanela);
+  return abrirJanelaDetalhe({ titulo: tituloDoLancamento(x), valor: x.centavos === null ? 'Valor indisponível' : (x.centavos > 0 ? '+ ' : x.centavos < 0 ? '− ' : '') + emReais(Math.abs(x.centavos)),
+    apoio: [x.data ? String(x.data).split('-').reverse().join('/') : 'Sem data', contaOuCartao(x.conta || x.cartao), x.categoria ? rotuloGasto(x.categoria) : ''].filter(Boolean).join(' · '),
+    corpo: el('div', { class: 'din-janela' }, marcasDoLancamento(x).map(([t, tom]) => etiqueta(t, tom)), fora ? el('p', { class: 'suave' }, fora[1]) : null,
+      x.descricao ? el('p', { class: 'quebra suave' }, 'Como veio do banco: ' + x.descricao) : null), acoes: ver ? [ver] : [] });
+}
+const botaoTentarExtrato = () => el('button', { type: 'button', class: 'btn-secundario', onclick: () => tentarExtrato() }, 'Tentar de novo');
+/** Extrato: totais do período, busca e mês, a lista por dia. Fontes, o que ficou fora e parcelas futuras abrem em "Mais detalhes". */
+function abaExtrato(d = D) {
+  const e = extratoPainel, j = e.dados;
+  if (!j || j.carregando) {
+    if (e.situacao === 'erro') return el('div', { class: 'din-pn-bloco din-falha', role: 'alert' }, el('p', {}, 'Não consegui carregar o extrato.'), botaoTentarExtrato());
+    const demora = e.desde && Date.now() - e.desde > 40000;
+    return [demora ? el('div', { class: 'din-pn-bloco din-falha', role: 'status' }, el('p', {}, 'O banco está demorando para responder. Continuo tentando; "Só gastos" já está pronto.'), botaoTentarExtrato()) : null, esqueletoLista('Carregando o extrato…')];
+  }
+  const aberto = lancamentoAberto();
+  if (aberto) return e.consulta === consultaExtrato() ? extratoAberto(aberto, j) : e.situacao === 'erro' ? el('div', { class: 'din-pn-bloco din-falha', role: 'alert' }, el('p', {}, 'Não consegui abrir o lançamento.'), botaoTentarExtrato()) : esqueletoLista('Abrindo o lançamento…', 1);
+  const r = j.resumo, ativo = j.filtros?.indicador || '', atrasado = e.consulta !== consultaExtrato();
+  const q = campo('extrato-q', 'input', { type: 'search', placeholder: 'Buscar no extrato', autocomplete: 'off', 'aria-label': 'Buscar no extrato por descrição, conta ou categoria' });
+  const de = campo('extrato-de', 'input', { type: 'date' }), ate = campo('extrato-ate', 'input', { type: 'date' });
+  const fonte = campoGastos('extrato-fonte', {}, FONTES_EXTRATO), ordem = campoGastos('extrato-ordem', {}, ORDENS_EXTRATO);
+  let espera = null;
+  const aplicar = () => { clearTimeout(espera); espera = setTimeout(() => mudarExtrato({ id: '', q: q.value.trim(), de: de.value, ate: ate.value, fonte: fonte.value, ordem: ordem.value === 'data-desc' ? '' : ordem.value }), 350); };
+  for (const c of [q, de, ate, fonte, ordem]) c.addEventListener('input', aplicar);
+  const periodo = periodoDoExtrato(), ativos = [fonte.value, ordem.value !== 'data-desc', periodo === 'outro', ativo].filter(Boolean).length;
+  const limpar = ativos || q.value || periodo !== inicioDoMes().slice(0, 7) ? el('button', { type: 'button', class: 'btn-link', 'aria-label': 'Limpar filtros', onclick: () => { limparFiltrosExtrato(); carregarExtrato(true); recarregarTelaExtrato(); } }, 'Limpar') : null;
+  // banco nunca lido e nada na lista: o zero seria inventado
+  const semLeitura = j.fontes?.extrato && j.fontes.extrato.estado !== 'real' && !j.fontes.extrato.em && !j.total;
+  const total = (rotulo, t, indicador) => el('button', { type: 'button', class: 'din-esb-celula din-esb-botao', 'aria-pressed': String(ativo === indicador), 'data-foco': 'extrato-total-' + indicador, title: ativo === indicador ? 'Mostrar tudo de novo' : 'Mostrar só estes lançamentos',
+    onclick: () => mudarExtrato({ indicador: ativo === indicador ? '' : indicador }) }, el('span', { class: 'din-esb-rotulo' }, rotulo), semLeitura ? el('span', { class: 'din-esb-valor' }, 'Não disponível') : mov(t.centavos / 100, 'din-esb-valor'), semLeitura ? null : el('span', { class: 'din-esb-rotulo' }, quantidade(t.quantidade, 'lançamento', 'lançamentos')));
+  const porData = ordem.value.startsWith('data');
+  const corpo = !j.itens.length ? vazio(ativos || q.value ? 'Nenhum lançamento com estes filtros.' : 'Nenhum lançamento neste período.') : porData ? listaPorDia(j.itens, (x) => x.data, (x) => linhaLancamento(x))
+    : j.itens.map((x) => linhaLancamento(x, true));
+  const virar = (rotulo, longo, n, fim) => el('button', { type: 'button', class: 'btn-secundario', disabled: fim, 'aria-label': longo, 'data-foco': 'extrato-' + rotulo, onclick: () => mudarExtrato({ pagina: String(n) }, false) }, rotulo);
+  const antiga = j.fontes?.extrato?.estado && j.fontes.extrato.estado !== 'real' ? j.fontes.extrato : null;
+  return [
+    rascunhos.get('extrato-id') ? el('p', { class: 'aviso', role: 'status' }, 'Mostrando só o lançamento aberto pela busca. ', el('button', { type: 'button', class: 'btn-link', onclick: () => mudarExtrato({ id: '' }) }, 'Ver o extrato completo')) : null,
+    e.situacao === 'erro' ? el('div', { class: 'din-pn-bloco din-falha', role: 'alert' }, el('p', {}, atrasado ? 'Não consegui trazer o que você pediu. A lista abaixo é a anterior.' : 'A última atualização falhou; estes dados podem estar velhos.'), botaoTentarExtrato()) : null,
+    antiga && e.situacao !== 'erro' ? el('p', { class: 'aviso din-aviso' }, antiga.conectado === false ? 'Banco não conectado: aqui estão só os gastos anotados.' : antiga.em ? 'O banco foi lido pela última vez ' + quandoLeitura(antiga.em) + '. Pode faltar algo novo.' : 'O banco ainda não foi lido. Pode faltar algo.') : null,
+    el('section', { class: 'din-pn-bloco', 'aria-label': 'Totais do período' }, el('div', { class: 'din-esb' }, total('Entrou', r.receitas, 'receitas'), total('Saiu', r.despesas, 'despesas'),
+      el('div', { class: 'din-esb-celula' }, el('span', { class: 'din-esb-rotulo' }, r.saldo.centavos < 0 ? 'Faltou' : 'Sobrou'), el('span', { class: 'din-esb-valor' }, semLeitura ? 'Não disponível' : emReais(Math.abs(r.saldo.centavos))), semLeitura ? null : el('span', { class: 'din-esb-rotulo' }, r.parcial ? 'total parcial: ' + r.semValor + ' sem valor' : 'entrou − saiu')))),
+    barraFiltros('extrato', q, campoMesExtrato(), [['De', de], ['Até', ate], ['Origem', fonte], ['Ordem', ordem]], ativos, limpar),
+    el('section', { class: 'din-pn-bloco din-lista' + (atrasado && e.situacao !== 'erro' ? ' din-atualizando' : ''), 'aria-label': 'Lançamentos', 'aria-busy': atrasado && e.situacao !== 'erro' ? 'true' : null }, corpo,
+      !j.total ? null : paginador(quantidade(j.total, 'lançamento', 'lançamentos') + (j.paginas > 1 ? ' · página ' + j.pagina + ' de ' + j.paginas : ''), j.paginas > 1 ? virar('Anterior', 'Página anterior', j.pagina - 1, j.pagina <= 1) : null, j.paginas > 1 ? virar('Próxima', 'Próxima página', j.pagina + 1, j.pagina >= j.paginas) : null)),
+    maisDoExtrato(d, j, ativo),
+  ];
+}
+function maisDoExtrato(d, j, ativo) {
+  const fora = Object.entries(j.resumo.fora || {}).filter(([, t]) => t.quantidade > 0), futuras = j.parcelasFuturas, m = totaisDinheiro(d) && totaisDinheiro(d).mes;
+  const abrirFora = () => abrirJanelaDetalhe({ titulo: 'Fora do total', apoio: 'Estes lançamentos aparecem na lista, mas não entram em Entrou nem em Saiu.', corpo: el('div', { class: 'din-janela' }, fora.map(([k, t]) => el('section', { class: 'din-explica' },
+    el('div', { class: 'linha' }, el('strong', {}, FORA_DO_TOTAL[k]?.[0] || k), el('span', {}, emReais(t.centavos))), el('p', { class: 'suave' }, FORA_DO_TOTAL[k]?.[1] || ''),
+    el('button', { type: 'button', class: 'btn-secundario', onclick: () => { fecharJanela(); mudarExtrato({ indicador: ativo === 'fora:' + k ? '' : 'fora:' + k }); } }, ativo === 'fora:' + k ? 'Voltar a todos' : 'Ver os ' + t.quantidade)))) });
+  const abrirFuturas = () => abrirJanelaDetalhe({ titulo: 'Parcelas futuras (estimativa)', valor: emReais(futuras.centavos), apoio: 'Total estimado de todas: ' + quantidade(futuras.total, 'parcela', 'parcelas') + '. Calculadas pelo número da parcela; o banco só confirma quando entra na fatura.' + (futuras.truncado ? ' (lista truncada em ' + futuras.exibidas + ' itens)' : ''),
+    corpo: el('div', { class: 'din-janela din-lista' }, listaPorDia(futuras.itens, (x) => x.data, (x) => linhaLancamento(x)), futuras.total > futuras.itens.length ? el('p', { class: 'suave' }, 'Mostrando ' + futuras.itens.length + ' de ' + futuras.total + '.') : null) });
+  const n = (tipo) => (j.avisos || []).filter((a) => a.tipo === tipo).length, pares = n('possivel-duplicata');
+  const abrirFontes = () => abrirJanelaDetalhe({ titulo: 'Como calculamos', corpo: el('div', { class: 'din-janela' },
+    el('p', { class: 'din-explica' }, el('strong', {}, 'O que entra nesta lista'), 'Banco, cartões e gastos anotados, sem contar duas vezes. Saiu já desconta os estornos.'),
+    m && (numeroDisponivel(m.entrou) || numeroDisponivel(m.saiu)) ? el('p', { class: 'din-explica' }, el('strong', {}, 'Por que pode ser diferente de Mês'), 'Dinheiro › Mês usa o controle de contas e os gastos anotados: entrou ' + reaisOuNada(m.entrou) + ' e saiu ' + reaisOuNada(m.saiu) + '. Aqui vale o que o banco mostrou.') : null,
+    j.resumo.parcial ? el('p', { class: 'din-explica' }, el('strong', {}, 'Total parcial'), quantidade(j.resumo.semValor, 'lançamento veio sem valor e ficou', 'lançamentos vieram sem valor e ficaram') + ' fora de Entrou, Saiu e Sobrou.') : null,
+    pares ? el('p', { class: 'din-explica' }, el('strong', {}, 'Vale conferir'), quantidade(pares, 'par de lançamentos parecidos', 'pares de lançamentos parecidos') + ' em origens diferentes: pode ser repetição. Não removi nada sozinho.') : null,
+    n('fatura-cobertura-parcial') ? el('p', { class: 'suave' }, 'Há pagamento de fatura sem todas as compras do cartão lidas: ficou no total.') : null,
+    n('fatura-sem-compras') ? el('p', { class: 'suave' }, 'Pagamento de fatura sem compras do cartão ficou no total para não sumir.') : null,
+    fonteDoExtrato({ ...j.fontes.extrato, nome: 'Extrato do banco e cartões' }), fonteDoExtrato({ ...j.fontes.gastos, nome: 'Gastos anotados', local: true })) });
+  return blocoMais(
+    fora.length ? linhaAbre('Fora do total', 'Entre suas contas, aplicações e faturas', quantidade(fora.reduce((a, [, t]) => a + t.quantidade, 0), 'lançamento', 'lançamentos'), abrirFora) : null,
+    futuras?.total ? linhaAbre('Parcelas futuras', quantidade(futuras.total, 'parcela', 'parcelas') + ', estimativa', emReais(futuras.centavos), abrirFuturas) : null,
+    linhaAbre('Como calculamos', pares ? quantidade(pares, 'possível repetição', 'possíveis repetições') + ' para conferir' : 'De onde vêm estes números', '', abrirFontes));
 }
 
 // ----- Longo prazo -----
 /** Longo prazo: financiamento da casa, compras parceladas e reservas. As fontes dos dados ficam uma vez só, recolhidas, no fim. */
 function desenharDinheiroLongoPrazo(d, { apelido = '' } = {}) {
-  abrirBlocoPeloApelido('din-financiamentos', ['financiamentos'], apelido);
-  abrirBlocoPeloApelido('din-projecao', ['projecao'], apelido);
+  const abrirProximo = () => abrirJanelaViva(d, { titulo: 'Próximo mês', apoio: 'Previsão: muda quando entram contas e faturas novas.', montar: (x) => el('div', { class: 'din-tela' }, telaProjecao(x.dia && x.dia.projecao)) });
+  abrirJanelaPeloApelido('projecao', apelido, abrirProximo);
   const c = d.dia && d.dia.contas, v = d.dia && d.dia.livre;
   const fins = Array.isArray(c && c.financiamentos) && c.financiamentos.length ? c.financiamentos : (c && c.cartoes && c.cartoes.casa ? [c.cartoes.casa] : c && c.casa ? [c.casa] : []);
   const cartaoFin = (f) => {
@@ -325,7 +458,7 @@ function desenharDinheiroLongoPrazo(d, { apelido = '' } = {}) {
     const anos = faltam === null ? '' : Math.floor(faltam / 12) + ' anos' + (faltam % 12 ? ' e ' + (faltam % 12) + ' meses' : '');
     const paga = f.paga != null ? f.paga : (f.estadoPagamento === 'pago' ? true : f.estadoPagamento === 'aberto' ? false : null);
     return el('section', { class: 'din-pn-bloco din-financiamento', 'aria-label': 'Financiamento da casa' },
-      el('div', { class: 'din-pn-cab' }, el('h3', {}, fins.length > 1 && f.nome ? acentuar(f.nome) : 'Financiamento da casa'), verTudo('dinheiro/extrato', 'Ver no extrato ›')),
+      el('div', { class: 'din-pn-cab' }, el('h3', {}, fins.length > 1 && f.nome ? acentuar(f.nome) : 'Financiamento da casa')),
       el('div', { class: 'din-fin-corpo' }, el('div', { class: 'suave' }, 'Quanto falta pagar'), el('div', { class: 'din-fin-valor' }, reaisOuNada(f.saldoDevedor)),
         prog ? [el('div', { class: 'din-trilha din-trilha-grossa', 'aria-hidden': 'true' }, el('div', { class: 'din-enche', style: 'width:' + Math.max(1, Math.round(Math.min(f.pagas, f.total) / f.total * 100)) + '%' })),
           el('div', { class: 'din-fin-prog suave' }, el('span', {}, quantidade(f.pagas, 'parcela paga', 'parcelas pagas')), el('span', {}, el('b', {}, 'Faltam ' + faltam + ' de ' + f.total), ' · cerca de ' + anos))] : null),
@@ -333,15 +466,20 @@ function desenharDinheiroLongoPrazo(d, { apelido = '' } = {}) {
   };
   const parcelas = (c && c.cartoes && c.cartoes.parcelas) || [];
   const reservas = v && Array.isArray(v.guardados) ? v.guardados : [];
+  const vigiadas = (Array.isArray(d.vigiaFontes) ? d.vigiaFontes : []).filter((f) => String(f && f.chave).startsWith('banco-') && f.estado !== 'atualizada'), proj = d.dia && d.dia.projecao;
   return [
-    ...(fins.length ? fins.map(cartaoFin) : [blocoPn('Financiamento da casa', '', null, vazio('Nenhum financiamento na leitura atual. Isso não significa que não haja dívidas.'))]),
-    blocoPn('Compras parceladas', parcelas.length ? quantidade(parcelas.length, 'compra', 'compras') : '', parcelas.length ? null : verTudo('dinheiro/cartoes', 'Ver cartões ›'),
-      ...(parcelas.length ? parcelas.map((p) => linhaItem({ nome: acentuar(p.nome) + (p.cartao ? ' · ' + p.cartao : ''), apoio: 'parcela ' + (p.numero || '?') + ' de ' + (p.total || '?') + (numeroDisponivel(p.resta) ? ' · faltam ' + reais(p.resta) : ''), valor: reaisOuNada(Number(p.valor)) + ' por mês' })) : [vazio('Nenhuma compra parcelada agora.')])),
-    blocoPn('Reservas', v && numeroDisponivel(v.guardado) ? reais(v.guardado) : '', null,
-      ...(reservas.length ? reservas.map((r) => linhaItem({ nome: acentuar(r.nome), valor: reaisOuNada(r.valor) })) : [vazio(v && numeroDisponivel(v.guardado) && v.guardado > 0.05 ? 'Dinheiro guardado em reservas.' : 'Nada guardado ainda.')])),
-    fins.length ? blocoDin('financiamentos', 'Detalhes do contrato', [telaFinanciamentos(d)].flat().slice(0, -1)) : null,
-    blocoDin('projecao', 'Próximo mês, em detalhe', telaProjecao(d.dia && d.dia.projecao)),
-    blocoFontesBanco(d), fontesFinanceiras(d),
+    el('div', { class: 'din-colunas' },
+      el('div', { class: 'din-coluna' }, ...(fins.length ? fins.map(cartaoFin) : [blocoPn('Financiamento da casa', '', null, vazio('Nenhum financiamento na leitura atual. Isso não significa que não haja dívidas.'))])),
+      el('div', { class: 'din-coluna' },
+        blocoPn('Compras parceladas', parcelas.length ? quantidade(parcelas.length, 'compra', 'compras') : '', verTudo('dinheiro/cartoes', 'Ver cartões ›'),
+          ...(parcelas.length ? parcelas.map((p) => linhaItem({ nome: acentuar(p.nome), apoio: [p.cartao, 'parcela ' + (p.numero || '?') + ' de ' + (p.total || '?'), numeroDisponivel(p.resta) ? 'faltam ' + reais(p.resta) : ''].filter(Boolean).join(' · '), valor: numeroDisponivel(Number(p.valor)) ? reais(Number(p.valor)) + '/mês' : 'Não disponível' })) : [vazio('Nenhuma compra parcelada agora.')])),
+        blocoPn('Reservas', v && numeroDisponivel(v.guardado) ? reais(v.guardado) : '', null,
+          ...(reservas.length ? reservas.map((r) => linhaItem({ nome: acentuar(r.nome), valor: reaisOuNada(r.valor) })) : [vazio(v && numeroDisponivel(v.guardado) ? (v.guardado > 0.05 ? 'Dinheiro guardado em reservas.' : 'Nada guardado ainda.') : 'Não disponível agora.')])))),
+    blocoMais(
+      fins.length ? linhaAbre('Contrato do financiamento', 'Prestação, leitura do contrato e conta vinculada', '', () => abrirJanelaViva(d, { titulo: 'Contrato do financiamento', montar: (x) => el('div', { class: 'din-tela' }, [telaFinanciamentos(x)].flat().slice(0, -1)) })) : null,
+      linhaAbre('Próximo mês', proj ? 'O que entra, as contas e as faturas de ' + nomeMes(proj.mes) : 'Previsão ainda sem leitura do banco', proj && numeroDisponivel(proj.doMes) ? (proj.doMes < 0 ? 'falta ' : 'sobra ') + reais(Math.abs(proj.doMes)) : '', abrirProximo),
+      linhaAbre('De onde vêm os dados', vigiadas.length ? vigiadas.map((f) => (f.nome || f.chave) + ': ' + (ESTADO_VIGIA[f.estado] || ESTADO_VIGIA.sem_leitura)[0]).join(' · ') : 'Quando cada banco foi lido', '',
+        () => abrirJanelaViva(d, { titulo: 'De onde vêm os dados', montar: (x) => { abertos.add('fontes-financeiras'); return el('div', { class: 'din-tela' }, blocoFontesBanco(x), fontesFinanceiras(x)); } }))),
   ];
 }
 
@@ -354,5 +492,6 @@ function telaDinheiro(d, parte, apelido) {
   nav.classList.add('din-nav'); nav.setAttribute('aria-label', 'Telas do Dinheiro');
   const funcoes = { mes: desenharDinheiroMes, contas: desenharDinheiroContas, extrato: desenharDinheiroExtrato, 'longo-prazo': desenharDinheiroLongoPrazo };
   const tela = (funcoes[sub] || desenharDinheiroMes)(d, { apelido });
+  atualizarJanelaViva();
   return [cabecalho('Dinheiro', mes), el('div', { class: 'dinheiro-painel din-tela' }, nav, tela)];
 }

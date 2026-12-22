@@ -15,7 +15,7 @@ for (const parte of ['agora', 'mes', 'longo-prazo', 'cartoes', 'extrato']) {
       assert.doesNotMatch(texto(tela), /Outras fontes/);
     }
     const blocos = doTipo(tela, 'details').filter(n => n.classList.contains('din-bloco'));
-    assert.equal(blocos.length, { agora: 2, mes: 2, 'longo-prazo': 1, cartoes: 0, extrato: 2 }[parte]);
+    assert.equal(blocos.length, 0, 'o detalhe abre na janela lateral, sem dobras na tela');
     assert.deepEqual(blocos.filter(n => n.open).map(n => n.dataset.dobra), []);
   });
 }

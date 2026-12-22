@@ -97,5 +97,5 @@ test('UX48: interface usa paginação sob demanda e leva produto selecionado à 
   assert.match(a, /q\.value = i\.nome; q\.scrollIntoView/);
   assert.match(a, /fazDe\(lojas\[0\], comuns\)/);
   assert.match(a, /fazDe\(l, diferentes\)/);
-  assert.match(a, /Sobra nas categorias com limite/);
+  assert.match(a, /Sobram [\s\S]*contando só as categorias com limite/);
 });

@@ -381,7 +381,7 @@ test('FIN07: gastos normalizam categoria, filtram, paginam e distinguem bruto/es
   const apre = require('./painel-web-fonte').lerAppWeb();
   assert.match(apre, /Gastos por categoria \(segue o filtro da lista\)/);
   assert.match(apre, /Voltar aos gastos/);
-  assert.match(apre, /gastos-pendencias/);
+  assert.match(apre, /linhaAbre\('Saídas do banco para explicar'[\s\S]{0,200}montar: itensPendencias/);
 });
 
 test('FIN07: o gráfico de categorias e a lista dão o mesmo total com o mesmo filtro', async () => {
