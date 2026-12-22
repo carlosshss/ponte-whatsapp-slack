@@ -331,7 +331,7 @@ function janelaPublicacao(id) {
               agora || feito ? (agora ? el('b', {}, nome) : nome) : el('span', { class: 'todo' }, nome), el('span', { class: 'when' }, (agora || feito) && p.horas?.[i] ? horaCurta(p.horas[i]) : agora ? 'agora' : ''));
           })),
         acoes.length ? el('div', { class: 'btns' }, principal ? botaoAcao(principal, 'btn p', ACOES_PUB[principal].rotulo) : null,
-          resto.length ? menuMais('Mais ações', resto.map((a) => botaoAcao(a, a === 'retirar' ? 'menu-item red' : 'menu-item', rotulos[a] || ACOES_PUB[a].rotulo))) : null) : null,
+          resto.length ? menuMaisRobo('Mais ações', resto.map((a) => botaoAcao(a, a === 'retirar' ? 'menu-item red' : 'menu-item', rotulos[a] || ACOES_PUB[a].rotulo))) : null) : null,
         dobra('pub-detalhes-' + p.id, 'Detalhes técnicos',
           el('p', { class: 'suave quebra' }, [quemPub(p.quem), p.commit || String(p.id).slice(0, 8), p.ramo ? 'ramo ' + p.ramo : ''].filter(Boolean).join(' · ')),
           p.levou?.length > 1 ? el('ul', { class: 'pub-levou' }, p.levou.map((c) => el('li', {}, el('span', { class: 'arvore-id' }, c.split(' ')[0]), ' ' + c.slice(c.indexOf(' ') + 1)))) : null,
@@ -363,7 +363,7 @@ function janelaAviso(chave) {
         i.repeticoes > 1 ? el('p', { class: 'note' }, i.repeticoes + ' avisos parecidos, das ' + horaCurta(i.primeiraEm) + ' às ' + horaCurta(i.ultimaEm) + (i.confirmadas === i.repeticoes ? '. Todos entregues.' : '. ' + i.confirmadas + ' com entrega confirmada.')) : null,
         i.adiadoAte ? el('p', { class: 'note' }, 'Volta à caixa em ' + quandoLeitura(i.adiadoAte)) : null,
         podeMudar ? el('div', { class: 'btns' }, i.caixa === 'nova' ? mudar('lida', 'Lida', 'btn p') : mudar('nova', 'Voltar à caixa', 'btn p'),
-          menuMais('Mais ações', aberto ? mudar('adiada', 'Adiar 1 hora', 'menu-item') : null, aberto ? mudar('resolvida', 'Marcar como resolvido', 'menu-item') : null, i.caixa !== 'arquivada' ? mudar('arquivada', 'Arquivar', 'menu-item') : null)) : null] };
+          menuMaisRobo('Mais ações', aberto ? mudar('adiada', 'Adiar 1 hora', 'menu-item') : null, aberto ? mudar('resolvida', 'Marcar como resolvido', 'menu-item') : null, i.caixa !== 'arquivada' ? mudar('arquivada', 'Arquivar', 'menu-item') : null)) : null] };
   });
 }
 function eventosDaAtividade(d) {

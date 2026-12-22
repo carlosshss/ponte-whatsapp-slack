@@ -4,7 +4,7 @@ let cotacaoCompras = null, requisicaoCompras = null, sugestoesCompras = null;
 let leituraCarrinhoExterno = null;
 let planoSincronizacao = null;
 
-const telaDoCarrinho = () => { const [aba, parte] = destinoAtual(); return aba === 'casa' && (parte === 'compras' || parte === 'carrinho' || parte === 'onde-comprar'); };
+const telaDoCarrinho = () => { const [aba, parte] = destinoAtual(); return aba === 'casa' && (parte === 'compras' || parte === 'carrinho' || parte === 'onde-comprar' || parte === 'falta'); }; // f11-1: Casa › Lista mostra Onde comprar junto
 function recarregarTelaCompras() {
   if (D && csrf && telaDoCarrinho()) desenhar();
 }

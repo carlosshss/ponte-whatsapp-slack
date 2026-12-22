@@ -22,6 +22,7 @@ const MATRIZ = [
   M('Documentos autorizados (documentos.js)', 'relatório em PDF/CSV', '/api/documentos/relatorio', 'hoje/documentos', 'resumo', 'só relatórios que o catálogo autoriza'),
   // Dinheiro
   M('Gastos anotados e do banco (estado.extras.gastos)', 'resumo', D, 'dinheiro/resumo'),
+  M('Totais únicos do painel (totais-painel.js)', 'totais', D, '', 'nenhuma', 'ainda sem tela: Hoje, Dinheiro e Casa passam a ler este mesmo cálculo nas etapas f11-2 a f11-4'),
   M('Gastos anotados e do banco (estado.extras.gastos)', 'meses', D, 'dinheiro/gastos'),
   M('Gastos anotados e do banco (estado.extras.gastos)', 'porCategoria', D, 'dinheiro/gastos'),
   M('Gastos anotados e do banco (estado.extras.gastos)', 'combustivel', D, 'dinheiro/gastos'),

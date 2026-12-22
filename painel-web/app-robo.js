@@ -358,7 +358,7 @@ const TELA_DO_ROBO = { conexao: 'estado', estado: 'estado', historico: 'atividad
 const telaDoRobo = () => { const [aba, parte] = destinoAtual(); return aba === 'robo' ? TELA_DO_ROBO[APELIDOS_DESTINO.robo[parte] || parte] || 'estado' : ''; };
 /** Redesenha a tela do Robô mesmo quando o dado que mudou não está na lista que o roteador compara. */
 function redesenharRobo() { if (D && telaDoRobo()) { telaAtual = ''; desenhar(); } }
-const horaCurta = (em) => { const d = new Date(em); return Number.isFinite(d.getTime()) ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''; };
+// horaCurta(em): "18:05" — vem de app-aspirador.js (mesmo formato)
 const emMs = (v) => (typeof v === 'number' ? v : Date.parse(v));
 function emBreve(v) {
   const dif = emMs(v) - Date.now();
@@ -388,7 +388,7 @@ function linhaRobo({ hora, icone: simbolo, nome, meta, selo, abre, href, extra, 
 const blocoRobo = (titulo, ...nos) => el('div', { class: 'block' }, titulo ? (typeof titulo === 'string' ? el('div', { class: 'bhead' }, el('h3', {}, titulo)) : titulo) : null, ...nos);
 const vazioRobo = (simbolo, texto) => el('div', { class: 'empty' }, el('span', { class: 'chip ok', 'aria-hidden': 'true' }, simbolo), el('span', {}, texto));
 /** Menu "⋯": botões de ação dentro de um details. */
-const menuMais = (rotulo, ...itens) => el('details', { class: 'robo-mais' }, el('summary', { class: 'btn sm', 'aria-label': rotulo }, '⋯'), el('div', { class: 'menu' }, itens));
+const menuMaisRobo = (rotulo, ...itens) => el('details', { class: 'robo-mais' }, el('summary', { class: 'btn sm', 'aria-label': rotulo }, '⋯'), el('div', { class: 'menu' }, itens));
 
 // ----- janela de detalhe (provisória até o componente da casca; o roteador pode trocar esta função) -----
 let janelaRobo = null;
@@ -557,7 +557,7 @@ function desenharRoboEstado(d, apelido = '') {
   const subtitulo = [rotinas.length ? rotinasOk + ' de ' + rotinas.length + ' rotinas ok' : '', fontes.length ? fontesOk + ' de ' + fontes.length + ' fontes em dia' : '', verificado ? 'verificado às ' + verificado : ''].filter(Boolean).join(' · ');
   const uso = s.memoria?.total > 0 && numeroDisponivel(s.memoria.livre) ? Math.round(Math.max(0, Math.min(1, 1 - s.memoria.livre / s.memoria.total)) * 100) : null;
   const assistente = !ia ? null : ia.modo === 'deepseek' ? ['DeepSeek', 'ativo', true] : ia.claude?.estado === 'disponivel' ? ['Claude', 'disponível', true] : ['Claude', ia.claude?.voltaAs ? 'volta às ' + ia.claude.voltaAs : 'indisponível', false];
-  for (const c of [['fontes'], ['rotinas'], ['integracoes'], ['diagnostico']]) abrirBlocoPeloApelido('robo-' + c[0], c, apelido);
+  for (const c of [['fontes'], ['rotinas'], ['integracoes'], ['diagnostico'], ['leituras']]) abrirBlocoPeloApelido('robo-' + c[0], c, apelido);
   const ordemRotina = (r) => (atencaoRotina(r) ? 0 : r.situacao === 'executando' ? 1 : 2);
   const linhaRotina = (r) => linhaRobo({ nome: r.nome, selo: seloRobo(SITUACAO_ROTINA[r.situacao] || (r.situacao ? maiuscula(r.situacao) : 'Programada'), atencaoRotina(r) ? (DEFEITOS_ROTINA.has(r.situacao) ? 'bad' : 'warn') : r.situacao === 'executando' ? 'warn' : 'ok'),
     meta: [r.ultima ? idadeDeMs(Date.now() - emMs(r.ultima)) : 'ainda não rodou', r.proxima && r.situacao !== 'executando' ? 'próxima ' + emBreve(r.proxima) : ''].filter(Boolean).join(' · ') });
@@ -588,7 +588,22 @@ function desenharRoboEstado(d, apelido = '') {
               'aria-disabled': String(emAcao), onclick: () => testarTodasIntegracoes(d) }, 'Testar todas') : null), integracoesDoRobo(d)))),
       el('div', {}, acoesDoRobo(d),
         blocoRobo(null, dobraRobo('robo-diagnostico', el('span', {}, 'Detalhes técnicos · ', el('span', { id: 'robo-resumo-tec' }, resumoAparelho())), diagnosticoRobo(d),
-          d.dia?.assistente?.versao?.commit ? el('p', {}, 'Versão no ar: ' + d.dia.assistente.versao.commit) : null)))));
+          d.dia?.assistente?.versao?.commit ? el('p', {}, 'Versão no ar: ' + d.dia.assistente.versao.commit) : null)),
+        blocoRobo(null, dobraRobo('robo-leituras', 'Quando os dados foram lidos', leiturasDoPainel(d))))));
+}
+
+/** "Tela atualizada hoje às 18:08": a hora do navegador. O topo só mostra "Atualizado às 18:08"; o detalhe fica aqui, em Robô › Estado. */
+const textoLeituraTela = () => ultimaLeitura ? 'Tela atualizada ' + quandoLeitura(ultimaLeitura.getTime()) : 'Sem leitura completa confirmada';
+/** As informações que saíram do cabeçalho de todas as telas: hora da tela, leitura de cada fonte, dados da casa, atualização da seção e versão no ar. */
+function leiturasDoPainel(d) {
+  const versao = d.dia?.assistente?.versao, noAr = (pubVivo.dados || d.acompanhamento)?.noAr;
+  const textoVersao = versao?.commit ? 'Versão no ar: ' + versao.commit + (versao.quem ? ' · publicada por ' + versao.quem : '') + (versao.em ? ' · ' + horaSP(versao.em) : '')
+    : noAr?.commit ? 'Versão no ar: ' + noAr.commit + (noAr.em ? ', desde ' + quandoLeitura(Date.parse(noAr.em)) : '') : '';
+  return [el('p', { class: 'suave', id: 'leitura-tela', role: 'status' }, textoLeituraTela()),
+    el('p', { class: 'suave', id: 'leitura-fontes' }, textoLeituraPorFonte(d)),
+    d.dia?.lidoEm ? el('p', { class: 'suave', role: 'status' }, 'Dados da casa lidos ' + quandoLeitura(d.dia.lidoEm) + '.') : null,
+    el('p', { class: 'suave', id: 'leitura-secao', hidden: true }),
+    textoVersao ? el('p', { class: 'suave' }, textoVersao) : null];
 }
 
 // ----- Ajustes -----
@@ -621,7 +636,7 @@ function janelaAcompanha() {
         el('div', { class: 'meta' }, ({ pendente: 'ainda não ativo', sem_fonte: 'sem fonte', indisponivel: 'fonte fora do ar', pausado: 'pausado', ativo: 'ativo' }[x.estado] || x.estado) + (x.motivo ? ' (' + x.motivo + ')' : '') + (x.novidade ? ' · ' + x.novidade : '')),
         el('div', { class: 'meta' }, [x.ultimaVerificacao ? 'última leitura ' + horaSP2(x.ultimaVerificacao.em) : '', x.proximaEm ? 'próxima ' + horaSP2(x.proximaEm) : ''].filter(Boolean).join(' · '))),
         x.estado === 'pausado' ? botao('Retomar', { acao: 'acompanhamentoRetomar', id: x.id }, { classe: 'btn sm', aoDar: fecharJanelaRobo }) : botao('Pausar', { acao: 'acompanhamentoPausar', id: x.id }, { classe: 'btn sm', aoDar: fecharJanelaRobo }),
-        menuMais('Mais ações', botao('Encerrar', { acao: 'acompanhamentoEncerrar', id: x.id }, { classe: 'menu-item red', pergunta: 'Encerrar o acompanhamento "' + x.assunto + '"?', aoDar: fecharJanelaRobo }))))) : vazio('Nenhum assunto em acompanhamento.'),
+        menuMaisRobo('Mais ações', botao('Encerrar', { acao: 'acompanhamentoEncerrar', id: x.id }, { classe: 'menu-item red', pergunta: 'Encerrar o acompanhamento "' + x.assunto + '"?', aoDar: fecharJanelaRobo }))))) : vazio('Nenhum assunto em acompanhamento.'),
       el('p', { class: 'note' }, 'Para acompanhar algo novo, peça no WhatsApp: "acompanha o preço do arroz".')] };
   });
 }
@@ -779,13 +794,12 @@ function desenharRoboAjustes(d, apelido = '') {
         linhaAjuste('Tema', null, seg),
         linhaRobo({ nome: 'Trocar senha', abre: janelaSenha, foco: 'ajuste-senha' }),
         linhaAjuste('Acesso externo', acessoRemotoAtivo ? 'ligado · se desligar, só religa no celular do robô' : 'desligado · só dá para ligar no celular do robô', acessoRemotoAtivo ? el('button', { type: 'button', class: 'btn sm danger', 'data-foco': 'desligar-externo', onclick: desligarAcessoExterno }, 'Desligar') : null),
-        linhaAjuste('Sair do painel', 'também fica no ⋯ do topo', el('button', { type: 'button', class: 'btn sm', 'data-foco': 'sair', onclick: async () => {
-          try { await api('/api/sair', {}); abrirLogin(); } catch (e) { if (e.status === 401) abrirLogin(); else avisar('Não consegui encerrar a sessão. Tente novamente.', true); } } }, 'Sair'))))));
+        linhaAjuste('Sair do painel', 'também fica no ⋯ do topo', el('button', { type: 'button', class: 'btn sm', 'data-foco': 'sair', onclick: sairDoPainel }, 'Sair'))))));
 }
 
 function abaRobo(d, parte, id, apelido) {
   const tela = TELA_DO_ROBO[APELIDOS_DESTINO.robo[parte] || parte] || 'estado';
-  const nav = subsecoes('robo', { estado: 'conexao', atividade: 'historico', ajustes: 'configuracoes' }[tela], [['conexao', 'Estado'], ['historico', 'Atividade'], ['configuracoes', 'Ajustes']]);
+  const nav = subsecoes('robo', subAbaPublica('robo', parte, id, apelido), SUBABAS.robo);
   nav.classList.add('casa-nav');
   return [cabecalho('Robô'), nav, tela === 'atividade' ? desenharRoboAtividade(d, apelido || parte) : tela === 'ajustes' ? desenharRoboAjustes(d, apelido || parte) : desenharRoboEstado(d, apelido || parte)];
 }

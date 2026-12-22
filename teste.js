@@ -9342,7 +9342,10 @@ require('./teste-f08-robo');
 require('./teste-f11-robo');
 require('./teste-f08-hoje');
 require('./teste-f08-aspirador');
+require('./teste-f11-aspirador');
 require('./teste-f08-publicacoes');
+require('./teste-f11-casca');
+require('./teste-f11-totais');
 
 require('./teste-casa-pendencias');
 require('./teste-casa-acoes');

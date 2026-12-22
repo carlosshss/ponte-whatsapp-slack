@@ -111,7 +111,7 @@ function visaoDinheiro(d, conteudo) {
 function dinheiroComAtalhos(d, parte, id, apelido) {
   if (parte === 'gastos' && id) return gastoSelecionado(id);
   if (parte === 'contas' && id) return contaSelecionada(d, id);
-  if (parte === 'extrato' && id) return [cabecalho('Dinheiro', 'Tudo o que entrou e saiu'), el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', 'mes', TELAS_DINHEIRO), secao('extrato', 'Extrato consolidado', abaExtrato()))];
+  if (parte === 'extrato' && id) return [cabecalho('Dinheiro', 'Tudo o que entrou e saiu'), el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', 'extrato', TELAS_DINHEIRO), secao('extrato', 'Extrato consolidado', abaExtrato()))];
   return telaDinheiro(d, APELIDOS_DESTINO.dinheiro[parte] || parte, apelido || parte);
 }
 
@@ -401,12 +401,74 @@ function abrirResultadoBusca(r, ev) {
   rascunhos.delete(prefixo + '-pagina');
 }
 
-async function pesquisarPainel(q, { dominio = buscaPainel.dominio, ordem = buscaPainel.ordem, pagina = 1 } = {}) {
+let esperaBusca = 0;
+/** Texto do WhatsApp para ler na tela: sem asteriscos, sublinhados nem riscados. */
+const textoDoWhatsApp = (t) => String(t || '').replace(/[*_~`]+/g, '').replace(/\s+/g, ' ').trim();
+/** Palavras buscadas em destaque dentro do texto. */
+function destacarBusca(texto, q) {
+  const t = String(texto ?? ''), termos = String(q || '').trim().split(/\s+/).filter((x) => x.length >= 2);
+  if (!termos.length) return t;
+  const norm = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const base = norm(t), partes = [];
+  const achados = [];
+  for (const termo of termos.map(norm).filter(Boolean)) { let k = base.indexOf(termo); while (k >= 0) { achados.push([k, k + termo.length]); k = base.indexOf(termo, k + termo.length); } }
+  achados.sort((a, b) => a[0] - b[0]);
+  let fim = 0;
+  for (const [a, b] of achados) { if (a < fim) continue; if (a > fim) partes.push(t.slice(fim, a)); partes.push(el('mark', { class: 'hl' }, t.slice(a, b))); fim = b; }
+  if (fim < t.length) partes.push(t.slice(fim));
+  return partes.length ? partes : t;
+}
+/** Resultados agrupados por área (só as que têm resultado), notificações por último e juntas por assunto. Devolve nós prontos para a tela ou para o painel da busca. */
+function resultadosBusca(b = buscaPainel) {
+  if (b.situacao === 'inicial') return [estadoVazio('Procure por nome ou assunto: contas, extrato, produtos, agenda, documentos e avisos.')];
+  if (b.situacao === 'erro') return [el('p', { class: 'erro', role: 'status' }, 'Não consegui consultar os registros.'),
+    el('button', { type: 'button', onclick: () => pesquisarPainel(b.q, { pagina: b.pagina }) }, 'Tentar novamente')];
+  if (b.situacao === 'carregando' && !b.resultados.length) return [estadoCarregando({ linhas: 3 })];
+  if (!b.resultados.length) return [estadoVazio('Nada encontrado para "' + b.q + '". Tente outra palavra.')];
+  const nomes = new Map((b.grupos || []).map((g) => [g.chave, g.nome]));
+  const porGrupo = new Map();
+  for (const r of b.resultados) { const g = r.grupo || ''; if (!porGrupo.has(g)) porGrupo.set(g, []); porGrupo.get(g).push(r); }
+  const ordem = [...porGrupo.keys()].sort((x, y) => (x === 'avisos') - (y === 'avisos'));
+  const linha = (r, titulo, detalhe) => el('a', { class: 'busca-res', href: '#' + r.destino, onclick: (ev) => abrirResultadoBusca(r, ev) },
+    el('span', { class: 'busca-res-texto' }, el('span', { class: 'busca-res-titulo nome' }, destacarBusca(titulo, b.q)), el('span', { class: 'busca-res-detalhe suave' }, destacarBusca(detalhe, b.q))),
+    el('span', { class: 'busca-res-seta', 'aria-hidden': 'true' }, '›'));
+  const blocos = ordem.map((g) => {
+    const itens = porGrupo.get(g);
+    let linhas;
+    if (g === 'avisos') {
+      const assuntos = new Map();
+      for (const r of itens) { const k = r.titulo; if (!assuntos.has(k)) assuntos.set(k, []); assuntos.get(k).push(r); }
+      linhas = [...assuntos.entries()].map(([assunto, rs]) => {
+        const ultimo = rs.map((r) => r.em).filter(Boolean).sort().pop(), dia = ultimo ? diaCurto(ultimo) : '';
+        const nome = assunto.replace(/\s*\(.*$/, '');
+        const titulo = rs.length === 1 ? 'Aviso do ' + nome : rs.length + ' avisos do ' + nome + ' falam de ' + b.q;
+        return linha(rs[0], titulo, [textoDoWhatsApp(rs[0].detalhe).slice(0, 110), dia ? 'o último ' + (dia === 'hoje' || dia === 'ontem' ? dia : 'em ' + dia) : ''].filter(Boolean).join(' · '));
+      });
+    } else linhas = itens.map((r) => linha(r, acentuar(r.titulo), [r.tipo, r.detalhe].filter(Boolean).join(' · ')));
+    return el('section', { class: 'busca-grupo' }, el('h3', { class: 'busca-grupo-t' }, (g === 'avisos' ? 'Avisos' : nomes.get(g) || 'Outros') + ' · ' + (itens.length)), linhas);
+  });
+  const navegacao = b.paginas > 1 && b.situacao === 'pronta' ? el('div', { class: 'paginacao-lista' },
+    el('button', { type: 'button', disabled: b.pagina <= 1, 'data-foco': 'busca-anterior', onclick: () => pesquisarPainel(b.q, { pagina: b.pagina - 1 }) }, 'Anterior'),
+    el('span', { class: 'suave' }, 'Página ' + b.pagina + ' de ' + b.paginas),
+    el('button', { type: 'button', disabled: b.pagina >= b.paginas, 'data-foco': 'busca-proxima', onclick: () => pesquisarPainel(b.q, { pagina: b.pagina + 1 }) }, 'Próxima')) : null;
+  return [el('p', { class: 'suave busca-contagem', role: 'status' }, quantidade(b.total, 'resultado', 'resultados') + ', enquanto você digita'), ...blocos, navegacao];
+}
+/** Troca só a lista de resultados (o campo de busca não é refeito, então o cursor fica onde está). */
+function pintarBusca() {
+  const lugares = document.querySelectorAll('[data-busca-resultados]');
+  if (!lugares.length) { if (destinoAtual()[0] === 'busca') desenhar(); return; }
+  for (const l of lugares) l.replaceChildren(...resultadosBusca().filter(Boolean));
+}
+async function pesquisarPainel(q, { dominio = buscaPainel.dominio, ordem = buscaPainel.ordem, pagina = 1, silencioso = false } = {}) {
   q = String(q || '').trim().slice(0, 80);
-  if (q.length < 2) { avisar('Digite pelo menos dois caracteres.', true); return; }
+  if (q.length < 2) {
+    if (silencioso) { buscaPainel = { ...buscaVazia(), q }; pintarBusca(); } else avisar('Digite pelo menos dois caracteres.', true);
+    return;
+  }
   const token = csrf;
-  const consulta = buscaPainel = { ...buscaPainel, q, dominio, ordem, pagina, situacao: 'carregando', resultados: [] };
-  desenhar();
+  const mesmaBusca = q === buscaPainel.q && dominio === buscaPainel.dominio;
+  const consulta = buscaPainel = { ...buscaPainel, q, dominio, ordem, pagina, situacao: 'carregando', resultados: silencioso && mesmaBusca ? buscaPainel.resultados : [] };
+  pintarBusca();
   try {
     const p = new URLSearchParams({ q, dominio, ordem, pagina });
     const r = await api('/api/busca?' + p);
@@ -417,50 +479,68 @@ async function pesquisarPainel(q, { dominio = buscaPainel.dominio, ordem = busca
     if (e.status === 401) { abrirLogin('Sua sessão expirou. Entre para continuar.'); return; }
     buscaPainel = { ...consulta, situacao: 'erro' };
   }
-  if (destinoAtual()[0] === 'busca') desenhar();
+  pintarBusca();
+}
+/** Busca enquanto digita: espera 300 ms sem tecla antes de consultar. */
+function buscarEnquantoDigita(valor, espera = 300) {
+  clearTimeout(esperaBusca);
+  esperaBusca = setTimeout(() => pesquisarPainel(valor, { silencioso: true }), espera);
 }
 
-function abaBusca() {
-  const b = buscaPainel;
-  const q = campo('busca-global', 'input', { type: 'search', minlength: 2, maxlength: 80, required: true,
-    placeholder: 'Ex.: energia, café, 11/12…', 'aria-label': 'Buscar em toda a plataforma' });
-  const dominios = el('select', { 'aria-label': 'Área', 'data-foco': 'busca-dominio',
-    onchange: (ev) => pesquisarPainel(b.q, { dominio: ev.target.value }) }, el('option', { value: '' }, 'Todas as áreas'),
-    (b.grupos || []).map((g) => el('option', { value: g.chave }, g.nome + ' (' + g.total + ')')));
-  dominios.value = b.dominio;
-  const ordem = el('select', { 'aria-label': 'Ordenar resultados', 'data-foco': 'busca-ordem',
-    onchange: (ev) => pesquisarPainel(b.q, { ordem: ev.target.value }) },
-    el('option', { value: '' }, 'Relevância'), el('option', { value: 'recentes' }, 'Mais recentes'), el('option', { value: 'titulo' }, 'Nome'));
-  ordem.value = b.ordem;
-  const situacao = {
-    carregando: 'Consultando registros…', erro: 'Não consegui consultar os registros.',
-    inicial: 'Procure por nome ou assunto: contas de todos os meses, extrato, gastos, produtos, agenda, documentos e avisos.',
-    pronta: b.total ? quantidade(b.total, 'resultado', 'resultados') : 'Nenhum registro corresponde à busca.',
-  }[b.situacao];
-  const limpar = el('button', { class: 'leve', type: 'button', onclick: () => {
+function painelBusca() {
+  const q = campo('busca-global', 'input', { type: 'search', maxlength: 80, autocomplete: 'off', autofocus: true,
+    placeholder: 'Buscar em tudo (contas, produtos, agenda…)', 'aria-label': 'Buscar em toda a plataforma' });
+  q.value = rascunhos.get('busca-global') ?? buscaPainel.q;
+  q.addEventListener('input', () => buscarEnquantoDigita(q.value));
+  const limpar = () => {
+    clearTimeout(esperaBusca);
     limparCampos(q);
     buscaPainel = buscaVazia();
-    desenhar();
-    document.querySelector('[data-foco="busca-global"]')?.focus();
-  } }, 'Limpar busca');
-  const navegacao = b.paginas > 1 && b.situacao === 'pronta' ? el('div', { class: 'paginacao-lista' },
-    el('button', { type: 'button', disabled: b.pagina <= 1, 'data-foco': 'busca-anterior', onclick: () => pesquisarPainel(b.q, { pagina: b.pagina - 1 }) }, 'Anterior'),
-    el('span', { class: 'suave' }, 'Página ' + b.pagina + ' de ' + b.paginas),
-    el('button', { type: 'button', disabled: b.pagina >= b.paginas, 'data-foco': 'busca-proxima', onclick: () => pesquisarPainel(b.q, { pagina: b.pagina + 1 }) }, 'Próxima')) : null;
-  return [cabecalho('Busca global'), secao('busca', 'Pesquisar registros',
-    el('form', { class: 'busca-form', onsubmit: (ev) => {
-      ev.preventDefault();
-      pesquisarPainel(q.value);
-    } }, q, el('button', { class: 'on', type: 'submit' }, 'Buscar'), limpar),
-    b.grupos?.length ? el('div', { class: 'campos' }, el('label', {}, 'Área', dominios), el('label', {}, 'Ordenar', ordem)) : null,
-    el('p', { class: b.situacao === 'erro' ? 'erro' : 'suave', role: 'status' }, situacao),
-    b.situacao === 'erro' ? el('button', { type: 'button', onclick: () => pesquisarPainel(b.q, { pagina: b.pagina }) }, 'Tentar novamente') : null,
-    b.resultados.length ? lista(b.resultados.map((r) => el('article', { class: 'item linha' },
-      el('div', {}, etiqueta(r.tipo, 'neutro'), el('div', { class: 'nome' }, acentuar(r.titulo)),
-        el('div', { class: 'suave' }, r.detalhe)),
-      el('a', { class: 'bt', href: '#' + r.destino, 'aria-label': 'Abrir ' + acentuar(r.titulo), onclick: (ev) => abrirResultadoBusca(r, ev) }, 'Abrir')))) : null,
-    navegacao)];
+    pintarBusca();
+    q.focus();
+  };
+  const enviar = (ev) => {
+    ev.preventDefault();
+    clearTimeout(esperaBusca);
+    const primeiro = painel.querySelector('.busca-res');
+    if (primeiro && buscaPainel.situacao === 'pronta' && q.value.trim() === buscaPainel.q) primeiro.click();
+    else pesquisarPainel(q.value);
+  };
+  const painel = el('section', { class: 'busca-tela', id: 'busca' },
+    el('form', { class: 'busca-form', role: 'search', onsubmit: enviar }, q,
+      el('button', { class: 'leve', type: 'button', 'aria-label': 'Limpar a busca', onclick: limpar }, '×'),
+      el('button', { class: 'leve', type: 'button', onclick: () => {
+        const janela = painel.closest('dialog');
+        if (janela) janela.close();
+        else location.hash = '#hoje';
+      } }, 'Cancelar')),
+    el('div', { class: 'busca-resultados', 'data-busca-resultados': true }, ...resultadosBusca().filter(Boolean)));
+  return painel;
 }
+// A rota antiga continua disponível para links diretos.
+function abaBusca() { return [cabecalho('Busca'), painelBusca()]; }
+
+function abrirPainelBusca(ev) {
+  if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey ||
+      !ev.target.closest?.('a.busca-painel') || destinoAtual()[0] === 'busca') return;
+  const janela = el('dialog', { class: 'busca-janela', 'aria-label': 'Buscar em tudo' });
+  if (!janela.showModal) return;
+  ev.preventDefault();
+  janela.append(painelBusca());
+  janela.addEventListener('click', (e) => {
+    if (e.target === janela || e.target.closest('.busca-res')) {
+      janela.close();
+      if (e.target.closest('.busca-res')?.hash === location.hash) desenhar({ navegar: true });
+    }
+  });
+  janela.addEventListener('close', () => { clearTimeout(esperaBusca); janela.remove(); });
+  raiz.append(janela);
+  janela.showModal();
+  const campoBusca = janela.querySelector('input');
+  if (campoBusca.value.trim() !== buscaPainel.q) buscarEnquantoDigita(campoBusca.value);
+}
+document.addEventListener('click', abrirPainelBusca);
+
 const ROTULO_TAREFA = { atrasado:'Prazo vencido', retomavel:'Arquivo disponível para retomar', expirado:'Recuperação vencida', agendado:'Agendado', pendente:'Pendente', fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', parcial:'Resultado parcial', nao_executado:'Não executado', aguardando_autorizacao:'Aguardou autorização', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
 let agendaPainel = { itens: null, erro: false };
 let requisicaoAgenda = null;
