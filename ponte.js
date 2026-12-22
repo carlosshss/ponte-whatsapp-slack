@@ -2453,7 +2453,8 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
   try { fs.writeFileSync(path.join(BASE, 'ponte.pid'), String(process.pid)); } catch { /* sem pid */ }
 
   // IA em processo próprio (ia.js): a ponte passa a perguntar para ela.
-  if (cfg.iaEstacao) {
+  // Se a estação de IA ainda não subiu (ordem de partida), tenta de novo a cada minuto em vez de ficar sem IA até alguém reiniciar a ponte.
+  const ligarIAEstacao = async () => {
     try {
       const iaCli = await require('./ia-cliente').conectarIA({ base: BASE, log });
       iaRemota = iaCli;
@@ -2482,8 +2483,12 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
           else if (!st.limite && estado.limiteUso) { delete estado.limiteUso; salvarEstado(); }
         } catch { /* estação fora: tenta no próximo minuto */ }
       }, 60000).unref();
-    } catch (e) { log('! IA pela estação indisponível (' + e.message + '); seguindo com a local.'); }
-  }
+    } catch (e) {
+      log('! IA pela estação indisponível (' + e.message + '); seguindo com a local e tentando de novo em 1 minuto.');
+      setTimeout(ligarIAEstacao, 60000).unref();
+    }
+  };
+  if (cfg.iaEstacao) await ligarIAEstacao();
 
   log(MODO_DESCOBRIR ? 'Modo descobrir: só WhatsApp, sem Slack.' : 'Iniciando a ponte...');
   if (!MODO_DESCOBRIR) {

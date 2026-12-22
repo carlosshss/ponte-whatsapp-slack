@@ -9492,3 +9492,12 @@ test('WhatsApp: consulta com a IA fora do ar responde pelo comando direto do rob
     assert.ok(ditas.some((x) => /não conseguiu montar a resposta/.test(x)), ditas.join(' | '));
   } finally { definirRemoto(null); fs2.rmSync(pasta, { recursive: true, force: true }); }
 });
+
+test('WhatsApp: a ponte volta a tentar a estação de IA quando ela sobe depois da ponte', () => {
+  // A ponte é um script de partida (não dá para importar): confere no código a tentativa periódica.
+  const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, 'ponte.js'), 'utf8');
+  const bloco = fonte.slice(fonte.indexOf('const ligarIAEstacao'), fonte.indexOf('if (cfg.iaEstacao) await ligarIAEstacao()'));
+  assert.ok(bloco.includes("require('./ia-cliente').conectarIA"), 'liga a estação dentro da função repetível');
+  assert.match(bloco, /catch \(e\) \{[\s\S]*setTimeout\(ligarIAEstacao, 60000\)/, 'falhou: agenda nova tentativa');
+  assert.ok(fonte.includes('if (cfg.iaEstacao) await ligarIAEstacao()'));
+});
