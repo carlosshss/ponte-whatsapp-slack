@@ -7,6 +7,7 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), net = require('net');
 const { spawnSync } = require('child_process');
 const { criarFila, travaAbandonada } = require('../fila-publicacao');
+const { criarTroca, arvore, ligado } = require('../leitor-troca');
 // trocáveis só para o ensaio com uma ponte de mentira
 const PONTE = process.env.PUB_NOME || 'ponte', PORTA = process.env.PUB_PORTA || 3999;
 const dorme = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -75,7 +76,8 @@ async function principal({ pacote, quem, instalar }) {
   const limpaTeste = () => { try { fs.unlinkSync(path.join(teste, 'node_modules')); } catch { /* sem atalho */ } fs.rmSync(teste, { recursive: true, force: true }); };
   let podeLigar = true;
   try {
-    const reinicios = [...new Set(info.reinicios || [])];
+    // o leitor dos apps não entra nesta lista: ele troca de versão numa pausa dele, depois que a Ponte estiver no ar
+    const reinicios = [...new Set(info.reinicios || [])].filter((nome) => nome !== 'leitor');
     if (reinicios.some((nome) => !['ia', 'zap', 'vigia'].includes(nome)) || (reinicios.length && !info.ok)) {
       parou('os reinícios extras não foram autorizados.');
     }
@@ -96,6 +98,11 @@ async function principal({ pacote, quem, instalar }) {
     diz(r.pulou ? `testes: o commit ${info.commit} já tinha passado (${r.passaram} testes, ${r.em}); não rodei de novo` : `testes no celular: ${r.passaram} passaram`);
     for (const e of ['ia', 'zap', 'vigia']) {
       if (mudam.includes(e + '.js') && !reinicios.includes(e)) diz(`ATENÇÃO: ${e}.js muda e precisa de reinício autorizado.`);
+    }
+    const doLeitor = new Set([...arvore(P), ...arvore(pacote)]), leitorMuda = ligado(P) && mudam.some((f) => doLeitor.has(f));
+    if (leitorMuda) {
+      const c = spawnSync('node', ['leitor.js', 'conferir'], { cwd: pacote, encoding: 'utf8', timeout: 60000 });
+      if (c.status !== 0) parou('o leitor novo não liga: ' + String(c.stderr || c.error?.message || 'sem resposta').trim().split('\n').at(-1).slice(0, 200));
     }
     if (!instalar) { diz('SÓ CONFERI: nada foi trocado.'); return 0; }
 
@@ -169,6 +176,8 @@ async function principal({ pacote, quem, instalar }) {
     if (!(await parar())) parou('a ponte não fechou; não troquei nada.');
     await pararServicos();
     fs.copyFileSync(path.join(P, 'estado.json'), path.join(bk, 'estado.json'));
+    const leitor = criarTroca({ base: P, log: diz });
+    if (leitorMuda) try { leitor.guardarAnterior(); } catch (e) { diz('ATENÇÃO: não guardei a versão anterior do leitor: ' + e.message); }
     let pid;
     podeLigar = false;
     try {
@@ -188,6 +197,7 @@ async function principal({ pacote, quem, instalar }) {
     const ficou = comparar(lerAtual(), alvos, {}).mudam;
     if (reinicios.length) diz('Serviços reiniciados e conferidos: ' + reinicios.join(', '));
     fs.writeFileSync(path.join(P, 'VERSAO.json'), JSON.stringify({ commit: info.commit, quem, ok: info.ok, reinicios, em: new Date().toISOString(), guardado: bk }, null, 1));
+    if (leitorMuda) diz(await leitor.trocar(info.commit));
     diz(ficou.length ? `ATENÇÃO: alguém trocou depois de mim: ${ficou.join(', ')}` : `NO AR: versão ${info.commit}, pid ${pid}, conferida.`);
     return ficou.length ? 1 : 0;
   } catch (e) { if (podeLigar && pidDe(PONTE) === 0 && instalar) { spawnSync('bash', ['s20/iniciar.sh'], { cwd: P, stdio: 'ignore', timeout: 60000 }); } diz((e.recusa ? 'RECUSADO: ' : 'ERRO: ') + e.message); return 1; } finally { limpaTeste(); trava.soltar(); }

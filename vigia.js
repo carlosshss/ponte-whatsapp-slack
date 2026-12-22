@@ -155,6 +155,9 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
     }
   }
 
+  // Leitor dos apps (leitor.js): cuidado aqui quando a chave leitorSeparado esta ligada (leitor-troca.js).
+  const leitor = require('./leitor-troca').criarTroca({ base, log });
+
   let timer = null;
   let ultimoOk = null;
 
@@ -166,6 +169,7 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
     const est = await conferirEstacao();
     await conferirIA();
     estado.ia = { viva: iaViva };
+    estado.leitor = await leitor.cuidar().catch((e) => ({ erro: e.message }));
     if (!est.ok) {
       estado.ok = false;
       estado.whatsapp = null;

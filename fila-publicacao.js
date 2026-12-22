@@ -15,7 +15,7 @@ const { execFileSync } = require('child_process');
 const { randomBytes } = require('crypto');
 
 const SHA = /^[a-f0-9]{40,64}$/;
-const SERVICOS = ['ia', 'zap', 'vigia'];
+const SERVICOS = ['ia', 'zap', 'vigia', 'leitor'];
 const FINAIS = new Set(['publicada', 'falhou', 'conflito', 'substituida', 'retirada']);
 const EM_ANDAMENTO = new Set(['integrando', 'testando', 'publicando']);
 const RAIZ = path.join(os.homedir(), 'ponte-work');
@@ -373,7 +373,7 @@ function criarPergunta({ fila, perguntar, avisar, log = () => {} }) {
       if (!l) return;
       fila.marcarPerguntado(l.n); // antes de mandar: se a enquete falhar, não vira mensagem repetida
       const itens = l.itens.map((id) => fila.pegar(id)).filter(Boolean);
-      const extras = (l.reinicios || []).map((s) => ({ ia: 'a estação de IA', zap: 'a estação do WhatsApp', vigia: 'o vigia' })[s]);
+      const extras = (l.reinicios || []).filter((s) => s !== 'leitor').map((s) => ({ ia: 'a estação de IA', zap: 'a estação do WhatsApp', vigia: 'o vigia' })[s]);
       await avisar(`📦 *Código novo pronto e testado*\n${itens.slice(0, 12).map((i) => `• ${i.titulo || i.commit.slice(0, 10)} (${i.quem})`).join('\n')}${itens.length > 12 ? `\n• e mais ${itens.length - 12}` : ''}\n\nPara valer, eu reinicio a ponte${extras.length ? ' e ' + extras.join(', ') : ''} e fico uns 2 minutos fora do ar.`);
       if (!(await perguntar('Publico agora?', [`Publicar lote ${l.n}`, `Publicar depois ${l.n}`]))) fila.adiar(l.n);
     } catch (e) { log(`! fila de publicação: ${e.message}`); } finally { andando = false; }

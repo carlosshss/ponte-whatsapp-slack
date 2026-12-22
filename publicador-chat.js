@@ -14,7 +14,9 @@ const { promisify } = require('util');
 const { ID, SHA, AUTORIZACAO } = require('./publicacoes-chat');
 const { criarFila, marca } = require('./fila-publicacao');
 
-const SERVICOS = ['ia', 'zap', 'vigia'];
+const SERVICOS = ['ia', 'zap', 'vigia', 'leitor'];
+// O leitor dos apps troca de versão sozinho, numa pausa dele: não derruba nada e não precisa de autorização à parte.
+const TROCA_SOZINHO = 'leitor';
 const CONTROLE = new Set(['AGENTS.md', 'publicar.js', 'publicador-chat.js', 'publicacoes-chat.js', 'fila-publicacao.js', 'conflitos-git.js', 'coordenador.js',
   's20/aplicar.js', 's20/iniciar.sh', 's20/parar.sh', 's20/sincronizar-github.sh', 's20/espelhar-github.sh', 'senha-painel.js']);
 /** Não é defeito da mudança: o item continua na fila e tenta de novo sozinho. */
@@ -150,8 +152,8 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
       }
       return servicosAfetados(alterados, arquivos, (f) => fontes.get(f) || '');
     }
-    if (alterados.includes('package.json') || alterados.includes('package-lock.json')) return SERVICOS;
-    return [...new Set([...await analisar(atual), ...await analisar(candidato)])];
+    const doPacote = alterados.includes('package.json') || alterados.includes('package-lock.json') ? SERVICOS.filter((s) => s !== TROCA_SOZINHO) : []; // o leitor não usa dependência de fora
+    return [...new Set([...doPacote, ...await analisar(atual), ...await analisar(candidato)])];
   }
 
   const contem = (dentroDe, commit) => git(base, 'merge-base', '--is-ancestor', commit, dentroDe).then(() => true, () => false);
@@ -338,14 +340,14 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
     const noAr = async (versao) => !!versao && (candidato.startsWith(versao) || await contem(versao, candidato));
     if (await noAr(atual)) { for (const t of dentro) await t.publicada('Essa edição já está integrada no Git e no S20.', candidato); await resolverAntigos(candidato, dentro.map((t) => t.titulo).join('; ')); return; }
     try {
-      const podem = new Set(dentro.flatMap((t) => t.reinicios));
-      const afetados = await reiniciosPara(atual, candidato), reinicios = afetados.filter((s) => podem.has(s)), faltou = afetados.filter((s) => !podem.has(s));
+      const podem = new Set([TROCA_SOZINHO, ...dentro.flatMap((t) => t.reinicios)]);
+      const afetados = await reiniciosPara(atual, candidato), reinicios = afetados.filter((s) => podem.has(s)), faltou = afetados.filter((s) => !podem.has(s)), outros = reinicios.filter((s) => s !== TROCA_SOZINHO);
       for (const t of dentro) await t.marcar('publicando', 'Edição testada. Publicando e reiniciando os processos afetados.', { versao: candidato });
       await git(base, 'merge', '--ff-only', candidato);
       await publicar('--quem', dentro.length === 1 ? dentro[0].quem : 'publicador', '--esperado', candidato,
         '--ok-do-dono', [...new Set(dentro.map((t) => t.ok))].join(' | ').slice(0, 600), '--reiniciar-servicos', reinicios.join(','));
       if (!(await noAr(JSON.parse(await noS20('versao')).commit))) throw new Error('O S20 não confirmou a versão publicada.');
-      for (const t of dentro) await t.publicada('Edição salva no Git, publicada e conferida no S20.' + (reinicios.length ? ' Serviços também reiniciados: ' + reinicios.join(', ') + '.' : ''), candidato);
+      for (const t of dentro) await t.publicada('Edição salva no Git, publicada e conferida no S20.' + (outros.length ? ' Serviços também reiniciados: ' + outros.join(', ') + '.' : '') + (reinicios.includes(TROCA_SOZINHO) ? ' O leitor dos apps passa para a versão nova na próxima pausa dele.' : ''), candidato);
       await resolverAntigos(candidato, dentro.map((t) => t.titulo).join('; '));
       const doGit = dentro.filter((t) => !t.chat);
       if (doGit.length) comum.avisar('✅ No ar: ' + doGit.map((t) => t.titulo).join('; ') + '.' + (faltou.length ? ' Parte só vale depois de reiniciar: ' + faltou.join(', ') + '.' : ''));

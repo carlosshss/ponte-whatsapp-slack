@@ -15,6 +15,7 @@ parar() {
 parar ponte
 parar publicador-chat
 parar vigia
+parar leitor
 parar ia
 
 # O laço do backup diário (um backup em andamento termina sozinho e solta a trava).

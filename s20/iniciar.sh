@@ -134,8 +134,13 @@ subir_estacao() {
   fi
 }
 
+# O leitor dos apps (dono da tela do celular) só sobe com "leitorSeparado": true no config.json.
+# Quem decide a versão (a nova ou a anterior guardada) é o leitor-troca.js, o mesmo do vigia e do publicador.
+subir_leitor() { node leitor-troca.js subir; }
+
 subir_estacao
 subir_ia
+subir_leitor
 subir vigia
 subir ponte
 subir_publicador

@@ -59,7 +59,7 @@ async function principal() {
   if (!quem) sair('diga quem está publicando: --quem claude');
   if (process.argv.includes('--ok-do-dono') && ok.trim().length < 2) sair('copie as palavras do dono em --ok-do-dono "...". Cada reinício precisa de um ok novo.');
   if (candidato && (ok || !/^[a-f0-9]{40,64}$/.test(candidato))) sair('use um commit completo de candidato somente na conferência.');
-  if (reinicios.length && (!ok || reinicios.some((nome) => !['ia', 'zap', 'vigia'].includes(nome)))) sair('os reinícios precisam de autorização e nomes válidos.');
+  if (reinicios.length && (!ok || reinicios.some((nome) => !['ia', 'zap', 'vigia', 'leitor'].includes(nome)))) sair('os reinícios precisam de autorização e nomes válidos.');
   // Um publicador por vez, do começo ao fim: quem já tem a trava (o publicador-chat) passa a chave; os outros esperam a vez.
   const fila = criarFila();
   let trava = null;

@@ -22,6 +22,7 @@
  */
 const http = require('node:http');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { gravarAtomico } = require('./gravacao-atomica');
@@ -78,7 +79,7 @@ function criarPontos({ pasta, agora, limites: l }) {
 }
 
 function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1', token = null, log = () => {}, agora = Date.now, limites = {}, aoSair = (c) => process.exit(c),
-  criarApps = criarAppsCelular, lerImagem = (arq, _loja, opcoes) => lerImagemParaApps(base, arq, opcoes) } = {}) {
+  soConferir = false, criarApps = criarAppsCelular, lerImagem = (arq, _loja, opcoes) => lerImagemParaApps(base, arq, opcoes) } = {}) {
   const l = { ...LIMITES, ...limites };
   const pasta = path.join(base, 'leitor'), em = (f) => path.join(pasta, f);
   const desde = agora(), nasceu = nascimento(process.pid);
@@ -274,10 +275,11 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
   }
 
   // ---------- respostas ----------
-  const saude = () => ({ ok: pronto, pid: process.pid, nasceu, desde, lendo: motor?.situacao().atual || null, ocioso: motor?.ocioso() ?? true, progresso, saindo });
+  const anterior = path.basename(__dirname) === 'anterior'; // rodando da cópia guardada: a versão nova não ligou (leitor-troca.js)
+  const saude = () => ({ ok: pronto, anterior, pid: process.pid, nasceu, desde, lendo: motor?.situacao().atual || null, ocioso: motor?.ocioso() ?? true, progresso, saindo });
   function estado() {
     const leituras = Object.fromEntries(Object.entries(dados.leituras).map(([k, { ultima, ultimaBoa, repetir }]) => [k, { ultima, ultimaBoa, repetir }]));
-    return { serie: resultados.serie, n: resultados.ultimo(), desde, saindo, apps: dados.apps, horarios: motor.horarios(), feitos: dados.feitos, leituras, situacao: motor.situacao(),
+    return { serie: resultados.serie, n: resultados.ultimo(), desde, saindo, anterior, apps: dados.apps, horarios: motor.horarios(), feitos: dados.feitos, leituras, situacao: motor.situacao(),
       lista: lista ? { em: lista.em, hash: lista.hash, itens: lista.itens.length } : null, fotos: fotos.resumo() };
   }
   let aparelho = { em: 0 };
@@ -362,10 +364,13 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
     }));
     await new Promise((ok, falha) => { servidor.once('error', falha); servidor.listen(porta, host, ok); });
     try { montar(); } catch (e) { await fechar(); throw e; }
+    const real = servidor.address().port;
+    if (soConferir) return { porta: real, token: chave };
+    gravarAtomico(em('processo.json'), JSON.stringify({ pid: process.pid, nasceu, porta: real })); // para o vigia saber quem é, mesmo travado
     apps.restaurarTela().catch((e) => log('! leitor: ' + e.message));
     tique();
     timers.push(setInterval(tique, l.tique), setInterval(vigiar, l.vigia));
-    return { porta: servidor.address().port, token: chave };
+    return { porta: real, token: chave };
   }
   async function fechar() {
     encerrado = true;
@@ -383,7 +388,20 @@ module.exports = { criarLeitor, tokenDoBase, PORTA_PADRAO };
 function chaveLigada(base) {
   try { return JSON.parse(fs.readFileSync(path.join(base, 'config.json'), 'utf8')).leitorSeparado === true; } catch (e) { return e.code === 'ENOENT' ? false : null; }
 }
-if (require.main === module) {
+/** node leitor.js conferir: liga numa pasta temporária, sem celular nem IA, responde e sai. O publicador usa antes de trocar. */
+async function conferir() {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'leitor-conferir-'));
+  const semCelular = async () => { throw new Error('conferência: sem celular'); };
+  const s = criarLeitor({ base, porta: 0, soConferir: true, lerImagem: null, criarApps: (o) => criarAppsCelular({ ...o, rodar: semCelular, capturarPng: semCelular }) });
+  try {
+    const { porta, token } = await s.iniciar();
+    const r = await fetch(`http://127.0.0.1:${porta}/resultados?desde=0&versao=0`, { headers: { 'x-token': token } });
+    if (!r.ok || !(await r.json()).estado) throw new Error('a API respondeu ' + r.status);
+  } finally { await s.fechar(); fs.rmSync(base, { recursive: true, force: true }); }
+}
+if (require.main === module && process.argv[2] === 'conferir') {
+  conferir().then(() => { console.log('leitor: liga e responde'); process.exit(0); }, (e) => { console.error('leitor: ' + e.message); process.exit(1); });
+} else if (require.main === module) {
   const base = process.env.LEITOR_BASE || __dirname;
   const log = (t) => console.log(new Date().toISOString() + ' ' + t);
   if (chaveLigada(base) !== true) { console.log('Leitor separado desligado ("leitorSeparado" no config.json). Quem lê é a Ponte.'); process.exit(0); }

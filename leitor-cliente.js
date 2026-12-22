@@ -23,7 +23,7 @@ function criarLeitorCliente({ base, url = process.env.LEITOR_URL || 'http://127.
   const arqToken = path.join(base, 'leitor', 'token.txt');
   const lerToken = () => { try { return fs.readFileSync(arqToken, 'utf8').trim(); } catch { throw new Error('leitor/token.txt não existe'); } };
   let R = null, A = null, casa = null, laco = null, ligado = false;
-  let versao = '', situacao = { atual: null, progresso: null, fila: [] }, saindo = null, hashDoLeitor = null, falhou = null, cancelarEspera = null;
+  let versao = '', situacao = { atual: null, progresso: null, fila: [] }, saindo = null, anterior = false, hashDoLeitor = null, falhou = null, cancelarEspera = null;
   const esperas = new Map(), alvosAbertos = new Map(), horariosAEnviar = new Map();
 
   async function pedir(rota, corpo, prazo = 8000) {
@@ -76,7 +76,7 @@ function criarLeitorCliente({ base, url = process.env.LEITOR_URL || 'http://127.
     if (ev.tipo === 'lote' || ev.tipo === 'fotos') avisarPendentes();
   }
   function receberEstado(e) {
-    situacao = e.situacao; saindo = e.saindo; hashDoLeitor = e.lista?.hash || null;
+    situacao = e.situacao; saindo = e.saindo; anterior = !!e.anterior; hashDoLeitor = e.lista?.hash || null;
     for (const [id, a] of Object.entries(e.apps)) {
       const c = R.compat[id];
       A.apps[id] = { ...a, ...(c ? { compat: c.total, ...(a.ultimoCiclo ? { ultimoCiclo: { ...a.ultimoCiclo, itensCompativeis: c.ultimo } } : {}) } : {}) };
@@ -195,7 +195,7 @@ function criarLeitorCliente({ base, url = process.env.LEITOR_URL || 'http://127.
     function painel() {
       const fora = foraDesde(), p = montarPainel(A, fora ? {} : situacao, agora);
       if (fora) for (const app of p.apps) if (app.medicao?.situacao === 'lendo') app.leitura = { frase: 'A leitura parou junto com o leitor e continua quando ele voltar.', detalhes: [] };
-      return { ...p, leitor: { fora, texto: fora ? `Leitor fora desde ${hora(fora)}. Estes são os últimos dados que ele mandou.` : saindo ? 'Leitor: versão nova na próxima pausa.' : null } };
+      return { ...p, leitor: { fora, texto: fora ? `Leitor fora desde ${hora(fora)}. Estes são os últimos dados que ele mandou.` : saindo ? 'Leitor: versão nova na próxima pausa.' : anterior ? 'Leitor: a versão nova não ligou; estou usando a anterior.' : null } };
     }
     return {
       atualizar, configurar, painel, horarios: () => horariosDe(A), problemas: () => problemasDe(A),
