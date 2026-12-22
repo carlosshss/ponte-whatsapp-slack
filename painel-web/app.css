@@ -1218,3 +1218,34 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .arvore-galho > .arvore-id, .arvore-galho .arvore-detalhe { font-size: .83rem; color: var(--suave); }
 .arvore-galho .pub-passos { margin-top: 6px; }
 @media (max-width: 390px) { .arvore-galho .pub-passos { font-size: .72rem; overflow-wrap: anywhere; } }
+
+/* f11-casa: Casa pelo protótipo — Lista por loja, Pedidos e janela do item (só o que a casca f11-1 não traz) */
+.casa-cabecalho-linha { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.casa-cabecalho-linha .titulo-pagina { flex: 1 1 auto; min-width: 0; }
+.casa-novo-item { flex: 0 0 auto; }
+.casa-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.casa-chip { min-height: 44px; padding: 0 16px; border: 1px solid var(--linha); border-radius: 999px; background: transparent; color: var(--tinta); font: inherit; font-size: 14px; cursor: pointer; }
+.casa-chip[aria-pressed="true"] { background: var(--realce); border-color: var(--ok); color: var(--ok); font-weight: 600; }
+.casa-lojas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.casa-lojas[hidden], .casa-lista-nome[hidden], .casa-lista-tudo[hidden] { display: none; }
+.casa-loja-cartao { min-width: 0; background: var(--cartao); border: 1px solid var(--linha); border-radius: 12px; overflow: hidden; margin: 0 0 14px; }
+.casa-lojas .casa-loja-cartao { margin: 0; }
+.casa-loja-cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px var(--margem-item, 12px) 8px; }
+.casa-loja-cab h2 { margin: 0; font-size: 17px; }
+.casa-loja-cab .contagem { margin-left: 8px; color: var(--suave); font-weight: 400; }
+.casa-loja-rodape { display: flex; align-items: center; justify-content: space-between; padding: 6px var(--margem-item, 12px) 10px; }
+.casa-loja-linhas > [hidden], .casa-loja-linhas[hidden] { display: none; }
+.casa-sem-preco-resumo { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 52px; padding: 8px var(--margem-item, 12px); border: 0; border-top: 1px solid var(--linha); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.casa-sem-preco-resumo .item-linha-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.casa-pedidos-aviso { margin-top: 14px; background: var(--cartao); border: 1px solid var(--linha); border-radius: 12px; }
+.casa-ofertas-atalho { margin: 4px 0 12px; }
+.casa-pedidos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; margin-bottom: 14px; }
+.casa-pedidos-col { min-width: 0; }
+.casa-link-rapido { display: flex; gap: 8px; padding: 4px var(--margem-item, 12px) 10px; }
+.casa-link-rapido input { flex: 1 1 auto; min-width: 0; min-height: 44px; }
+.casa-nota { margin: 0; padding: 8px var(--margem-item, 12px) 12px; font-size: 13px; }
+.casa-recolhidos > details { border-top: 1px solid var(--linha); padding: 0 var(--margem-item, 12px); }
+.casa-recolhidos > details:first-child { border-top: 0; }
+.casa-link-janela { display: grid; gap: 12px; }
+.casa-link-janela label { display: grid; gap: 6px; }
+@media (max-width: 760px) { .casa-lojas, .casa-pedidos { grid-template-columns: minmax(0, 1fr); } }

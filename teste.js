@@ -9337,6 +9337,7 @@ require('./teste-apps-sem-site');
 require('./teste-apps-mercado');
 require('./teste-f08-rotas');
 require('./teste-f08-casa');
+require('./teste-f11-casa');
 require('./teste-f08-dinheiro');
 require('./teste-f08-robo');
 require('./teste-f08-hoje');
