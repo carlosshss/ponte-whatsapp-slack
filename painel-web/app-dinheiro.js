@@ -2,11 +2,11 @@
 // ---------- Dinheiro ----------
 /** Regra do dono: entrada e positivo em verde com +, saída e negativo em vermelho com −. Sempre com o sinal, nunca só a cor. */
 const mov = (v, cl = 'valor') => el('span', { class: cl + (v > 0.004 ? ' entra' : v < -0.004 ? ' sai' : '') }, (v > 0.004 ? '+ ' : v < -0.004 ? '− ' : '') + reais(Math.abs(v)));
-function formConta() {
+function formConta(aposCriar = null) {
   const n = campo('conta-nome', 'input', { name: 'nome', placeholder: 'Ex.: Luz' }), v = campo('conta-valor', 'input', { name: 'valor', inputmode: 'decimal', placeholder: '150,00' });
   const dia = campo('conta-dia', 'input', { name: 'dia', inputmode: 'numeric', placeholder: '10' }), rep = campo('conta-repete', 'input', { type: 'checkbox', name: 'rep' });
   const pegar = (tipo) => () => ({ acao: 'novaConta', tipo, nome: n.value, valor: v.value, dia: dia.value.trim(), repete: rep.checked });
-  const limpar = () => limparCampos(n, v, dia);
+  const limpar = () => { limparCampos(n, v, dia); if (aposCriar) aposCriar(); };
   return el('div', { class: 'cartao' }, el('label', {}, 'Nome', n), el('div', { class: 'campos' }, el('label', {}, 'Valor (R$)', v), el('label', {}, 'Dia do vencimento', dia)),
     el('label', { class: 'marca' }, rep, 'Repetir todo mês'),
     el('p', { class: 'suave' }, 'Para parcelar, crie a despesa e configure a parcela atual e o total na tela da conta.'),
