@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { comLeitor, dormir, ate } = require('./apoio-leitor');
+const { comLeitor, longe, dormir, ate } = require('./apoio-leitor');
 const { criarLeitorCliente } = require('./leitor-cliente');
 const { criarAppsCasa } = require('./apps-casa');
 
@@ -158,6 +158,9 @@ test('registro novo do leitor (pasta apagada): os números recomeçam e a Ponte 
   await p.cliente.parar();
   await leitor.matar();
   fs.rmSync(x.em('leitor'), { recursive: true });
+  // só os horários voltam (daqui a 2 horas): com os de fábrica, até 3 h depois de um deles o leitor novo recuperaria a leitura no meio do teste
+  fs.mkdirSync(x.em('leitor'));
+  fs.writeFileSync(x.em('leitor/estado.json'), JSON.stringify({ horarios: { mercados: longe(), lojas: longe() } }));
   leitor = await x.ligar();
   await leitor.pedir('/ler', { id: 'pedido-1', avulso: { acao: 'pedidos', loja: 'shopee' } });
   await leitor.resultados((r) => r.length);
