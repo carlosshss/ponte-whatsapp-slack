@@ -125,7 +125,7 @@ function criarFontes({ estado, ferramentasCasa = null, contas = () => null, extr
           // (totais-painel.faltaPagar: TODAS as contas dos próximos 30 dias, total, quantidade e "até DD/MM"). O painel inteiro
           // (calendário, cartões, etc.) estourava o orçamento da IA e só 3 contas chegavam.
           const fp = require('./totais-painel').calcularTotais({}, new Date(agora()), { contasPainel: p, livre: null }).faltaPagar;
-          return { mes: p.mes, faltaPagar: fp, aReceber: p.aReceber || [], atrasadasDeMesesAnteriores: (p.atrasadas || []).length,
+          return { mes: p.mes, faltaPagar: fp, aPagar: p.aPagar || [], aReceber: p.aReceber || [], atrasadasDeMesesAnteriores: (p.atrasadas || []).length,
             casaForaDaLista: p.totais && p.totais.contasProximos30 ? p.totais.contasProximos30.casaForaDaLista : null,
             totais: totaisContas(p.aPagar, p.aReceber),
             foco: `"Falta pagar" = faltaPagar (${fp.quantidade} conta(s), ${fp.total === null ? 'total indisponível' : 'total ' + fp.total}, ${fp.rotulo}): use esse total e liste TODAS as contas de faltaPagar.contas; a prestação da casa e as faturas de cartão ficam fora desse total.` };
