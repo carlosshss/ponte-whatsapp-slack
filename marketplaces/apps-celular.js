@@ -125,6 +125,14 @@ function fotoVazia(buf, margem = 150) {
  * página muda 8 linhas em volta de y=250 (medido em 22/12/2026). A impressão digital do Fort começa abaixo disso.
  */
 const MARGEM_TOPO = { fort: 300 };
+/** A rolagem do Jornal às vezes dispara e a foto seguinte não se encosta na anterior: volta uns 480 px e fotografa o que ficou no meio. */
+const VOLTAR_UM_POUCO = 'input swipe 540 900 540 1400 500';
+/** O último cartão do Jornal termina acima do menu de baixo: a lista acabou mesmo (medido em 22/12/2026: 1984 e 1998). */
+function fimDoJornal(nos) {
+  const menu = (nos || []).find((n) => /(^|\n)Jornal$/.test(n.desc || '') && n.clicavel && n.y1 > 1800);
+  const cartoes = (nos || []).filter((n) => n.clicavel && n.x2 - n.x1 > 800 && n.y1 >= 200);
+  return !!menu && cartoes.length > 0 && Math.max(...cartoes.map((n) => n.y2)) <= menu.y1;
+}
 const MOTIVO_PIOR = ['erro', 'teto', 'repetiu', 'fim'];
 
 const temTexto = (n, re) => re.test(n.desc) || re.test(n.texto);
@@ -568,8 +576,12 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     const capturas = [], vistos = new Set(), digests = {};
     let parou = 'fim', puladas = 0, esperando = 0, total = null, capa = null;
     const jaLidas = [];
-    let repetido = false;
+    let repetido = false, saltou = false, voltas = 0;
+    // no Jornal do Brasil o que já foi lido é reconhecido pelo desenho, em qualquer altura; nos outros, pela página inteira
+    const jornal = fotos?.abrirJornal?.(loja) || null;
+    const fechar = (parou) => { if (jornal) jaLidas.push(...jornal.fechar(parou === 'fim')); return parou; };
     const guardar = async () => {
+      saltou = false;
       let buf = await tirarPrint();
       if (fotoVazia(buf)) { // tela apagada ou página ainda em branco: nunca vira página lida
         await liberarTela(); await esperar(2500);
@@ -585,11 +597,17 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       }
       vistos.add(d);
       capa = capa || d;
+      const visto = jornal?.olhar(buf, d);
+      if (visto) {
+        saltou = visto.saltou;
+        if (!visto.foto) { if (visto.esperando) esperando++; else puladas++; await aoVirar(vistos.size); return true; }
+        buf = visto.foto;
+      }
       // já lida e ainda valendo: conta para virar a página e achar o fim, mas não vai para a leitura
-      if (aindaLida(loja, d) || (MARGEM_TOPO[loja] && aindaLida(loja, digest(buf)))) { puladas++; jaLidas.push(d); await aoVirar(vistos.size); return true; }
+      if (!visto && (aindaLida(loja, d) || (MARGEM_TOPO[loja] && aindaLida(loja, digest(buf))))) { puladas++; jaLidas.push(d); await aoVirar(vistos.size); return true; }
       if (fotos?.pendente(loja, d)) { esperando++; await aoVirar(vistos.size); return true; } // a foto já está na fila da IA: não fotografa de novo
       const arq = await salvarCaptura(loja, buf);
-      fotos?.guardar({ loja, arq, digest: d, capa, pagina: vistos.size }); // na fila já: um reinício agora não perde a foto
+      fotos?.guardar({ loja, arq, digest: d, capa, pagina: vistos.size, trecho: visto?.trecho || null }); // na fila já: um reinício agora não perde a foto
       capturas.push(arq); digests[arq] = d; // só vira "lida" em marcarLidas, depois da leitura da imagem dar certo
       await aoVirar(vistos.size);
       return true;
@@ -603,20 +621,24 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
         const ind = indicadorDePagina(tela);
         if (ind) total = ind.m;
         if (ind && ind.n >= ind.m) { parou = 'fim'; break; }
-        if (vistos.size >= maxPaginas) { parou = 'teto'; break; }
+        if (vistos.size - voltas >= maxPaginas) { parou = 'teto'; break; }
         let virou = false;
         // se a página não mudar, um 2º gesto antes de concluir que acabou
         for (const g of gestos) {
           await sh(g); await esperar(espera);
           if (await guardar()) { virou = true; break; }
         }
-        if (!virou) { parou = 'repetiu'; break; }
+        if (!virou) { parou = loja === 'brasilAtacadista' && fimDoJornal(tela) ? 'fim' : 'repetiu'; break; }
+        if (saltou) {
+          await sh(VOLTAR_UM_POUCO); await esperar(espera);
+          if (await guardar()) voltas++;
+        }
       }
     } catch (e) {
       log(`! apps: encarte ${loja}: ${e.message}`);
-      return { capturas, digests, jaLidas, puladas, esperando, total, capa, parou: 'erro', codigo: e.codigo || null };
+      return { capturas, digests, jaLidas, puladas, esperando, total, capa, parou: fechar('erro'), codigo: e.codigo || null };
     }
-    return { capturas, digests, jaLidas, puladas, esperando, total, capa, parou };
+    return { capturas, digests, jaLidas, puladas, esperando, total, capa, parou: fechar(parou) };
   }
   /** Tira do estado os digests com mais de `diasLidas` dias e deixa só os `maxDigests` mais recentes da loja. */
   function podarLidas(loja) {
