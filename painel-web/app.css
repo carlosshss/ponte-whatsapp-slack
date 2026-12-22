@@ -1526,7 +1526,8 @@ mark.hl { background: var(--fundoaviso); color: inherit; border-radius: 3px; pad
 .din-pn-total { display: inline-flex; align-items: center; gap: 6px; }
 .din-pn-numero { font-size: var(--t-item); font-weight: 600; font-variant-numeric: tabular-nums; }
 .din-colunas { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
-.din-colunas > .din-pn-bloco { margin-bottom: 16px; }
+.din-colunas .din-pn-bloco { margin-bottom: 16px; }
+.din-coluna { min-width: 0; }
 @media (max-width: 780px) { .din-colunas { grid-template-columns: 1fr; gap: 0; } }
 .din-pilha { display: flex; height: 10px; margin: 6px var(--margem-item) 4px; border-radius: 5px; overflow: hidden; background: var(--pn-neutral-bg); }
 .din-pilha-saiu { background: var(--pn-neutral); }
@@ -1723,7 +1724,8 @@ body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: 
 .cartao-resumo-parte + .cartao-resumo-parte { border-left: 1px solid color-mix(in srgb, currentColor 22%, transparent); padding-left: 12px; }
 .cartao-resumo-parte .cartao-resumo-valor { white-space: nowrap; }
 .cartao-resumo-parte .cartao-resumo-apoio { white-space: normal; }
-.hoje-f11 .cartao-hero { container-type: inline-size; }
+.hoje-f11 .cartao-hero, .din-hero { container-type: inline-size; }
+.din-hero .cartao-resumo-duplo.cartao-resumo-destaque .cartao-resumo-valor { font-size: clamp(16px, 5.2cqw, 32px); }
 .hoje-f11 .cartoes-resumo .cartao-hero .cartao-resumo-duplo .cartao-resumo-valor { font-size: clamp(16px, 5.2cqw, 28px); }
 @media (min-width: 1101px) { .hoje-f11 .cartoes-resumo { grid-template-columns: 1.5fr 1fr 1fr; } }
 @media (min-width: 591px) and (max-width: 1100px) {

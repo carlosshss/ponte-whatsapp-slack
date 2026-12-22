@@ -29,7 +29,7 @@ test('f11-2 b) Mês: Pode gastar agora no topo, Entrou/Saiu/Sobra e Falta pagar 
   const { tela } = montar('#dinheiro/mes');
   const t = texto(tela('mes'));
   assert.match(t, /Pode gastar agora[\s\S]*12\.083,62/);
-  assert.match(t, /Saldo em conta[\s\S]*14\.905,96[\s\S]*2\.822,34 que falta pagar até 20\/01/);
+  assert.match(t, /Saldo atual − R\$\s*2\.822,34 que falta pagar até 20\/01[\s\S]*Saldo atual[\s\S]*14\.905,96/);
   assert.match(t, /Entrou[\s\S]*15\.980,09[\s\S]*Saiu[\s\S]*8\.579,46[\s\S]*Sobra prevista[\s\S]*7\.400,63/);
   assert.match(t, /Falta pagar · até 20\/01[\s\S]*2\.822,34[\s\S]*Ver as 7/);
   const linhas = comClasse(tela('mes'), 'item-linha').filter((n) => /Conta \d/.test(n.textContent));
@@ -37,6 +37,16 @@ test('f11-2 b) Mês: Pode gastar agora no topo, Entrou/Saiu/Sobra e Falta pagar 
   assert.equal(doTipo(linhas, 'button').filter((b) => b.textContent === 'Paguei').length, 5);
   assert.match(t, /Para onde foi em dezembro[\s\S]*Casa[\s\S]*passou do teto[\s\S]*teto R\$\s*2\.500,00/);
   assert.match(t, /15 gastos sem categoria[\s\S]*959,71[\s\S]*Classificar/);
+});
+
+test('Mês: "De onde veio" lista cada entrada que forma o Entrou; sem detalhe avisa em vez de inventar', () => {
+  const { app, d } = montar('#dinheiro/mes');
+  const bloco = () => texto(comClasse(app.ctx.telaDinheiro(d, 'mes', 'mes'), 'din-pn-bloco').find((b) => /De onde veio/.test(b.textContent)));
+  d.totais.mes.entradas = [{ nome: 'Salario', valor: 8283, nota: 'caiu 04/12' }, { nome: 'Bonificação', valor: 7697.09, nota: 'caiu 18/12' }];
+  assert.match(bloco(), /De onde veio em dezembro[\s\S]*15\.980,09[\s\S]*Sal[aá]rio[\s\S]*8\.283,00[\s\S]*caiu 04\/12[\s\S]*Bonificação[\s\S]*7\.697,09/);
+  d.totais.mes.entradas = null;
+  assert.match(bloco(), /Sem o detalhe das entradas agora/);
+  assert.doesNotMatch(bloco(), /R\$\s*0,00/);
 });
 
 test('f11-2 c) sem `totais` não inventa zero: mostra "Não disponível"', () => {

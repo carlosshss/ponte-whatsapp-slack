@@ -77,6 +77,19 @@ test('f11-0: categorias + sem categoria = Saiu; Sobra = Entrou - Saiu; Gasto da 
   assert.equal(t.atualizadoEm, AGORA);
 });
 
+test('totais: mes.entradas detalha o Entrou e soma igual a ele, com o extrato do banco ou só com o anotado', () => {
+  const soma = (l) => cent(l.reduce((s, x) => s + x.valor, 0));
+  const anotado = calcularTotais(estadoFixo(), new Date(AGORA)).mes;
+  assert.deepEqual(anotado.entradas.map((x) => [x.nome, x.valor]), [['Salário', 5000]]);
+  const e = estadoFixo();
+  e.contas.renda = { mes: '2026-12', salario: [{ id: 'a', data: '2026-12-18', valor: 1000 }, { id: 'b', data: '2026-12-04', valor: 5200 }], vr: [] };
+  const banco = calcularTotais(e, new Date(AGORA)).mes;
+  assert.deepEqual(banco.entradas, [{ nome: 'Salário', valor: 5200, nota: 'caiu 04/12' }, { nome: 'Bonificação', valor: 1000, nota: 'caiu 18/12' }]);
+  assert.equal(soma(banco.entradas), cent(banco.entrou));
+  const c = { entradas: 100, renda: [{ nome: 'Salário', valor: 90 }], aPagar: [] };
+  assert.equal(calcularTotais({}, new Date(AGORA), { contasPainel: c, livre: null }).mes.entradas, null, 'soma que não bate não é mostrada');
+});
+
 test('f11-0: calcular os totais não grava nada no estado', () => {
   const estado = estadoFixo(), antes = JSON.stringify(estado);
   calcularTotais(estado, new Date(AGORA));

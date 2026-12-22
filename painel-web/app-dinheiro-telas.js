@@ -139,12 +139,13 @@ function linhaSemCategoria(d) {
 }
 
 // ----- Mês -----
-/** Mês: Pode gastar agora, Entrou/Saiu/Sobra, Falta pagar (5), gastos por categoria com teto e o próximo mês em uma linha. */
+/** Mês: Pode gastar agora e Saldo atual, Entrou/Saiu/Sobra, de onde veio, Falta pagar (5), gastos por categoria com teto e o próximo mês em uma linha. */
 function desenharDinheiroMes(d) {
   const t = totaisDinheiro(d), c = d.dia && d.dia.contas, fp = t && t.faltaPagar, pg = t && t.podeGastar, m = t && t.mes;
   const ate = rotuloAte(fp);
   const hero = el('div', { class: 'din-hero' }, cartaoResumo({ rotulo: 'Pode gastar agora', destaque: true, valor: pg ? reaisOuNada(pg.valor) : 'Não disponível',
-    apoio: pg && numeroDisponivel(pg.valor) ? 'Saldo em conta ' + reais(pg.saldo) + ' − ' + reais(fp.total) + ' que falta pagar ' + ate : 'Sem leitura do saldo ou das contas agora' }));
+    apoio: pg && numeroDisponivel(pg.valor) ? 'Saldo atual − ' + reais(fp.total) + ' que falta pagar ' + ate : 'Sem leitura do saldo ou das contas agora',
+    lado: pg && numeroDisponivel(pg.saldo) ? { rotulo: 'Saldo atual', valor: reais(pg.saldo), apoio: 'em conta no banco' } : null }));
   const sobra = m && numeroDisponivel(m.sobra) ? m.sobra : null;
   const larg = m && numeroDisponivel(m.entrou) && m.entrou > 0 && numeroDisponivel(m.saiu) ? Math.min(100, Math.max(0, m.saiu / m.entrou * 100)) : null;
   const celula = (rotulo, no, cls = '') => el('div', { class: 'din-esb-celula ' + cls }, el('span', { class: 'din-esb-rotulo' }, rotulo), no);
@@ -159,9 +160,16 @@ function desenharDinheiroMes(d) {
   const lista5 = fp && Array.isArray(fp.contas) ? fp.contas.slice(0, 5) : [];
   const falta = blocoPn('Falta pagar' + (ate ? ' · ' + ate : ''), fp ? reaisOuNada(fp.total) : '', fp && fp.quantidade > 0 ? verTudo('dinheiro/contas', 'Ver as ' + fp.quantidade + ' ›') : null,
     ...(fp ? (lista5.length ? lista5.map((x) => linhaFalta(x, c)) : [vazio('Nenhuma conta para os próximos 30 dias.')]) : [vazio('Sem leitura das contas agora.')]));
+  const mesNome = m && m.rotulo ? ' em ' + m.rotulo.split(' de ')[0] : '', entradas = m && Array.isArray(m.entradas) ? m.entradas : null;
+  const maiorEntrada = Math.max(1, ...(entradas || []).map((x) => x.valor));
+  const veio = blocoPn('De onde veio' + mesNome, m && numeroDisponivel(m.entrou) ? reais(m.entrou) : '', null,
+    ...(entradas && entradas.length ? entradas.map((x) => el('div', { class: 'din-cat' },
+      el('div', { class: 'din-cat-linha' }, el('span', { class: 'din-cat-nome' }, acentuar(x.nome)), el('span', { class: 'din-cat-valor' }, reais(x.valor), x.nota ? el('small', {}, x.nota) : null)),
+      el('div', { class: 'din-trilha', 'aria-hidden': 'true' }, el('div', { class: 'din-enche', style: 'width:' + Math.max(2, Math.round(x.valor / maiorEntrada * 100)) + '%' }))))
+      : [vazio(entradas ? 'Nenhuma entrada neste mês.' : 'Sem o detalhe das entradas agora.')]));
   const cats = t && Array.isArray(t.categorias) ? t.categorias.slice(0, 5) : [];
   const escala = Math.max(1, ...cats.map((x) => Number(x.total) || 0), ...cats.map((x) => Number(x.teto) || 0));
-  const gastos = blocoPn('Para onde foi' + (m && m.rotulo ? ' em ' + m.rotulo.split(' de ')[0] : ''), m && numeroDisponivel(m.saiu) ? reais(m.saiu) : '', verTudo('dinheiro/extrato', 'Ver todas ›'),
+  const gastos = blocoPn('Para onde foi' + mesNome, m && numeroDisponivel(m.saiu) ? reais(m.saiu) : '', verTudo('dinheiro/extrato', 'Ver todas ›'),
     ...(cats.length ? cats.map((x) => {
       const passou = numeroDisponivel(x.teto) && x.total > x.teto;
       return el('div', { class: 'din-cat' },
@@ -174,7 +182,7 @@ function desenharDinheiroMes(d) {
   const janeiro = prox ? blocoPn('Próximo mês', '', null, linhaItem({ nome: maiuscula(nomeMes(prox.mes)) + ': ' + quantidade(prox.contas.length, 'conta', 'contas') + (numeroDisponivel(prox.total) ? ' · ' + reais(prox.total) : ''),
     apoio: proj && numeroDisponivel(proj.doMes) ? (proj.doMes < 0 ? 'Se nada mudar, vai faltar ' : 'Se nada mudar, deve sobrar ') + reais(Math.abs(proj.doMes)) : 'Previsão ainda sem leitura do banco',
     acao: el('button', { type: 'button', class: 'btn-link', onclick: () => abrirJanelaDetalhe({ titulo: 'Próximo mês: ' + maiuscula(nomeMes(prox.mes)), apoio: 'Previsão: muda quando entram contas e faturas novas.', corpo: telaProjecao(proj) }) }, 'Ver ' + nomeMes(prox.mes) + ' ›') })) : null;
-  return [hero, fecha, el('div', { class: 'din-colunas' }, falta, gastos), janeiro,
+  return [hero, fecha, el('div', { class: 'din-colunas' }, el('div', { class: 'din-coluna' }, veio, falta), gastos), janeiro,
     blocoDin('orcamento', 'Orçamento da casa', orcamentoDaCasa(d)), blocoDin('economia', 'Economia das compras', economiaDaCasa(d))];
 }
 function linhaFalta(x, c) {

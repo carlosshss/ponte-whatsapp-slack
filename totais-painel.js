@@ -4,6 +4,7 @@
 //  - Falta pagar: contas em aberto que vencem nos PRÓXIMOS 30 DIAS (a mesma janela do WhatsApp e de "Hoje").
 //  - Pode gastar agora: saldo em conta corrente (sem reservas) menos o "Falta pagar".
 //  - Mês: Entrou (entradas do controle de contas), Saiu (gastos do mês, mesma base de "gastos por categoria"), Sobra = Entrou - Saiu.
+//    mes.entradas: cada entrada que compõe o Entrou (soma = Entrou); null quando não dá para detalhar.
 //  - Categorias: os mesmos gastos do mês; categorias + sem categoria = Saiu. Gasto da casa = a categoria "casa".
 // Ausência não é zero: sem leitura do saldo, ou com conta sem valor, o total correspondente é null.
 const HSP = require('./hora-sp');
@@ -56,6 +57,16 @@ function gastosDoMes(estado, mes) {
   return { categorias, semCategoria: sem, saiu, semValor };
 }
 
+/** De onde veio o Entrou, da maior para a menor. Só detalha quando a soma bate com o total; senão null. */
+function entradasDoMes(c, entrou) {
+  const lancadas = () => [...(c.aReceber || []), ...(c.feitas || []).filter((x) => x.tipo === 'entrada')]
+    .map((x) => ({ nome: x.nome, valor: x.valor, nota: x.pago ? 'recebida' : 'prevista' }));
+  const itens = (Array.isArray(c.renda) ? c.renda : lancadas())
+    .map((x) => ({ nome: x.nome, valor: valorGasto(x.valor), nota: x.nota || '' }));
+  if (entrou === null || itens.some((x) => x.valor === null) || cent(itens.reduce((s, x) => s + x.valor, 0)) !== entrou) return null;
+  return itens.sort((a, b) => b.valor - a.valor);
+}
+
 /**
  * Totais únicos do painel. `agora`: Date ou ms. Sem opcoes, calcula tudo numa cópia do estado (não grava nada).
  * opcoes.contasPainel / opcoes.livre: resultados de contas.doPainel() e contas.livre() já calculados no mesmo pedido
@@ -87,7 +98,7 @@ function calcularTotais(estado, agora = new Date(), opcoes = {}) {
     atualizadoEm: quando.getTime(),
     faltaPagar,
     podeGastar,
-    mes: { mes: mesAtual, rotulo: rotuloDoMes(mesAtual), entrou, saiu: g.saiu, sobra: entrou === null ? null : cent(entrou - g.saiu), gastosSemValor: g.semValor },
+    mes: { mes: mesAtual, rotulo: rotuloDoMes(mesAtual), entrou, saiu: g.saiu, sobra: entrou === null ? null : cent(entrou - g.saiu), gastosSemValor: g.semValor, entradas: entradasDoMes(c, entrou) },
     categorias: g.categorias,
     semCategoria: g.semCategoria,
     gastoCasa: casa ? casa.total : 0,
