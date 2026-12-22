@@ -34,7 +34,7 @@ function situacaoPedido(i, em = Date.now()) {
 function avisoEspera(item) {
   const oque = { audio: 'Recebi seu áudio', nota: 'Recebi a nota', produto: 'Recebi a foto', refeicao: 'Recebi a foto', documento: 'Recebi o documento' }[item.tipo];
   const fila = item.situacao === 'fila' ? ' Tem outro pedido na frente; este vem logo depois.' : '';
-  return '⏳ ' + (oque ? oque + '; estou cuidando disso' : 'Estou cuidando disso') + ' e te respondo aqui assim que terminar.' + fila + ' (' + item.id + ')';
+  return '⏳ ' + (oque ? oque + '; estou cuidando disso' : 'Estou cuidando disso') + ' e te respondo aqui assim que terminar.' + fila;
 }
 
 /** R35: prazo do pedido no número de avisos. No grupo Meu não há prazo (melhorias e tarefas longas). */
@@ -273,6 +273,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
         if (item.avisado || item.tentativasResposta) return;
         item.avisado = true;
         const texto = avisoEspera(item);
+        log('pedidos diretos: aviso de espera enviado para ' + item.id);
         avisoEmCurso = responderMedido(texto, { breve: true }).catch(() => {});
       }, esperaAviso);
       j.timer.unref?.();

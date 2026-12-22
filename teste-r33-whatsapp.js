@@ -41,7 +41,8 @@ test('R33: sem aviso de espera se algo já foi dito ao dono', async () => {
 });
 
 test('R33: aviso de áudio diz que recebeu o áudio', () => {
-  assert.match(avisoEspera({ tipo: 'audio', situacao: 'rodando', id: 'W7' }), /^⏳ Recebi seu áudio; estou cuidando disso.*\(W7\)$/);
+  assert.match(avisoEspera({ tipo: 'audio', situacao: 'rodando', id: 'W7' }), /^⏳ Recebi seu áudio; estou cuidando disso e te respondo aqui assim que terminar\.$/);
+  assert.doesNotMatch(avisoEspera({ tipo: 'pedido', situacao: 'rodando', id: 'W9' }), /W9|\(W/, 'sem código interno para o dono');
   assert.match(avisoEspera({ tipo: 'pedido', situacao: 'fila', id: 'W8' }), /outro pedido na frente/);
 });
 
