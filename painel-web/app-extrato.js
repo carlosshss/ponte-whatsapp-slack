@@ -148,12 +148,13 @@ function recarregarTelaExtrato() {
 }
 function carregarExtrato(forcar = false) {
   const consulta = consultaExtrato();
-  if (requisicaoExtrato && requisicaoExtrato.consulta === consulta) return requisicaoExtrato;
+  // um pedido da sessão anterior é descartado ao chegar: não pode segurar o da sessão atual
+  if (requisicaoExtrato && requisicaoExtrato.consulta === consulta && requisicaoExtrato.token === csrf) return requisicaoExtrato;
   if (!forcar && extratoPainel.consulta === consulta && extratoPainel.situacao === 'pronto' && Date.now() - extratoPainel.em < 60000) return Promise.resolve();
   const token = csrf;
   const r = api('/api/financeiro?' + consulta).then((dados) => {
     if (csrf === token && requisicaoExtrato === r) {
-      extratoPainel = { situacao: 'pronto', dados, consulta, em: dados.carregando ? 0 : Date.now() };
+      extratoPainel = { situacao: 'pronto', dados, consulta, em: dados.carregando ? 0 : Date.now(), desde: dados.carregando ? extratoPainel.desde || Date.now() : 0 };
       if (dados.carregando) setTimeout(() => { if (csrf === token && naTelaDoExtrato()) carregarExtrato(true); }, 4000);
     }
   }).catch((e) => {
@@ -164,10 +165,17 @@ function carregarExtrato(forcar = false) {
     if (requisicaoExtrato === r) requisicaoExtrato = null;
     if (csrf === token) recarregarTelaExtrato();
   });
-  r.consulta = consulta;
+  r.consulta = consulta; r.token = token;
   requisicaoExtrato = r;
   return r;
 }
+/** "Tentar de novo": volta a mostrar a lista cinza e pede outra vez. */
+function tentarExtrato() {
+  extratoPainel = { ...extratoPainel, situacao: 'lendo', desde: 0 };
+  carregarExtrato(true);
+  recarregarTelaExtrato();
+}
+const limparFiltrosExtrato = () => { for (const k of ['q', 'de', 'ate', 'fonte', 'indicador', 'ordem', 'pagina', 'tudo', 'id']) rascunhos.delete('extrato-' + k); };
 function mudarExtrato(chaves, voltarPagina = true) {
   for (const [k, v] of Object.entries(chaves)) { if (v) rascunhos.set('extrato-' + k, v); else rascunhos.delete('extrato-' + k); }
   if (voltarPagina && !('pagina' in chaves)) rascunhos.delete('extrato-pagina');
@@ -181,15 +189,8 @@ function fonteDoExtrato(f) {
     etiqueta(rotulo, tom), f.motivo ? el('p', { class: 'suave' }, 'Última tentativa falhou: ' + f.motivo) : null,
     f.conectado === false ? el('p', { class: 'suave' }, 'Banco não conectado: o extrato usa só os gastos anotados.') : null);
 }
-function totalExtrato(rotulo, t, indicador, ativo, sinal) {
-  const valor = t.centavos;
-  return el('button', { type: 'button', class: 'resumo-area total-extrato' + (ativo ? ' ativo' : ''), 'aria-pressed': ativo ? 'true' : 'false', 'data-foco': 'extrato-total-' + indicador,
-    onclick: () => mudarExtrato({ indicador: ativo ? '' : indicador }) },
-  el('span', { class: 'suave' }, rotulo), el('strong', { class: sinal ? (valor > 0 ? 'entra' : valor < 0 ? 'sai' : '') : '' }, emReais(valor)),
-  el('span', { class: 'suave' }, t.quantidade != null ? quantidade(t.quantidade, 'lançamento', 'lançamentos') + (ativo ? ' · mostrando só estes' : ' · ver lançamentos') : ''));
-}
-function linhaExtrato(x) {
-  const valor = x.centavos === null ? el('span', { class: 'suave' }, 'Valor indisponível') : mov(x.centavos / 100);
+/** O que chama atenção em um lançamento: [texto, tom]. */
+function marcasDoLancamento(x) {
   const marcas = [];
   if (x.procedencia === 'estimado') marcas.push(['Estimado', 'info']);
   if (x.procedencia === 'desconhecido') marcas.push(['Valor desconhecido', 'ruim']);
@@ -198,10 +199,15 @@ function linhaExtrato(x) {
   if (x.classe === 'estorno') marcas.push(['Estorno: dinheiro devolvido', 'bom']);
   if (nomeCortado(x.descricao)) marcas.push(['Nome cortado pelo banco', 'neutro']);
   if (x.parcela?.de > 1) marcas.push(['Parcela ' + (x.parcela.n || '?') + '/' + x.parcela.de, 'neutro']);
+  return marcas;
+}
+const tituloDoLancamento = (x) => (x.descricao ? nomeLimpo(x.descricao) : x.estab || 'Lançamento');
+function linhaExtrato(x) {
+  const valor = x.centavos === null ? el('span', { class: 'suave' }, 'Valor indisponível') : mov(x.centavos / 100), marcas = marcasDoLancamento(x);
   const sub = [x.data ? diaMes(x.data) : '', contaOuCartao(x.conta || x.cartao), x.categoria ? rotuloGasto(x.categoria) : ''].filter(Boolean).join(' · ');
   const gastoId = /^g:([1-9]\d*)$/.exec(x.id)?.[1];
   return el('div', { class: 'item gasto-item' + (x.fora ? ' fora-do-total' : '') + (x.id && x.id === destaqueExtrato ? ' lancamento-aberto' : ''), 'data-lancamento': x.id || null },
-    el('div', { class: 'linha' }, el('span', { class: 'nome' }, x.descricao ? nomeLimpo(x.descricao) : x.estab || 'Lançamento'), valor),
+    el('div', { class: 'linha' }, el('span', { class: 'nome' }, tituloDoLancamento(x)), valor),
     el('div', { class: 'suave' }, sub), marcas.length ? el('div', { class: 'marcas' }, marcas.map(([t, tom]) => etiqueta(t, tom))) : null,
     gastoId ? el('div', { class: 'botoes' }, atalho('dinheiro/gastos/' + gastoId, 'Ver lançamento')) : null);
 }
@@ -215,7 +221,7 @@ function rolarAteDestaque(tentativas = 12) {
 /** Só o lançamento aberto pela busca, em destaque, com o texto inteiro do banco e o caminho para o dia ou para o extrato completo. */
 function extratoAberto(id, j) {
   const x = (j.itens || []).find((i) => i.id === id);
-  const limpar = () => { for (const k of ['q', 'de', 'ate', 'fonte', 'indicador', 'ordem', 'pagina', 'tudo', 'id']) rascunhos.delete('extrato-' + k); };
+  const limpar = limparFiltrosExtrato;
   const completo = el('button', { type: 'button', class: 'leve', onclick: () => { limpar(); destaqueExtrato = ''; location.hash = 'dinheiro/extrato'; } }, 'Ver o extrato completo');
   if (!x) return [el('p', { class: 'aviso', role: 'status' }, 'Não achei este lançamento na última leitura do banco (pode ser de antes do período lido).'), el('div', { class: 'botoes' }, completo, atalho('busca', 'Voltar à busca'))];
   destaqueExtrato = x.id;
@@ -231,54 +237,6 @@ function extratoAberto(id, j) {
     el('div', { class: 'botoes' }, doDia, completo, atalho('busca', 'Voltar à busca')),
   ];
 }
-function abaExtrato() {
-  const e = extratoPainel, j = e.dados;
-  if (!j || j.carregando) {
-    return e.situacao === 'erro'
-      ? el('div', { class: 'estado-vazio' }, el('p', {}, 'Não consegui carregar o extrato.'), el('button', { type: 'button', onclick: () => carregarExtrato(true) }, 'Tentar novamente'))
-      : el('p', { class: 'estado-vazio', role: 'status' }, 'Carregando o extrato…');
-  }
-  const aberto = lancamentoAberto();
-  if (aberto) return e.consulta === consultaExtrato() ? extratoAberto(aberto, j) : el('p', { class: 'estado-vazio', role: 'status' }, 'Abrindo o lançamento…');
-  const r = j.resumo, ativo = j.filtros?.indicador || '';
-  const q = campo('extrato-q', 'input', { type: 'search', placeholder: 'Buscar por descrição, conta ou categoria', autocomplete: 'off', 'aria-label': 'Buscar no extrato' });
-  const de = campo('extrato-de', 'input', { type: 'date', 'aria-label': 'Desde' }), ate = campo('extrato-ate', 'input', { type: 'date', 'aria-label': 'Até' });
-  const fonte = campoGastos('extrato-fonte', { 'aria-label': 'Origem' }, FONTES_EXTRATO), ordem = campoGastos('extrato-ordem', { 'aria-label': 'Ordenar por' }, ORDENS_EXTRATO);
-  let espera = null;
-  const aplicar = () => { clearTimeout(espera); espera = setTimeout(() => mudarExtrato({ id: '', q: q.value.trim(), de: de.value, ate: ate.value, fonte: fonte.value, ordem: ordem.value === 'data-desc' ? '' : ordem.value }), 350); };
-  for (const c of [q, de, ate, fonte, ordem]) c.addEventListener('input', aplicar);
-  const limpar = el('button', { type: 'button', class: 'leve', onclick: () => { for (const k of ['q', 'de', 'ate', 'fonte', 'indicador', 'ordem', 'pagina', 'tudo', 'id']) rascunhos.delete('extrato-' + k); carregarExtrato(true); recarregarTelaExtrato(); } }, 'Limpar filtros');
-  const fora = Object.entries(r.fora || {}).filter(([, t]) => t.quantidade > 0);
-  const pagina = el('div', { class: 'paginacao-lista' },
-    el('button', { type: 'button', class: 'leve', disabled: j.pagina <= 1, 'aria-label': 'Página anterior', onclick: () => mudarExtrato({ pagina: String(j.pagina - 1) }, false) }, 'Anterior'),
-    el('span', { class: 'suave', role: 'status' }, 'Página ' + j.pagina + ' de ' + j.paginas),
-    el('button', { type: 'button', class: 'leve', disabled: j.pagina >= j.paginas, 'aria-label': 'Próxima página', onclick: () => mudarExtrato({ pagina: String(j.pagina + 1) }, false) }, 'Próxima'));
-  const futuras = j.parcelasFuturas;
-  return [
-    el('div', { class: 'extrato-fontes' }, fonteDoExtrato({ ...j.fontes.extrato, nome: 'Extrato do banco e cartões' }), fonteDoExtrato({ ...j.fontes.gastos, nome: 'Gastos anotados', local: true })),
-    rascunhos.get('extrato-id') ? el('p', { class: 'aviso', role: 'status' }, 'Mostrando só o lançamento aberto pela busca. ', el('button', { type: 'button', class: 'leve', onclick: () => mudarExtrato({ id: '' }) }, 'Ver o extrato completo')) : null,
-    e.situacao === 'erro' ? el('p', { class: 'aviso', role: 'alert' }, 'A última atualização falhou; estes dados podem estar velhos.', ' ', el('button', { type: 'button', class: 'leve', onclick: () => carregarExtrato(true) }, 'Tentar novamente')) : null,
-    r.parcial ? el('p', { class: 'aviso', role: 'status' }, 'Total parcial: ' + quantidade(r.semValor, 'lançamento sem valor informado ficou', 'lançamentos sem valor informado ficaram') + ' de fora da conta. Não presumi zero.') : null,
-    el('p', { class: 'suave' }, rascunhos.get('extrato-de') || rascunhos.get('extrato-ate') ? 'Período escolhido nos filtros.' : rascunhos.get('extrato-tudo') ? 'Todo o período.' : 'Somente este mês. ', ' ',
-      rascunhos.get('extrato-de') || rascunhos.get('extrato-ate') ? null : el('button', { type: 'button', class: 'leve', onclick: () => mudarExtrato({ tudo: rascunhos.get('extrato-tudo') ? '' : '1' }) }, rascunhos.get('extrato-tudo') ? 'Ver só este mês' : 'Ver todo o período')),
-    el('div', { class: 'resumo-areas', 'aria-label': 'Totais do período' },
-      totalExtrato('Receitas', r.receitas, 'receitas', ativo === 'receitas', true), totalExtrato('Despesas (já descontados estornos)', r.despesas, 'despesas', ativo === 'despesas', true),
-      el('div', { class: 'resumo-area total-extrato' }, el('span', { class: 'suave' }, 'Resultado'), el('strong', { class: r.saldo.centavos > 0 ? 'entra' : r.saldo.centavos < 0 ? 'sai' : '' }, emReais(r.saldo.centavos)), el('span', { class: 'suave' }, r.parcial ? 'parcial' : 'receitas menos despesas'))),
-    fora.length ? dobra('extrato-fora', 'Fora do total (' + quantidade(fora.reduce((a, [, t]) => a + t.quantidade, 0), 'lançamento', 'lançamentos') + ')', el('div', { class: 'lista' }, fora.map(([k, t]) =>
-      el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', { class: 'nome' }, FORA_DO_TOTAL[k]?.[0] || k), el('span', {}, emReais(t.centavos))),
-        el('div', { class: 'suave' }, FORA_DO_TOTAL[k]?.[1] || ''), el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'leve', onclick: () => mudarExtrato({ indicador: ativo === 'fora:' + k ? '' : 'fora:' + k }) }, ativo === 'fora:' + k ? 'Voltar a todos' : 'Ver lançamentos')))))) : null,
-    j.avisos?.length ? el('p', { class: 'suave' },
-      [quantidade(j.avisos.filter((a) => a.tipo === 'possivel-duplicata').length, 'par de lançamentos parecidos', 'pares de lançamentos parecidos') + ' em origens diferentes: possível repetição, não removi automaticamente; vale conferir os IDs.',
-       j.avisos.some((a) => a.tipo === 'fatura-cobertura-parcial') ? 'Há pagamento de fatura sem compras lidas do mesmo cartão: mantido no total e sinalizado como cobertura parcial.' : '',
-       j.avisos.some((a) => a.tipo === 'fatura-sem-compras') ? 'Pagamento de fatura sem compras do cartão foi mantido no total para não sumir.' : ''].filter(Boolean).join(' ')) : null,
-    el('div', { class: 'ferramentas' }, q, el('label', {}, 'Desde', de), el('label', {}, 'Até', ate), el('label', {}, 'Origem', fonte), el('label', {}, 'Ordenar por', ordem), el('div', { class: 'resumo-filtro' }, el('span', { class: 'suave', role: 'status' }, quantidade(j.total, 'lançamento', 'lançamentos')), limpar)),
-    j.itens.length ? el('div', { class: 'lista' }, j.itens.map(linhaExtrato)) : el('p', { class: 'estado-vazio' }, e.consulta ? 'Nenhum lançamento com estes filtros.' : 'Nenhum lançamento para mostrar.'),
-    j.paginas > 1 ? pagina : null,
-    futuras?.total ? dobra('extrato-parcelas', 'Parcelas futuras (estimativa' + (futuras.total > (futuras.itens?.length || 0) ? ' · mostrando ' + (futuras.itens?.length || 0) + ' de ' + futuras.total : '') + ')', el('p', { class: 'suave' }, 'Calculadas pelo número da parcela; o banco só confirma quando entra na fatura. Total estimado de todas: ' + emReais(futuras.centavos) + (futuras.truncado ? ' · lista truncada em ' + futuras.exibidas + ' itens' : '') + '.'),
-      el('div', { class: 'lista' }, futuras.itens.map(linhaExtrato))) : null,
-  ];
-}
-
 let gastoAberto = null;
 
 function carregarGasto(id) {

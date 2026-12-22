@@ -86,7 +86,7 @@ test('Casa G4: orçamento sem previsto não inventa saldo negativo; vazio não �
   assert.equal(linha.realizado, 120);
   const fonte = app();
   assert.match(fonte, /Sem orçamento definido/);
-  assert.match(fonte, /'Não definido'/);
+  assert.match(fonte, /'Definir orçamento'/);
   // tela de lotes: item sem lote e sem unidade não vira cartão "0 unidades"
   const lotes = fonte.slice(fonte.indexOf('function lotesDaCasa'), fonte.indexOf('function orcamentoDaCasa'));
   assert.match(lotes, /!\(i\.lotes \|\| \[\]\)\.length && !\(Number\(i\.qtd\) > 0\)/);
@@ -131,7 +131,7 @@ test('Casa G4: fonte que falha vira erro com "Tentar novamente", nunca zero sile
   assert.equal(o.falhou, true);
   assert.match(o.motivo, /banco sem resposta/);
   const fonte = app();
-  assert.match(fonte, /falhaDaFonte\('o orçamento', o\.motivo\)/);
+  assert.match(fonte, /falhaDaFonte\('o orçamento', x\.motivo\)/);
   assert.match(fonte, /falhaDaFonte\('os lotes', base\.motivo\)/);
   assert.match(fonte, /falhaDaFonte\('as recorrências', r\.motivo\)/);
   assert.match(fonte, /'Tentar novamente'/);
@@ -149,8 +149,8 @@ test('Casa UX13/UX14: orçamento separa pago, comprometido e conhecido; telas ex
   assert.equal(linha.pago, 120); assert.equal(linha.conhecido, 200);
   const fonte = app();
   assert.match(fonte, /Economia ainda não calculável/);
-  assert.match(fonte, /Pago ou registrado/);
-  assert.match(fonte, /Total conhecido/);
+  assert.match(fonte, /'Já gasto'[\s\S]*'Ainda a pagar'/);
+  assert.match(fonte, /'Total da casa'/);
   assert.match(fonte, /Registrar\/consultar quantidade no estoque/);
   assert.match(fonte, /campo\('rec-nome', 'select'/);
   assert.match(fonte, /Cobertura: /);

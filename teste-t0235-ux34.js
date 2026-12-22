@@ -70,16 +70,16 @@ test('UX34: economia não vira R$ 0 quando não há base; explica cobertura, cri
   const econ = a.slice(a.indexOf('function economiaDaCasa'), a.indexOf('function recorrenciaDaCasa'));
   for (const texto of ['Sem base de comparação', 'Economia ainda não calculável', 'preço pago foi confirmado',
     'mesmo anúncio/medida', 'mediana de 90 dias', 'preço anunciado não conta', 'não é R$ 0 de resultado',
-    'Histórico NF', 'outro universo', 'não é somado']) assert.ok(econ.includes(texto) || a.includes(texto), texto);
+    'nota fiscal', 'são outra conta e não entram aqui']) assert.ok(econ.includes(texto) || a.includes(texto), texto);
 });
 
 test('UX34: tela de orçamento tem mês que governa os dados, exclusões por motivo, Outros detalhado e link ao Dinheiro', () => {
   const a = app();
   const orc = a.slice(a.indexOf('function orcamentoDaCasa'), a.indexOf('// "Este mês R$ 0,00'));
-  for (const texto of ["rascunhos.get('orc-mes') || baseO?.mes", 'baseO.porMes?.[selecionado]',
-    "mes.addEventListener('change'", 'Composição por fonte:', 'excluidosPorMotivo', 'sem data', 'sem valor',
-    'Lançamentos em Outros', 'nenhum lançamento é reclassificado automaticamente', "atalho('dinheiro/gastos', 'Consultar gastos no Dinheiro')",
-    'Nenhum compromisso com valor conhecido', 'não afirma banco/quitado', 'Definir ou atualizar orçamento']) assert.ok(orc.includes(texto), texto);
+  for (const texto of ["rascunhos.get('orc-ver') || baseO?.mes", "rascunhos.get('orc-mes') || (baseO?.mes && selecionado)", 'baseO.porMes?.[selecionado]',
+    "mes.addEventListener('change'", 'De onde veio: ', 'excluidosPorMotivo', 'sem data', 'sem valor',
+    'Gastos em Outros', 'Nada muda de categoria sozinho', "atalho('dinheiro/gastos', rotulo, classe)", 'Ver todos os gastos do mês',
+    "'Ainda a pagar', aPagar === 0 && foraDaConta ? 'Não disponível'", 'não garante que o banco já debitou', 'Definir orçamento']) assert.ok(orc.includes(texto), texto);
   const nf = a.slice(a.indexOf('function comprasRegistradas'), a.indexOf('// ---------- Melhorias'));
   for (const texto of ['Origem: nota fiscal', 'Pacote/quantidade:', 'Preço por medida:', 'Notas não são somadas a gastos bancários sem conciliação',
     'm.lojaOriginal && m.lojaOriginal === m.loja', 'm.lojas.join']) assert.ok(nf.includes(texto), texto);

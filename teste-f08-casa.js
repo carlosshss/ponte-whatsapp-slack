@@ -202,11 +202,12 @@ test('Casa compacta reúne itens sem oferta no fim e recolhe a composição do o
   assert.ok(grupos.children.at(-1).classList.contains('casa-sem-oferta'));
   assert.match(grupos.children.at(-1).textContent, /Sem oferta local \(1\)[\s\S]*Sal/i); // 22/12: recolhido, uma linha por item (antes: parágrafo com todos)
   assert.ok(comClasse(grupos, 'casa-oferta-grupo').every(n => n.classList.contains('casa-oferta-compacta')));
-  const orc = app.ctx.orcamentoDaCasa({ dia: { orcamento: { mes: '2026-12', total: {}, parcial: true, semValor: 2 } } });
-  const como = dobras(orc).find(x => tituloDaDobra(x) === 'Como a conta foi feita');
+  const dOrc = { dia: { orcamento: { mes: '2026-12', total: {}, parcial: true, semValor: 2 } } }, orc = app.ctx.orcamentoDaCasa(dOrc);
+  assert.equal(dobras(orc).length, 0, 'o bloco não tem dobras; o detalhe abre em janela');
+  const como = dobras(app.ctx.detalhesDoOrcamento(dOrc)).find(x => tituloDaDobra(x) === 'Como calculamos');
   assert.ok(como && !aberta(como));
   assert.match(como.textContent, /2 compras ficaram fora da conta/);
-  assert.match(texto(comClasse(orc, 'casa-valor-texto')), /Não definido/);
+  assert.match(texto(comClasse(orc, 'casa-valor-texto')), /Não disponível[\s\S]*Sem orçamento definido/);
   const css = require('node:fs').readFileSync(__dirname + '/painel-web/app.css', 'utf8');
   assert.match(css, /\.casa-linha-item \{ display: grid;[^}]+padding: 5px 6px/);
 });

@@ -200,121 +200,149 @@ function lotesDaCasa(d) {
     filtravel('lotes', 'Buscar produto ou validade', opcoes, linhas, 'grade-estoque', vazioLotes, 'Nenhum lote neste filtro.'));
 }
 
+// O orçamento em um bloco só: quanto a casa gastou no mês, a barra contra o orçamento e o que falta classificar. O resto abre em janelas.
+const CATEGORIAS_ORCAMENTO = [['alimentacao', 'Alimentação'], ['higiene', 'Higiene'], ['limpeza', 'Limpeza'], ['pet', 'Pet'], ['manutencao', 'Manutenção'], ['utilidades', 'Utilidades'], ['outros', 'Outros']];
 function orcamentoDaCasa(d) {
-  const x = d.dia || {};
-  let o = x.orcamento || null;
-  if (o && o.falhou) return secao('orcamento', 'Orçamento da casa', falhaDaFonte('o orçamento', o.motivo));
-  const baseO = o;
-  // Mês CONSULTADO ('orc-ver'): governa título, linhas, totais, fontes, listas e links. Separado do mês do formulário de limite ('orc-mes').
+  const x = leituraDoOrcamento(d);
+  atualizarJanelaViva();
+  if (x.falhou) return el('section', { class: 'din-pn-bloco din-casa', id: 'orcamento', 'aria-labelledby': 'orcamento-titulo' }, cabecaDoBloco('orcamento', 'Gastos da casa'), falhaDaFonte('o orçamento', x.motivo));
+  const { baseO, o, pago, aPagar, conhecido, semConhecido, temPrevisto, temCategoriaSemLimite, pendentesCl } = x;
+  const definir = el('button', { type: 'button', class: 'btn-secundario', 'aria-haspopup': 'dialog', onclick: () => abrirDefinirOrcamento(d) }, temPrevisto ? 'Mudar orçamento' : 'Definir orçamento');
+  const bloco = (...itens) => el('section', { class: 'din-pn-bloco din-casa', id: 'orcamento', 'aria-labelledby': 'orcamento-titulo' }, cabecaDoBloco('orcamento', 'Gastos da casa', baseO ? seletorDoMesOrcamento(x) : null), ...itens);
+  if (x.periodoSemDados) {
+    return bloco(el('div', { class: 'din-casa-corpo' }, el('p', { role: 'status' }, 'Nada registrado em ' + x.mesTitulo + '.'),
+      Object.keys(baseO.porMes || {}).length >= 12 ? el('p', { class: 'suave' }, 'Aqui ficam só os últimos 12 meses com registro; um mês mais antigo pode estar fora.') : null, definir));
+  }
+  if (!o || !o.total) return bloco(el('div', { class: 'din-casa-corpo' }, el('p', { class: 'casa-valor-texto' }, 'Não disponível'), el('p', { class: 'suave' }, 'Ainda sem leitura dos gastos da casa.'), definir));
+  // a barra compara só as categorias que têm limite: é a mesma conta do "sobra" que vem pronto
+  const usado = temPrevisto && numeroDisponivel(o.total.restante) ? Math.max(0, o.total.previsto - o.total.restante) : null, passou = temPrevisto && o.total.restante < 0;
+  return bloco(
+    el('div', { class: 'din-casa-corpo' },
+      el('p', { class: 'din-casa-valor' + (semConhecido ? ' casa-valor-texto' : '') }, semConhecido ? 'Não disponível' : reais(conhecido)),
+      semConhecido ? el('p', { class: 'suave' }, 'As compras deste mês vieram sem valor.') : aPagar > 0 ? el('p', { class: 'suave' }, reais(pago) + ' já gastos e ' + reais(aPagar) + ' ainda a pagar') : null,
+      usado === null || !(o.total.previsto > 0) ? null : el('div', { class: 'din-trilha din-trilha-grossa', 'aria-hidden': 'true' }, el('div', { class: 'din-enche' + (passou ? ' passou' : ''), style: 'width:' + Math.min(100, Math.round(usado / o.total.previsto * 100)) + '%' })),
+      el('div', { class: 'din-casa-orc' }, el('p', { class: 'suave' + (temPrevisto ? '' : ' casa-valor-texto') }, temPrevisto
+        ? [el('strong', { class: passou ? 'sai' : '' }, (passou ? 'Passou ' : 'Sobram ') + reais(Math.abs(o.total.restante))), ' do orçamento de ' + reais(o.total.previsto) + (temCategoriaSemLimite ? ', contando só as categorias com limite' : '')]
+        : 'Sem orçamento definido'), definir)),
+    pendentesCl.quantidade ? linhaItem({ nome: quantidade(pendentesCl.quantidade, 'gasto', 'gastos') + ' para classificar · ' + reais(pendentesCl.total), apoio: 'Ainda fora da conta acima',
+      acao: el('button', { type: 'button', class: 'btn-principal', 'aria-haspopup': 'dialog', onclick: () => abrirJanelaViva(d, { titulo: 'É da casa?', apoio: 'Gastos ainda fora da conta da casa', montar: classificarDaCasa }) }, 'Classificar') }) : null,
+    linhaAbre('Ver detalhes', 'Por categoria, suas escolhas e como calculamos', '', () => abrirJanelaViva(d, { titulo: 'Gastos da casa', apoio: maiuscula(x.mesTitulo), montar: detalhesDoOrcamento })));
+}
+const cabecaDoBloco = (id, titulo, lado = null) => el('div', { class: 'din-pn-cab' }, el('h3', { id: id + '-titulo', tabindex: '-1' }, titulo), lado);
+/** O mês consultado, por nome, com setas; só consulta: nada é gravado no servidor. */
+function seletorDoMesOrcamento({ baseO, selecionado }) {
+  const base = /^\d{4}-\d{2}$/.test(baseO.mes || '') ? baseO.mes : inicioDoMes().slice(0, 7);
+  const meses = [...new Set([...Array.from({ length: 14 }, (_, n) => somarMes(base, 1 - n)), ...Object.keys(baseO.porMes || {}), ...(/^\d{4}-\d{2}$/.test(selecionado) ? [selecionado] : [])])].sort().reverse();
+  const ver = campo('orc-ver', 'select', { 'aria-label': 'Mês dos gastos da casa' });
+  for (const m of meses) ver.append(el('option', { value: m }, nomeMesAno(m)));
+  ver.value = selecionado;
+  const trocar = (m) => { rascunhos.set('orc-ver', m); telaAtual = ''; desenhar(); };
+  ver.addEventListener('change', () => trocar(ver.value));
+  const seta = (sinal, nome, n) => { const m = meses[meses.indexOf(selecionado) + n]; return el('button', { type: 'button', class: 'btn-link din-seta-mes', 'aria-label': nome, 'data-foco': 'orc-seta' + n, disabled: !m, onclick: () => trocar(m) }, sinal); };
+  return el('div', { class: 'din-mes' }, seta('‹', 'Mês anterior', 1), ver, seta('›', 'Próximo mês', -1));
+}
+/** Tudo o que as telas do orçamento usam, do mês consultado ('orc-ver'), separado do mês do formulário de limite ('orc-mes'). */
+function leituraDoOrcamento(d) {
+  const baseO = (d.dia || {}).orcamento || null;
+  if (baseO && baseO.falhou) return { falhou: true, motivo: baseO.motivo };
   const selecionado = rascunhos.get('orc-ver') || baseO?.mes || '';
   const doMes = baseO && baseO.porMes?.[selecionado];
   const mesBase = !!(baseO && selecionado === baseO.mes);
-  // Mês sem entrada (e que não é o mês base): nunca cai em outro mês; a tela mostra "período sem dados".
+  // Mês sem entrada (e que não é o mês base): nunca cai em outro mês; a tela diz que não há nada registrado.
   const periodoSemDados = !!(baseO && selecionado && ((doMes && doMes.semDados === true) || (!doMes && !mesBase)));
-  o = !baseO ? baseO : doMes
+  const o = !baseO ? null : doMes
     ? { ...doMes, porMes: baseO.porMes, previstosPorMes: baseO.previstosPorMes, fonte: baseO.fonte, atualizadoEm: baseO.atualizadoEm }
     : mesBase ? baseO : null;
-  const ver = campoCasa('orc-ver', { type: 'month', 'aria-label': 'Mês consultado' });
-  ver.value = selecionado;
-  ver.addEventListener('change', () => { rascunhos.set('orc-ver', ver.value); desenhar(); }); // só consulta: nada é gravado no servidor
-  const seletorMes = baseO ? el('div', { class: 'botoes' }, el('label', {}, 'Mês consultado', ver)) : null;
-  const mes = campoCasa('orc-mes', { type: 'month' });
-  const cat = campo('orc-cat', 'select', {});
-  for (const [k, n] of [['alimentacao', 'Alimentação'], ['higiene', 'Higiene'], ['limpeza', 'Limpeza'], ['pet', 'Pet'], ['manutencao', 'Manutenção'], ['utilidades', 'Utilidades'], ['outros', 'Outros']]) cat.append(el('option', { value: k }, n));
-  // Mês do formulário de limite: o que a pessoa digitou; sem digitar, começa no mês consultado (sem ficar amarrado a ele).
-  mes.value = rascunhos.get('orc-mes') || baseO?.mes && selecionado || '';
-  mes.addEventListener('change', () => { rascunhos.set('orc-mes', mes.value); });
-  cat.value = rascunhos.get('orc-cat') || 'alimentacao';
-  const valor = campoCasa('orc-valor', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal' });
-  const form = formularioCasa('orc-def', 'Definir ou atualizar orçamento', () => (valor.value ? { acao: 'orcamentoDefinir', mes: mes.value, categoria: cat.value, valor: Number(valor.value) } : null),
-    ['Mês', mes], ['Categoria', cat], ['Valor previsto (R$) — exemplo: 300,00', valor]);
-  // Sem valor previsto não existe "restante": mostra só o que já foi pago/registrado, sem saldo negativo.
-  const linhas = ((o && o.linhas) || []).map((l) => {
-    const definido = l.definido === true || (l.definido === undefined && l.previsto > 0);
-    const semPrevisto = !definido;
-    const pago = l.realizado || 0, aPagar = l.comprometido || 0, conhecido = Math.round((pago + aPagar) * 100) / 100;
-    return {
-      termo: l.categoria, tipo: semPrevisto ? 'sem' : l.restante < 0 ? 'estourou' : 'ok',
-      no: el('article', { class: 'item' }, el('strong', {}, String(l.categoria).replace(/^./, (c) => c.toUpperCase())),
-        el('p', { class: 'suave' }, semPrevisto
-          ? 'Sem orçamento definido · pago/registrado ' + reais(pago) + (aPagar > 0 ? ' · a pagar ' + reais(aPagar) : '') + ' · total conhecido ' + reais(conhecido)
-          : (l.definido === true && !(l.previsto > 0) ? 'Orçamento definido: ' + reais(0) : 'Previsto ' + reais(l.previsto)) + ' · pago/registrado ' + reais(pago) + (aPagar > 0 ? ' · a pagar ' + reais(aPagar) : '') + ' · total conhecido ' + reais(conhecido) + ' · sobra ' + reais(l.restante)),
-        semPrevisto ? null : l.restante < 0 ? etiqueta('Acima do previsto', 'atencao') : null),
-    };
-  });
   const mesDoTitulo = periodoSemDados ? selecionado : o?.mes;
-  const mesTitulo = mesDoTitulo && /^\d{4}-\d{2}$/.test(mesDoTitulo) ? nomeMes(mesDoTitulo) + ' de ' + mesDoTitulo.slice(0, 4) : (mesDoTitulo || '');
-  const temPrevisto = !!(o && o.total && ((o.linhas || []).some((l) => l.definido === true) || o.total.previsto > 0));
-  const temCategoriaSemLimite = (o?.linhas || []).some((l) => !l.definido && Number(l.conhecido || 0) !== 0);
-  const pago = Number(o?.total?.realizado || 0), aPagar = Number(o?.total?.comprometido || 0);
-  const conhecido = Math.round((pago + aPagar) * 100) / 100;
-  const conferir = o ? (o.aConferir || 0) + ((o.divergencias || []).length) : 0;
-  const duplicados = Number(o?.duplicadosIgnorados || 0);
-  const excluidos = o?.excluidosPorMotivo || {};
-  const rotuloExcl = { sem_data: 'sem data', sem_valor: 'sem valor', outra_area: 'outra área', fora_escopo: 'fora do escopo doméstico', sem_escopo_domestico: 'a classificar (sem escopo doméstico comprovado)', pedido_sem_data_ou_valor: 'pedido sem data ou valor' };
-  const exclTexto = Object.entries(excluidos).filter(([, n]) => n).map(([k, n]) => n + ' ' + (rotuloExcl[k] || k)).join(' · ');
-  const outDet = o?.detalheOutros || [];
-  const outSoma = outDet.reduce((soma, g) => soma + Number(g.valor || 0), 0);
-  const pendentesCl = o?.aClassificar || { quantidade: 0, total: 0, itens: [] };
-  const porRegra = o?.classificadosPorRegra || [], regras = o?.regrasDoDono || [];
-  const fontesTxt = Object.entries(o?.porFonte || {}).filter(([, v]) => v.n).map(([k, v]) => ({ manual: 'anotado à mão', banco: 'banco', nota: 'nota fiscal', pedido: 'pedido' }[k] || k) + ': ' + v.n + ' (' + reais(v.total) + ')').join(' · ');
-  const semConhecido = conhecido === 0 && (o?.semValor || o?.excluidosSemDataOuValor);
-  const comMes = (a) => { a.addEventListener('click', () => { rascunhos.set('gastos-mes', selecionado); rascunhos.delete('gastos-pagina'); }); return a; }; // a lista de gastos filtra pelo mês consultado
-  if (periodoSemDados) {
-    const guardados = Object.keys(baseO.porMes || {}).length;
-    return secao('orcamento', 'Orçamento da casa' + (mesTitulo ? ' · ' + mesTitulo : ''),
-      fonteLeitura(baseO.fonte, baseO.atualizadoEm), seletorMes,
-      el('p', { role: 'status' }, 'Período sem dados: nenhum gasto, pedido ou orçamento registrado em ' + mesTitulo + '.'),
-      guardados >= 12 ? el('p', { class: 'suave' }, 'Os meses guardados aqui são os que têm dados, dentro dos últimos 12 meses com registro; um mês mais antigo pode estar fora.') : null,
-      dobra('orc-novo', 'Definir ou atualizar orçamento do mês', form));
-  }
-  return secao('orcamento', 'Orçamento da casa' + (mesTitulo ? ' · ' + mesTitulo : ''),
-    fonteLeitura(o && o.fonte, o && o.atualizadoEm), seletorMes,
-    o?.parcial || duplicados || conferir || fontesTxt ? dobra('orc-composicao', 'Como a conta foi feita',
-      o?.parcial || duplicados || conferir ? el('p', { role: 'status' }, [
-        o?.excluidosSemDataOuValor || o?.semValor ? quantidade(o.excluidosSemDataOuValor || o.semValor, 'compra ficou', 'compras ficaram') + ' fora da conta porque veio sem valor ou sem data (excluída, não zero)' + (exclTexto ? ' — ' + exclTexto : '') : '',
-        duplicados ? quantidade(duplicados, 'lançamento repetido foi ignorado', 'lançamentos repetidos foram ignorados') + ' para não contar duas vezes' : '',
-        conferir ? quantidade(conferir, 'compra parece', 'compras parecem') + ' repetida, sem identificador ou com valor diferente: vale conferir' : ''].filter(Boolean).join('. ') + '.') : null,
-      fontesTxt ? el('p', { class: 'suave' }, 'Composição por fonte: ' + fontesTxt + '.') : null) : null,
-    o && o.total ? el('div', { class: 'resumo-areas' },
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Previsto'), el('strong', { class: 'indicador-valor' + (!temPrevisto ? ' casa-valor-texto' : '') }, temPrevisto ? reais(o.total.previsto) : 'Não definido'), el('span', { class: 'suave' }, temPrevisto ? 'no mês' : 'Sem orçamento definido')),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Gasto doméstico identificado'), el('strong', { class: 'indicador-valor' + (semConhecido ? ' casa-valor-texto' : '') }, semConhecido ? 'Nenhum valor conhecido' : reais(pago)), el('span', { class: 'suave' }, 'Pago ou registrado · gastos, notas e pedidos comprovados; não afirma banco/quitado')),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Compromissos comprovados'), el('strong', { class: 'indicador-valor' + (aPagar === 0 && (o?.semValor || o?.excluidosSemDataOuValor) ? ' casa-valor-texto' : '') }, aPagar === 0 && (o?.semValor || o?.excluidosSemDataOuValor) ? 'Nenhum compromisso com valor conhecido' : reais(aPagar)), el('span', { class: 'suave' }, 'A pagar (comprometido) · pedidos com etapa comprovada')),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'A classificar (fora do total)'), el('strong', { class: 'indicador-valor' }, reais(pendentesCl.total || 0)), el('span', { class: 'suave' }, quantidade(pendentesCl.quantidade || 0, 'lançamento sem escopo doméstico comprovado', 'lançamentos sem escopo doméstico comprovado'))),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Total conhecido da Casa'), el('strong', { class: 'indicador-valor' + (semConhecido ? ' casa-valor-texto' : '') }, semConhecido ? 'Nenhum compromisso com valor conhecido' : reais(conhecido)), el('span', { class: 'suave' }, 'Total conhecido · pago mais comprometido')),
-      temPrevisto ? el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, temCategoriaSemLimite ? 'Sobra nas categorias com limite' : 'Sobra'), el('strong', { class: 'indicador-valor' }, reais(o.total.restante)), el('span', { class: 'suave' }, temCategoriaSemLimite ? 'Não inclui categorias sem orçamento definido' : 'depois dos gastos e do que falta pagar')) : null) : null,
-    el('div', { class: 'botoes' }, comMes(atalho('dinheiro/gastos', 'Consultar gastos no Dinheiro'))),
-    pendentesCl.quantidade ? dobra('orc-a-classificar', 'A classificar (fora do total) (' + pendentesCl.quantidade + ' · ' + reais(pendentesCl.total) + ')',
-      el('p', { class: 'suave' }, 'Estes lançamentos não têm área casa, NF vinculada nem categoria doméstica aprovada; ficam fora do total da Casa até você responder. Toque em "É da casa" ou "Não é": a resposta vale para os próximos lançamentos do mesmo estabelecimento (parcelas e outras datas), sem mexer no que você já classificou à mão.'),
-      lista((pendentesCl.itens || []).slice(0, 80).map((g) => el('article', { class: 'item' },
-        el('div', { class: 'linha' }, el('strong', {}, g.estab || 'Sem estabelecimento'), el('span', { class: 'valor' }, reais(g.valor))),
-        el('p', { class: 'suave' }, [diaMes(g.dia), g.fonte, 'categoria bancária: ' + (g.cat || 'outros'), 'classificação doméstica: pendente'].filter(Boolean).join(' · ')),
-        g.marcadoPorVoce ? el('p', { class: 'suave' }, 'Você escolheu a categoria deste lançamento à mão; a regra do estabelecimento não o muda.') : null,
-        g.chave && !g.marcadoPorVoce ? el('div', { class: 'botoes' }, [
-          botao('É da casa', { acao: 'orcamentoClassificar', id: g.id, chave: g.chave, casa: true }, { rotuloLongo: (g.estab || 'Lançamento') + ' é da casa' }),
-          botao('Não é', { acao: 'orcamentoClassificar', id: g.id, chave: g.chave, casa: false }, { rotuloLongo: (g.estab || 'Lançamento') + ' não é da casa' })]) : null,
-        g.id != null ? atalho('dinheiro/gastos/' + g.id, 'Abrir lançamento') : null))),
-      el('div', { class: 'botoes' }, comMes(atalho('dinheiro/gastos', 'Consultar todos os gastos')))) : null,
+  const pago = Number(o?.total?.realizado || 0), aPagar = Number(o?.total?.comprometido || 0), conhecido = Math.round((pago + aPagar) * 100) / 100;
+  return { baseO, o, selecionado, periodoSemDados, pago, aPagar, conhecido,
+    mesTitulo: mesDoTitulo && /^\d{4}-\d{2}$/.test(mesDoTitulo) ? nomeMes(mesDoTitulo) + ' de ' + mesDoTitulo.slice(0, 4) : (mesDoTitulo || ''),
+    temPrevisto: !!(o && o.total && ((o.linhas || []).some((l) => l.definido === true) || o.total.previsto > 0)),
+    temCategoriaSemLimite: (o?.linhas || []).some((l) => !l.definido && Number(l.conhecido || 0) !== 0),
+    semConhecido: conhecido === 0 && !!(o?.semValor || o?.excluidosSemDataOuValor),
+    pendentesCl: o?.aClassificar || { quantidade: 0, total: 0, itens: [] } };
+}
+/** Janela "Definir orçamento": um limite por categoria e mês. */
+function formDoOrcamento(d) {
+  const { baseO, selecionado } = leituraDoOrcamento(d), inicial = rascunhos.get('orc-mes') || (baseO?.mes && selecionado) || '';
+  const base = /^\d{4}-\d{2}$/.test(baseO?.mes || '') ? baseO.mes : inicioDoMes().slice(0, 7);
+  // Mês do limite: o que a pessoa escolheu; sem escolher, começa no mês consultado (sem ficar amarrado a ele).
+  const mes = campo('orc-mes', 'select', {});
+  for (const m of [...new Set([...Array.from({ length: 24 }, (_, n) => somarMes(base, n - 11)), ...(/^\d{4}-\d{2}$/.test(inicial) ? [inicial] : [])])].sort()) mes.append(el('option', { value: m }, nomeMesAno(m)));
+  mes.value = inicial || base;
+  mes.addEventListener('change', () => { rascunhos.set('orc-mes', mes.value); });
+  const cat = campo('orc-cat', 'select', {});
+  for (const [k, n] of CATEGORIAS_ORCAMENTO) cat.append(el('option', { value: k }, n));
+  cat.value = rascunhos.get('orc-cat') || 'alimentacao';
+  const valor = campoCasa('orc-valor', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal', placeholder: '300,00' });
+  return formularioCasa('orc-def', 'Salvar orçamento', () => (valor.value ? { acao: 'orcamentoDefinir', mes: mes.value, categoria: cat.value, valor: Number(valor.value) } : null),
+    ['Mês', mes], ['Categoria', cat], ['Limite (R$)', valor]);
+}
+const abrirDefinirOrcamento = (d) => abrirJanelaViva(d, { titulo: 'Definir orçamento', apoio: 'Quanto a casa pode gastar por mês em cada categoria', montar: formDoOrcamento });
+/** A lista de gastos abre no mês consultado. */
+const gastosDoMesConsultado = (rotulo, classe) => { const a = atalho('dinheiro/gastos', rotulo, classe); a.addEventListener('click', () => { rascunhos.set('gastos-mes', leituraDoOrcamento(D || {}).selecionado || mesCorrenteGastos()); rascunhos.delete('gastos-pagina'); }); return a; };
+/** Janela "É da casa?": um toque por gasto. */
+function classificarDaCasa(d) {
+  const { pendentesCl } = leituraDoOrcamento(d);
+  if (!pendentesCl || !pendentesCl.quantidade) return vazio('Tudo classificado neste mês.');
+  return el('div', {}, el('p', { class: 'suave' }, 'Sua resposta vale também para as próximas compras no mesmo lugar. O que você já marcou à mão não muda.'),
+    (pendentesCl.itens || []).slice(0, 80).map((g) => el('article', { class: 'din-escolha' },
+      el('div', { class: 'linha' }, el('strong', {}, g.estab || 'Sem estabelecimento'), el('span', { class: 'valor' }, reais(g.valor))),
+      el('p', { class: 'suave' }, [diaMes(g.dia), g.fonte, g.cat && g.cat !== 'outros' ? 'no banco: ' + g.cat : ''].filter(Boolean).join(' · ')),
+      g.marcadoPorVoce ? el('p', { class: 'suave' }, 'Você escolheu a categoria deste gasto à mão; por isso não pergunto.') : null,
+      el('div', { class: 'botoes' }, g.chave && !g.marcadoPorVoce ? [
+        botao('É da casa', { acao: 'orcamentoClassificar', id: g.id, chave: g.chave, casa: true }, { classe: 'btn-secundario', rotuloLongo: (g.estab || 'Lançamento') + ' é da casa' }),
+        botao('Não é', { acao: 'orcamentoClassificar', id: g.id, chave: g.chave, casa: false }, { classe: 'btn-secundario', rotuloLongo: (g.estab || 'Lançamento') + ' não é da casa' })] : null,
+      g.id != null ? atalho('dinheiro/gastos/' + g.id, 'Abrir', 'btn-link') : null))),
+    pendentesCl.quantidade > 80 ? el('p', { class: 'suave' }, 'Mostrando 80 de ' + pendentesCl.quantidade + '.') : null, gastosDoMesConsultado('Ver todos os gastos do mês', 'btn-link'));
+}
+/** Janela "Gastos da casa": categorias, o que você já respondeu, os gastos em Outros e como a conta foi feita. */
+function detalhesDoOrcamento(d) {
+  const { o, pago, aPagar, conhecido, semConhecido, temPrevisto, pendentesCl } = leituraDoOrcamento(d);
+  if (!o) return vazio('Nada registrado neste mês.');
+  const linhas = (o.linhas || []).map((l) => {
+    const definido = l.definido === true || (l.definido === undefined && l.previsto > 0), aberto = l.comprometido || 0, total = Math.round(((l.realizado || 0) + aberto) * 100) / 100;
+    return { termo: l.categoria, tipo: !definido ? 'sem' : l.restante < 0 ? 'estourou' : 'ok',
+      no: linhaItem({ nome: (CATEGORIAS_ORCAMENTO.find(([k]) => k === l.categoria) || [0, maiuscula(l.categoria)])[1], valor: reais(total),
+        apoio: (!definido ? 'Sem limite definido' : 'Limite ' + reais(l.previsto || 0) + (l.restante < 0 ? ' · passou ' : ' · sobram ') + reais(Math.abs(l.restante))) + (aberto > 0 ? ' · ' + reais(aberto) + ' ainda a pagar' : ''),
+        selo: definido && l.restante < 0 ? selo('passou', 'ruim') : null }) };
+  });
+  const porRegra = o.classificadosPorRegra || [], regras = o.regrasDoDono || [], outDet = o.detalheOutros || [];
+  const conferir = (o.aConferir || 0) + ((o.divergencias || []).length), duplicados = Number(o.duplicadosIgnorados || 0), foraDaConta = o.excluidosSemDataOuValor || o.semValor || 0;
+  const rotuloExcl = { sem_data: 'sem data', sem_valor: 'sem valor', outra_area: 'outra área', fora_escopo: 'não é da casa', sem_escopo_domestico: 'para classificar', pedido_sem_data_ou_valor: 'pedido sem data ou valor' };
+  const exclTexto = Object.entries(o.excluidosPorMotivo || {}).filter(([, n]) => n).map(([k, n]) => n + ' ' + (rotuloExcl[k] || k)).join(', ');
+  const fontesTxt = Object.entries(o.porFonte || {}).filter(([, v]) => v.n).map(([k, v]) => ({ manual: 'anotado à mão', banco: 'banco', nota: 'nota fiscal', pedido: 'pedido' }[k] || k) + ' ' + reais(v.total) + ' (' + v.n + ')').join(' · ');
+  const ln = (nome, v) => el('div', { class: 'linha gasto' }, el('span', {}, nome), el('span', { class: 'valor' }, v));
+  return el('div', { class: 'din-tela' },
+    el('h3', {}, 'Por categoria'),
+    filtravel('orcamento', 'Buscar categoria', [['', 'Todas'], ['ok', 'Dentro do limite'], ['estourou', 'Passou do limite'], ['sem', 'Sem limite']], linhas, 'din-movs', 'Nenhum gasto por categoria neste mês.', 'Nenhuma categoria neste filtro.'),
+    el('h3', {}, 'A conta'),
+    ln('Já gasto', semConhecido ? 'Não disponível' : reais(pago)), ln('Ainda a pagar', aPagar === 0 && foraDaConta ? 'Não disponível' : reais(aPagar)), ln('Total da casa', semConhecido ? 'Não disponível' : reais(conhecido)),
+    temPrevisto ? ln('Orçamento', reais(o.total.previsto)) : null, ln('Para classificar (fora do total)', reais(pendentesCl.total || 0)),
+    dobra('orc-composicao', 'Como calculamos',
+      el('p', { class: 'suave' }, 'Já gasto soma gastos anotados, notas e pedidos confirmados; não garante que o banco já debitou. Ainda a pagar são pedidos feitos e não pagos.'),
+      foraDaConta || duplicados || conferir ? el('p', { role: 'status' }, [
+        foraDaConta ? quantidade(foraDaConta, 'compra ficou', 'compras ficaram') + ' fora da conta por vir sem valor ou sem data (excluída, não zero)' + (exclTexto ? ' (' + exclTexto + ')' : '') : '',
+        duplicados ? quantidade(duplicados, 'lançamento repetido não contou', 'lançamentos repetidos não contaram') + ' duas vezes' : '',
+        conferir ? quantidade(conferir, 'compra parece repetida, está', 'compras parecem repetidas, estão') + ' sem identificador ou com valor diferente: vale conferir' : ''].filter(Boolean).join('. ') + '.') : null,
+      fontesTxt ? el('p', { class: 'suave' }, 'De onde veio: ' + fontesTxt + '.') : null, fonteLeitura(o.fonte, o.atualizadoEm)),
     porRegra.length || regras.length ? dobra('orc-classificados', 'Classificados por você (' + porRegra.length + ')',
-      el('p', { class: 'suave' }, 'Cada regra vale para o estabelecimento todo (nomes que só diferem por números ou parcela viram um só). "Desfazer" tira a regra e todos os lançamentos dele voltam a "a classificar". Gasto que você marcou à mão não entra na regra.'),
-      lista(regras.map((r) => {
+      el('p', { class: 'suave' }, 'Cada escolha vale para o lugar todo. "Desfazer" faz os gastos dele voltarem para classificar. O que você marcou à mão não muda.'),
+      regras.map((r) => {
         const doMesR = porRegra.filter((g) => g.chave === r.chave), nomes = r.nomes || [];
-        return el('article', { class: 'item' },
-          el('div', { class: 'linha' }, el('strong', {}, String(r.chave).replace(/^./, (c) => c.toUpperCase())), etiqueta(r.casa ? 'É da casa' : 'Não é da casa', r.casa ? 'ok' : 'neutro')),
-          el('p', { class: 'suave' }, [nomes.length ? quantidade(nomes.length, 'nome', 'nomes') + ': ' + nomes.join(', ') : 'nenhum lançamento ainda',
-            doMesR.length ? 'neste mês: ' + quantidade(doMesR.length, 'lançamento', 'lançamentos') + ' · ' + reais(doMesR.reduce((s2, g) => s2 + Number(g.valor || 0), 0)) : null].filter(Boolean).join(' · ')),
-          el('div', { class: 'botoes' }, [botao('Desfazer', { acao: 'orcamentoClassificar', chave: r.chave, casa: null }, { rotuloLongo: 'Desfazer a classificação de ' + r.chave })]));
-      }))) : null,
-    dobra('orc-novo', 'Definir ou atualizar orçamento do mês', form),
-    outDet.length ? dobra('orc-outros', 'Lançamentos em Outros (' + outDet.length + ' · ' + reais(outSoma) + ')',
-      el('p', { class: 'suave' }, 'Cada linha que compõe Outros, com fonte, loja e data; distingue categoria bancária e classificação doméstica; nenhum lançamento é reclassificado automaticamente.'),
-      filtravel('orc-outros', 'Buscar em Outros', [['', 'Todas'], ['nota', 'Nota fiscal'], ['banco', 'Banco'], ['manual', 'Manual'], ['pedido', 'Pedido']],
+        return el('article', { class: 'din-escolha' },
+          el('div', { class: 'linha' }, el('strong', {}, maiuscula(r.chave)), selo(r.casa ? 'É da casa' : 'Não é da casa', r.casa ? 'ok' : 'neutro')),
+          el('p', { class: 'suave' }, [nomes.length ? quantidade(nomes.length, 'nome', 'nomes') + ': ' + nomes.join(', ') : 'nenhum gasto ainda',
+            doMesR.length ? 'neste mês: ' + quantidade(doMesR.length, 'gasto', 'gastos') + ' · ' + reais(doMesR.reduce((s2, g) => s2 + Number(g.valor || 0), 0)) : null].filter(Boolean).join(' · ')),
+          el('div', { class: 'botoes' }, botao('Desfazer', { acao: 'orcamentoClassificar', chave: r.chave, casa: null }, { classe: 'btn-secundario', rotuloLongo: 'Desfazer a classificação de ' + r.chave })));
+      })) : null,
+    outDet.length ? dobra('orc-outros', 'Gastos em Outros (' + outDet.length + ' · ' + reais(outDet.reduce((soma, g) => soma + Number(g.valor || 0), 0)) + ')',
+      el('p', { class: 'suave' }, 'Tudo o que forma a categoria Outros. Nada muda de categoria sozinho.'),
+      filtravel('orc-outros', 'Buscar em Outros', [['', 'Todas as origens'], ['nota', 'Nota fiscal'], ['banco', 'Banco'], ['manual', 'Anotado à mão'], ['pedido', 'Pedido']],
         outDet.map((g) => ({ termo: [g.estab, g.fonte, g.cat, g.categoriaBancaria].filter(Boolean).join(' '), tipo: g.origem || 'manual',
-          no: el('article', { class: 'item' },
-            el('div', { class: 'linha' }, el('strong', {}, g.estab || 'Sem estabelecimento'), el('span', { class: 'valor' }, reais(g.valor))),
-            el('p', { class: 'suave' }, [diaMes(g.dia), g.fonte, 'categoria bancária: ' + (g.categoriaBancaria || g.cat || 'outros'), 'classificação doméstica: ' + (g.categoriaDomestica || g.cat || 'outros')].filter(Boolean).join(' · ')),
-            g.origem !== 'pedido' && g.id != null ? atalho('dinheiro/gastos/' + g.id, 'Abrir lançamento') : g.origem === 'pedido' ? el('span', { class: 'suave' }, 'pedido') : null) })), 'lista', 'Nenhum lançamento em Outros.', 'Nenhum lançamento corresponde ao filtro.')) : null,
-    filtravel('orcamento', 'Buscar categoria', [['', 'Todas'], ['ok', 'Dentro do previsto'], ['estourou', 'Acima do previsto'], ['sem', 'Sem orçamento']], linhas, 'lista', 'Nenhum orçamento definido para este mês.', 'Nenhuma categoria neste filtro.'));
+          no: linhaItem({ nome: g.estab || 'Sem estabelecimento', valor: reais(g.valor), href: g.origem !== 'pedido' && g.id != null ? 'dinheiro/gastos/' + g.id : '',
+            apoio: [diaMes(g.dia), g.origem === 'pedido' ? 'pedido' : g.fonte, 'no banco: ' + (g.categoriaBancaria || g.cat || 'outros'), 'na casa: ' + (g.categoriaDomestica || g.cat || 'outros')].filter(Boolean).join(' · ') }) })), 'din-movs', 'Nenhum gasto em Outros.', 'Nenhum gasto com este filtro.')) : null,
+    gastosDoMesConsultado('Ver todos os gastos do mês', 'btn-secundario'));
 }
 // "Este mês R$ 0,00 · 0 compras" com compras no Histórico confundia: diz quantas foram e por que não há economia.
 function textoDaEconomia(e) {
@@ -325,23 +353,24 @@ function textoDaEconomia(e) {
   return quantas + '. Economia calculada só para compras com preço pago confirmado e base anterior do mesmo anúncio/medida (mediana de 90 dias).';
 }
 
+/** Economia das compras: o número do mês e quantas compras puderam ser comparadas; o critério e os itens abrem na janela. */
 function economiaDaCasa(d) {
   const x = d.dia || {}, e = x.economia || { eventos: [], total: 0, quantidade: 0, comprasMes: 0 };
-  const temBase = (e.quantidade || 0) > 0;
-  const linhas = (e.eventos || []).map((ev) => ({
-    termo: String(ev.item || ''), tipo: 'evento',
-    no: el('article', { class: 'item' }, el('strong', {}, ev.item || 'Item'),
-      el('p', { class: 'suave' }, 'Economia de ' + reais((ev.economia || 0) / 100) + ' — pagou ' + reais((ev.preco || 0) / 100) + ' em vez de ' + reais((ev.usual || 0) / 100) + (ev.loja ? ' · ' + ev.loja : ''))),
-  }));
-  return secao('economia', 'Economia das compras',
-    fonteLeitura('histórico de preços do mesmo anúncio (mediana de 90 dias)', x.lidoEm),
-    el('div', { class: 'resumo-areas' },
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Este mês'), el('strong', { class: 'indicador-valor' }, temBase ? reais((e.total || 0) / 100) : 'Economia ainda não calculável'), el('span', { class: 'suave' }, quantidade(e.comprasMes ?? e.quantidade ?? 0, 'compra', 'compras'))),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Cobertura'), el('strong', { class: 'indicador-valor' }, (e.quantidade || 0) + ' de ' + (e.comprasMes || 0)), el('span', { class: 'suave' }, temBase ? 'compras com base anterior para comparar' : 'compras com base anterior para comparar'))),
-    temBase ? null : etiqueta('Sem base de comparação', 'neutro'),
-    el('p', { class: 'suave' }, textoDaEconomia(e)),
-    el('p', { class: 'suave' }, 'Critério: compra cujo preço pago foi confirmado, no período deste mês, comparada à mediana de 90 dias do mesmo anúncio/medida; frete/condição só quando registrados. O Histórico NF (itens de nota, ' + ((d.maisCompra || []).length) + ' produto(s) nos últimos 90 dias) é outro universo e não é somado a estas compras.'),
-    filtravel('economia', 'Buscar item economizado', [['', 'Todos']], linhas, 'lista', 'Nenhum evento de economia registrado.', 'Nenhum resultado.'));
+  const temBase = (e.quantidade || 0) > 0, compras = e.comprasMes ?? e.quantidade ?? 0;
+  return el('section', { class: 'din-pn-bloco din-casa', id: 'economia', 'aria-labelledby': 'economia-titulo' }, cabecaDoBloco('economia', 'Economia das compras', el('span', { class: 'suave' }, 'este mês')),
+    el('div', { class: 'din-casa-corpo' }, el('p', { class: 'din-casa-valor' + (temBase ? '' : ' casa-valor-texto') }, temBase ? reais((e.total || 0) / 100) : x.economia ? 'Economia ainda não calculável' : 'Não disponível'),
+      el('p', { class: 'suave' }, !compras ? 'Nenhuma compra registrada este mês' : temBase ? 'Em ' + e.quantidade + ' de ' + quantidade(compras, 'compra', 'compras') + ', contra o preço de costume' : quantidade(compras, 'compra', 'compras') + ' sem preço anterior para comparar')),
+    linhaAbre('Ver detalhes', 'Onde economizou e como calculamos', '', () => abrirJanelaViva(d, { titulo: 'Economia das compras', valor: temBase ? reais((e.total || 0) / 100) : '', montar: detalhesDaEconomia })));
+}
+function detalhesDaEconomia(d) {
+  const x = d.dia || {}, e = x.economia || { eventos: [], total: 0, quantidade: 0, comprasMes: 0 };
+  const linhas = (e.eventos || []).map((ev) => ({ termo: String(ev.item || ''), tipo: 'evento',
+    no: linhaItem({ nome: ev.item || 'Item', apoio: 'Pagou ' + reais((ev.preco || 0) / 100) + ' em vez de ' + reais((ev.usual || 0) / 100) + (ev.loja ? ' · ' + ev.loja : ''), valor: reais((ev.economia || 0) / 100) }) }));
+  return el('div', { class: 'din-tela' }, filtravel('economia', 'Buscar item', [['', 'Todos']], linhas, 'din-movs', 'Nenhuma economia registrada este mês.', 'Nenhum resultado.'),
+    (e.quantidade || 0) > 0 ? null : selo('Sem base de comparação', 'neutro'),
+    el('h3', {}, 'Como calculamos'), el('p', { class: 'suave' }, textoDaEconomia(e)),
+    el('p', { class: 'suave' }, 'Entram só compras deste mês cujo preço pago foi confirmado, contra o preço do meio dos últimos 90 dias no mesmo anúncio e medida; frete só quando registrado. Os itens de nota fiscal (' + quantidade((d.maisCompra || []).length, 'produto', 'produtos') + ' em 90 dias) são outra conta e não entram aqui.'),
+    fonteLeitura('histórico de preços', x.lidoEm));
 }
 
 function recorrenciaDaCasa(d) {

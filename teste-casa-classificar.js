@@ -93,13 +93,13 @@ test('f05 a) lançamento sem regra aparece a classificar com os 2 botões no pai
   assert.equal(o.aClassificar.total, 62.45);
   assert.ok(o.aClassificar.itens.every((i) => typeof i.chave === 'string' && i.chave), 'cada item traz a chave do estabelecimento');
   // painel (app.js real): 2 botões por item, texto novo
-  const tela = carregarApp(), x = tela.orcamentoDaCasa(m.dados());
+  const tela = carregarApp(), x = [tela.orcamentoDaCasa(m.dados()), tela.ctx.classificarDaCasa(m.dados())];
   const botoes = todos(x, (n) => n.tagName === 'BUTTON');
   assert.equal(botoes.filter((b) => b.textContent === 'É da casa').length, 2);
   assert.equal(botoes.filter((b) => b.textContent === 'Não é').length, 2);
   const tx = texto(x);
   assert.ok(!tx.includes('não são reclassificados automaticamente'));
-  assert.match(tx, /próximos lançamentos do mesmo estabelecimento/);
+  assert.match(tx, /2 gastos para classificar · R\$\s*62,45[\s\S]*próximas compras no mesmo lugar/);
   // WhatsApp: uma pergunta com os 2 botões, pelo mesmo mecanismo das enquetes
   const envios = [];
   const r = await O.perguntarClassificar({ estado: m.estado, perguntar: async (titulo, opcoes) => { envios.push({ titulo, opcoes }); return true; }, salvarEstado: m.salvarEstado, agora: () => AGORA });
@@ -279,15 +279,15 @@ test('f05 j) a dobra "Classificados por você" mostra cada regra com os nomes ju
   estado.extras.gastos.push(banco(16, '2026-12-13', 30, 'MERCADO X 123'), banco(17, '2026-12-14', 12.5, 'Mercado X 456'));
   const m = montar(t, estado);
   const tela = carregarApp();
-  assert.ok(!texto(tela.orcamentoDaCasa(m.dados())).includes('Classificados por você'), 'sem regra, sem dobra');
+  assert.ok(!texto(tela.ctx.detalhesDoOrcamento(m.dados())).includes('Classificados por você'), 'sem regra, sem dobra');
   m.painel.acao({ acao: 'orcamentoClassificar', id: 16, casa: true });
   m.painel.acao({ acao: 'orcamentoClassificar', id: 3, casa: false });
-  const x = tela.orcamentoDaCasa(m.dados());
+  const x = tela.ctx.detalhesDoOrcamento(m.dados());
   const tx = texto(x);
   assert.match(tx, /Classificados por você \(3\)/);
   assert.match(tx, /2 nomes: MERCADO X 123, Mercado X 456/);
   assert.match(tx, /1 nome: Padaria Sol 01\/03/);
-  assert.match(tx, /todos os lançamentos dele voltam a "a classificar"/);
+  assert.match(tx, /faz os gastos dele voltarem para classificar/);
   const desfazer = todos(x, (n) => n.tagName === 'BUTTON' && n.textContent === 'Desfazer');
   assert.equal(desfazer.length, 2, 'um Desfazer por regra');
 });
@@ -297,8 +297,8 @@ test('f05 k) item marcado à mão em "a classificar": sem botões que não faria
   const m = montar(t, estado);
   const o = painelMes(m.estado);
   assert.deepEqual(o.aClassificar.itens.map((i) => [i.id, i.marcadoPorVoce]), [[20, true]]);
-  const x = carregarApp().orcamentoDaCasa(m.dados());
-  assert.match(texto(x), /Você escolheu a categoria deste lançamento à mão/);
+  const x = carregarApp().ctx.classificarDaCasa(m.dados());
+  assert.match(texto(x), /Você escolheu a categoria deste gasto à mão/);
   assert.equal(todos(x, (n) => n.tagName === 'BUTTON' && (n.textContent === 'É da casa' || n.textContent === 'Não é')).length, 0);
   const envios = [];
   const r = await O.perguntarClassificar({ estado: m.estado, perguntar: async (titulo) => { envios.push(titulo); return true; }, salvarEstado: m.salvarEstado, agora: () => AGORA });
