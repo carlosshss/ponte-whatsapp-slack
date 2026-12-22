@@ -146,7 +146,9 @@ function criarFotosEncarte({ arquivo = null, lerImagem = null, agora = Date.now,
     lojas.forEach(podarPaginas);
     gravar();
   }
+  /** Ao ligar: `entregueEm(digest)` diz quando as ofertas da página saíram. O que já saiu não é entregue de novo. */
+  const confirmarEntregues = (entregueEm) => confirmar(dados.fotos.filter((f) => f.itens && f.digest && entregueEm(f.digest) >= f.em));
   const resumo = () => ({ fotos: pendentes(), bytes: dados.fotos.reduce((s, f) => s + (f.bytes || 0), 0), esperaIa: dados.esperaIa > agora() ? dados.esperaIa : 0 });
-  return { guardar, pendente, pendentes, lojasParaLer, ler, confirmar, valePagina, ofertasDaPagina, limpar, resumo };
+  return { guardar, pendente, pendentes, lojasParaLer, ler, confirmar, confirmarEntregues, valePagina, ofertasDaPagina, limpar, resumo };
 }
 module.exports = { criarFotosEncarte, LIMITES };

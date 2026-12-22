@@ -163,7 +163,9 @@ const CAMINHOS = {
 
 const codificar = (termo) => encodeURIComponent(String(termo || '').trim()).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 
-function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, arquivoTempoDeTela = null, capturarPng = null, limitesEncarte = {}, paginasLidas = null, pastaLogs = null, fotos = null, trava = null, aoUsar = () => {} } = {}) {
+function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, arquivoTempoDeTela = null, capturarPng = null, limitesEncarte = {}, paginasLidas = null, pastaLogs = null, fotos = null, trava = null, aoUsar = () => {}, pontos = null, parar = () => null } = {}) {
+  // pontos (só o leitor separado usa): { ler(loja), salvar(loja, ponto) } guarda até onde a leitura foi, para um processo
+  // novo continuar. parar(): código quando alguém cancelou a leitura; conferido a cada tela.
   const falhas = criarFalhasApps({ pasta: pastaLogs ? path.join(pastaLogs, 'falhas-apps') : null, agora, log });
   const limites = { ...LIMITES_ENCARTE, ...limitesEncarte };
   let aparelho = serial, procurando = null;
@@ -209,6 +211,12 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   const arquivoTela = '/sdcard/ponte-ui.xml';
   async function disponivel() {
     try { return String(await executar(['get-state'])).trim() === 'device'; } catch { return false; }
+  }
+  /** Bateria e tela, só para informar. É consulta: não toca na tela e por isso não espera a trava. */
+  async function situacaoDoAparelho() {
+    const t = await chamar(['shell', 'dumpsys battery | grep -E "level|powered: true"; dumpsys power | grep mWakefulness=; true']);
+    const nivel = /level: (\d+)/.exec(t), tela = /mWakefulness=(\w+)/.exec(t);
+    return { bateria: nivel ? Number(nivel[1]) : null, naTomada: /powered: true/.test(t), tela: tela ? (tela[1] === 'Awake' ? 'acesa' : 'apagada') : null };
   }
   /** Árvore da tela: nós com texto, descrição, id, pacote e posição, na ordem de leitura. */
   let ultimoXml = '';
@@ -386,6 +394,8 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
 
   /** Lê a tela e confere que ela é do app esperado. Devolve { nos } ou { codigo } com o motivo. */
   async function olhar(loja) {
+    const parada = parar();
+    if (parada) return { codigo: parada };
     let nos = await capturarTela();
     const pacote = LOJAS_APP[loja].pacote;
     // só o sistema na tela: apagou, está na de deslizar ou a barra de notificações desceu. Libera e olha de novo.
@@ -466,11 +476,18 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     if (parou === 'fim' && total !== null && achados.size < total * 0.95) parou = 'parouDeCarregar';
     return { produtos: [...achados.values()], parou, total };
   }
-  /** Junta uma parte da lista (aba, guia) à coleta da leitura, na hora: o que veio não se perde se o resto falhar. */
-  function somarParte(c, nome, r) {
+  /**
+   * Junta uma parte da lista (aba, guia) à coleta da leitura, na hora: o que veio não se perde se o resto falhar.
+   * Parte que já estava no ponto de retomada não é lida de novo.
+   */
+  async function somarParte(c, nome, ler) {
+    const guardada = c.ponto?.partes.find((p) => p.nome === nome);
+    const r = guardada || await ler();
+    if (c.ponto && !guardada && LISTA_INTEIRA.has(r.parou)) { c.ponto.partes.push({ nome, produtos: r.produtos, total: r.total, parou: r.parou }); await pontos.salvar(c.ponto); }
     c.produtos.push(...r.produtos);
     c.partes.push({ nome, lidas: r.produtos.length, total: r.total, parou: r.parou });
   }
+  const LISTA_INTEIRA = new Set(['fim', 'teto', 'parouDeCarregar']);
   const PIOR_LISTA = ['fim', 'teto', 'parouDeCarregar', 'erro'];
   /** Resumo das partes: o total só existe se a primeira parte (a lista principal) informar o dela. */
   function resumoDasPartes(partes) {
@@ -546,7 +563,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     return (typeof em === 'number' && agora() - em < limites.diasLidas * 86400000) || !!fotos?.valePagina?.(loja, d);
   };
   /** Lê as páginas do encarte que está aberto, da atual até o fim. Nunca lança: erro vira parou 'erro'. */
-  async function lerPaginas(loja, { modo, maxPaginas, capasVistas = null }) {
+  async function lerPaginas(loja, { modo, maxPaginas, capasVistas = null, aoVirar = async () => {} }) {
     const { gestos, espera } = GESTOS_ENCARTE[modo] || GESTOS_ENCARTE.horizontal;
     const capturas = [], vistos = new Set(), digests = {};
     let parou = 'fim', puladas = 0, esperando = 0, total = null, capa = null;
@@ -569,16 +586,18 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       vistos.add(d);
       capa = capa || d;
       // já lida e ainda valendo: conta para virar a página e achar o fim, mas não vai para a leitura
-      if (aindaLida(loja, d) || (MARGEM_TOPO[loja] && aindaLida(loja, digest(buf)))) { puladas++; jaLidas.push(d); return true; }
-      if (fotos?.pendente(loja, d)) { esperando++; return true; } // a foto já está na fila da IA: não fotografa de novo
+      if (aindaLida(loja, d) || (MARGEM_TOPO[loja] && aindaLida(loja, digest(buf)))) { puladas++; jaLidas.push(d); await aoVirar(vistos.size); return true; }
+      if (fotos?.pendente(loja, d)) { esperando++; await aoVirar(vistos.size); return true; } // a foto já está na fila da IA: não fotografa de novo
       const arq = await salvarCaptura(loja, buf);
       fotos?.guardar({ loja, arq, digest: d, capa, pagina: vistos.size }); // na fila já: um reinício agora não perde a foto
       capturas.push(arq); digests[arq] = d; // só vira "lida" em marcarLidas, depois da leitura da imagem dar certo
+      await aoVirar(vistos.size);
       return true;
     };
     try {
       if (!(await guardar())) return { capturas, digests, jaLidas, puladas, esperando, total, parou: repetido ? 'fim' : 'erro', repetido };
       for (;;) {
+        if (parar()) throw Object.assign(new Error('parado a pedido'), { codigo: parar() });
         let tela = null;
         try { tela = await capturarTela(); } catch { /* sem a árvore da tela: o digest decide */ }
         const ind = indicadorDePagina(tela);
@@ -595,9 +614,9 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       }
     } catch (e) {
       log(`! apps: encarte ${loja}: ${e.message}`);
-      return { capturas, digests, jaLidas, puladas, esperando, total, parou: 'erro', codigo: e.codigo || null };
+      return { capturas, digests, jaLidas, puladas, esperando, total, capa, parou: 'erro', codigo: e.codigo || null };
     }
-    return { capturas, digests, jaLidas, puladas, esperando, total, parou };
+    return { capturas, digests, jaLidas, puladas, esperando, total, capa, parou };
   }
   /** Tira do estado os digests com mais de `diasLidas` dias e deixa só os `maxDigests` mais recentes da loja. */
   function podarLidas(loja) {
@@ -623,29 +642,43 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
    * `maxEncartes` da lista. Devolve as capturas e o resumo { vistos, encartes, paginas, puladas, parou, porEncarte } (puladas: páginas já lidas na semana, que não geram captura),
    * com parou em fim | repetiu | teto | erro (o pior vence), ou null se não havia encarte.
    */
-  async function lerEncarte(loja, { modo = 'horizontal', encartes = [null], abrir = async () => {}, voltar = async () => {}, maxPaginas = limites.maxPaginas, maxEncartes = limites.maxEncartes, semRepetir = false } = {}) {
+  async function lerEncarte(loja, { modo = 'horizontal', encartes = [null], abrir = async () => {}, voltar = async () => {}, maxPaginas = limites.maxPaginas, maxEncartes = limites.maxEncartes, semRepetir = false, ponto = null } = {}) {
     const lista = encartes.slice(0, maxEncartes);
     const capturas = [], porEncarte = [], digests = {}, jaLidas = [], capasVistas = semRepetir ? new Set() : null;
     let repetidos = 0;
     let codigo = null;
     const motivos = encartes.length > lista.length ? ['teto'] : [];
-    for (const item of lista) {
+    const nomeDe = (item) => (typeof item === 'string' ? item : item?.texto || null);
+    // continua de onde outro processo parou: encarte terminado não é aberto de novo (vale se a lista ainda é a mesma)
+    if (ponto && ponto.encartes?.total !== encartes.length) ponto.encartes = { total: encartes.length, prontos: [], atual: null };
+    const prontos = new Map((ponto?.encartes.prontos || []).filter((p) => p.nome === nomeDe(lista[p.i])).map((p) => [p.i, p]));
+    for (const p of prontos.values()) if (p.capa && capasVistas) capasVistas.add(p.capa);
+    for (const [i, item] of lista.entries()) {
+      const pronto = prontos.get(i);
+      if (pronto) {
+        if (pronto.repetido) { repetidos++; continue; }
+        jaLidas.push(...pronto.jaLidas); porEncarte.push(pronto.resumo); motivos.push(pronto.resumo.parou);
+        continue;
+      }
+      const aoVirar = async (pagina) => { if (ponto) { ponto.encartes.atual = { i, nome: nomeDe(item), pagina }; await pontos.salvar(ponto); } };
+      const terminou = async (p) => { if (ponto) { ponto.encartes.prontos.push({ i, nome: nomeDe(item), ...p }); ponto.encartes.atual = null; await pontos.salvar(ponto); } };
       let r = { capturas: [], digests: {}, puladas: 0, parou: 'erro' };
-      try { await abrir(item); r = await lerPaginas(loja, { modo, maxPaginas, capasVistas }); }
+      try { await abrir(item); r = await lerPaginas(loja, { modo, maxPaginas, capasVistas, aoVirar }); }
       catch (e) { log(`! apps: encarte ${loja}: ${e.message}`); r.codigo = e.codigo || null; }
       try { await voltar(item); } catch (e) { log(`! apps: encarte ${loja}: não voltei à lista: ${e.message}`); r.parou = 'erro'; r.codigo = r.codigo || e.codigo || null; }
-      if (r.repetido && r.parou !== 'erro') { repetidos++; log(`apps: ${loja}: encarte já lido nesta leitura (mesma capa); não conta de novo`); continue; }
+      if (r.repetido && r.parou !== 'erro') { repetidos++; log(`apps: ${loja}: encarte já lido nesta leitura (mesma capa); não conta de novo`); await terminou({ repetido: true }); continue; }
       capturas.push(...r.capturas); Object.assign(digests, r.digests); jaLidas.push(...(r.jaLidas || []));
-      porEncarte.push({ nome: typeof item === 'string' ? item : item?.texto || null, paginas: r.capturas.length, puladas: r.puladas || 0, esperando: r.esperando || 0, total: r.total ?? null, parou: r.parou });
+      porEncarte.push({ nome: nomeDe(item), paginas: r.capturas.length, puladas: r.puladas || 0, esperando: r.esperando || 0, total: r.total ?? null, parou: r.parou });
       motivos.push(r.parou);
       if (r.codigo) codigo = r.codigo;
       if (r.parou === 'erro') { await provaDaFalha(loja, 'encarte'); break; } // a tela está num estado desconhecido: não toca em mais nada
+      await terminou({ capa: r.capa, jaLidas: r.jaLidas || [], resumo: porEncarte.at(-1) });
     }
     podarLidas(loja);
     const lidos = porEncarte.filter((e) => e.paginas + e.puladas + e.esperando > 0).length;
     const puladas = porEncarte.reduce((s, e) => s + e.puladas, 0);
     const esperando = porEncarte.reduce((s, e) => s + e.esperando, 0);
-    const resumo = { vistos: encartes.length - repetidos, encartes: lidos, paginas: capturas.length, puladas, esperando, parou: MOTIVO_PIOR.find((m) => motivos.includes(m)) || null, porEncarte, ...(codigo ? { codigo } : {}) };
+    const resumo = { vistos: encartes.length - repetidos, encartes: lidos, paginas: porEncarte.reduce((s, e) => s + e.paginas, 0), puladas, esperando, parou: MOTIVO_PIOR.find((m) => motivos.includes(m)) || null, porEncarte, ...(codigo ? { codigo } : {}) };
     log(`apps: ${loja}: encartes lidos ${resumo.encartes}, páginas ${resumo.paginas}${puladas ? `, já vistas ${puladas}` : ''}${esperando ? `, esperando a IA ${esperando}` : ''}, parou: ${resumo.parou || 'sem encarte'}`);
     return { capturas, digests, jaLidas, resumo };
   }
@@ -732,14 +765,14 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     if (!naPromo) throw Object.assign(new Error('semCaminho'), { codigo: 'semCaminho' });
     const todos = nos.find((n) => n.clicavel && n.desc === 'Todos');
     if (todos) { await tocarEm(todos, 1800); }
-    somarParte(c, 'Promoções', await lerLista('fort', { paciencia: 2, totalDe: totalDoFort }));
+    await somarParte(c, 'Promoções', () => lerLista('fort', { paciencia: 2, totalDe: totalDoFort }));
     // Clube Mais e Folhetos (Jornal/encarte)
     let atual = await telaOuFalha('fort');
     const clube = acharBotao(atual, /^Clube$/);
     if (clube) {
       await tocarEm(clube, 4000);
       let cn = await esperarTela('fort', (ns) => ns.some((n) => /Clube Mais|Ofertas do Clube Mais/.test(n.desc || '')));
-      somarParte(c, 'Clube', await lerLista('fort', { paciencia: 2 }));
+      await somarParte(c, 'Clube', () => lerLista('fort', { paciencia: 2 }));
       await voltarTopo();
       cn = await telaOuFalha('fort');
       const folhetos = cn.find((n) => n.clicavel && /^Folhetos\b/.test(n.desc || '')) || cn.find((n) => n.clicavel && /^Folhetos/.test(n.desc || ''));
@@ -749,7 +782,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
         guardarXmlFolhetos();
         const { cards, abrirCard } = await listarFolhetos(fnos);
         const lido = await lerEncarte('fort', {
-          modo: 'vertical', encartes: cards, semRepetir: true,
+          modo: 'vertical', encartes: cards, semRepetir: true, ponto: c.ponto,
           abrir: abrirCard,
           voltar: async () => {
             await sh('input keyevent BACK'); await esperar(2500);
@@ -844,8 +877,26 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   async function lerCatarinao(c) {
     let nos = await abrirApp('catarinao');
     c.abriu = true;
-    const atalhoEncartes = (ns) => ns.find((n) => /^Encartes$/.test(n.texto || '') && n.y1 > 500 && n.y1 < 1300);
-    const emPromocoes = (ns) => ns.some((n) => /^Promoções$/.test(n.texto || '') && n.y1 > 0 && n.y1 < 300);
+    if (c.ponto?.lista) { c.produtos.push(...c.ponto.lista.produtos); c.lista = c.ponto.lista.lista; } // já lida: da inicial, direto aos Encartes
+    else nos = await lerPromocoesCatarinao(c, nos);
+    const tile = atalhoEncartes(nos);
+    if (tile) {
+      await tocarEm(tile, 3500);
+      const en = await esperarTela('catarinao', (ns) => encartesDoCatarinao(ns).length > 0 && !emPromocoesCatarinao(ns));
+      const nomes = await listarEncartesCatarinao(en);
+      const lido = await lerEncarte('catarinao', {
+        modo: 'horizontal', encartes: nomes, maxEncartes: limitesEncarte?.maxEncartes ?? 20, ponto: c.ponto,
+        abrir: abrirEncarteCatarinao,
+        voltar: async () => { await sh('input keyevent BACK'); await esperar(3000); },
+      });
+      guardarEncartes(c, lido);
+    }
+  }
+  const emPromocoesCatarinao = (ns) => ns.some((n) => /^Promoções$/.test(n.texto || '') && n.y1 > 0 && n.y1 < 300);
+  const atalhoEncartes = (ns) => ns.find((n) => /^Encartes$/.test(n.texto || '') && n.y1 > 500 && n.y1 < 1300);
+  /** A lista de promoções e a volta para a tela inicial. Devolve a tela em que ficou. */
+  async function lerPromocoesCatarinao(c, nos) {
+    const emPromocoes = emPromocoesCatarinao;
     if (!nos.some((n) => /^Promoções$/.test(n.texto || '') && n.y1 < 300)) {
       const p = nos.find((n) => /^Promoções$/.test(n.texto || '') && n.y1 > 300);
       if (p) { await tocarEm(p, 4000); nos = await esperarTela('catarinao', (ns) => ns.some((n) => /^Promoções$/.test(n.texto || '') && n.y1 < 300)); }
@@ -853,7 +904,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     const tab = nos.find((n) => /^Em Promoção$/i.test(n.texto || '') && n.y1 > 0);
     if (tab) { await tocarEm(tab, 3000); nos = await esperarTela('catarinao', (ns) => ns.some((n) => /produtos encontrados/i.test(n.texto || '')) || ns.some((n) => /^Em Promoção$/i.test(n.texto || '')), { tentativas: 4, ms: 1200 }); }
     if (!emPromocoes(nos) && !atalhoEncartes(nos)) throw Object.assign(new Error('semCaminho'), { codigo: 'semCaminho' });
-    if (emPromocoes(nos)) { const l = await lerListaCatarinao(); c.produtos.push(...l.produtos); c.lista = l.lista; }
+    if (emPromocoes(nos)) { const l = await lerListaCatarinao(); c.produtos.push(...l.produtos); c.lista = l.lista; if (c.ponto && LISTA_INTEIRA.has(l.lista.parou)) { c.ponto.lista = l; await pontos.salvar(c.ponto); } }
     // Encartes (Jornal)
     if (c.produtos.length || emPromocoes(nos)) {
       await voltarTopo();
@@ -867,18 +918,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
         nos = v.nos;
       }
     }
-    const tile = atalhoEncartes(nos);
-    if (tile) {
-      await tocarEm(tile, 3500);
-      const en = await esperarTela('catarinao', (ns) => encartesDoCatarinao(ns).length > 0 && !emPromocoes(ns));
-      const nomes = await listarEncartesCatarinao(en);
-      const lido = await lerEncarte('catarinao', {
-        modo: 'horizontal', encartes: nomes, maxEncartes: limitesEncarte?.maxEncartes ?? 20,
-        abrir: abrirEncarteCatarinao,
-        voltar: async () => { await sh('input keyevent BACK'); await esperar(3000); },
-      });
-      guardarEncartes(c, lido);
-    }
+    return nos;
   }
   async function lerBrasil(c) {
     let nos = await abrirApp('brasilAtacadista');
@@ -892,18 +932,19 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     const primeira = nos.find((n) => /^Guia \d+ de \d+/i.test(n.desc || ''));
     const total = Number((primeira.desc.match(/^Guia \d+ de (\d+)/i) || [])[1]) || 1;
     for (let gi = 1; gi <= total; gi++) {
+      if (c.ponto?.partes.some((p) => p.nome === `Guia ${gi} de ${total}`)) { await somarParte(c, `Guia ${gi} de ${total}`); continue; }
       const atual = await telaOuFalha('brasilAtacadista');
       const g = atual.find((n) => new RegExp('^Guia ' + gi + ' de ' + total + '\\b').test(n.desc || ''));
       if (!g && gi > 1) break;
       if (g) await tocarEm(g, 3000);
-      somarParte(c, `Guia ${gi} de ${total}`, await lerLista('brasilAtacadista', { paciencia: 2 })); // este app não diz quantas ofertas há
+      await somarParte(c, `Guia ${gi} de ${total}`, () => lerLista('brasilAtacadista', { paciencia: 2 })); // este app não diz quantas ofertas há
     }
     // Jornal de ofertas (imagens)
     nos = await telaOuFalha('brasilAtacadista');
     let j = acharBotao(nos, /^Jornal$/i) || nos.find((n) => n.clicavel && /(^|\n)Jornal$/.test(n.desc || ''));
     if (j) {
       // o Jornal é um encarte só, de rolagem vertical
-      const lido = await lerEncarte('brasilAtacadista', { modo: 'vertical', encartes: [j], abrir: async (n) => { await tocarEm(n, 3500); await esperar(1500); } });
+      const lido = await lerEncarte('brasilAtacadista', { modo: 'vertical', encartes: [j], ponto: c.ponto, abrir: async (n) => { await tocarEm(n, 3500); await esperar(1500); } });
       guardarEncartes(c, lido);
     }
   }
@@ -912,7 +953,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     const l = LOJAS_APP[loja];
     if (!l || !l.mercado) throw new Error('não é app de mercado: ' + loja);
     return lerComProva(loja, async () => {
-      const c = { produtos: [], capturas: [], digests: {}, jaLidas: [], partes: [], lista: null, encartes: null, abriu: false };
+      const c = { produtos: [], capturas: [], digests: {}, jaLidas: [], partes: [], lista: null, encartes: null, abriu: false, ponto: pontos?.ler(loja) || null };
       let falha = null;
       try { await (loja === 'fort' ? lerFort(c) : loja === 'catarinao' ? lerCatarinao(c) : lerBrasil(c)); }
       catch (e) {
@@ -930,7 +971,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
         return { ...base, parcial: true, codigo: falha.codigo, motivo: L.fraseDoMotivo(loja, falha.codigo), evidencia: await provaDaFalha(loja, falha.codigo) };
       }
       // tudo o que o app mostrou já era conhecido (só páginas de encarte já lidas) também é leitura boa
-      if (!produtos.length && !c.capturas.length && !(c.encartes && c.encartes.puladas + c.encartes.esperando)) return { ...falhou(loja, 'semProduto'), abriu: true, encartes: c.encartes, evidencia: await provaDaFalha(loja, 'semProduto') };
+      if (!produtos.length && !c.capturas.length && !(c.encartes && c.encartes.paginas + c.encartes.puladas + c.encartes.esperando)) return { ...falhou(loja, 'semProduto'), abriu: true, encartes: c.encartes, evidencia: await provaDaFalha(loja, 'semProduto') };
       return { ...base, codigo: null, motivo: null };
     });
   }
@@ -1047,6 +1088,6 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     }
     return itens.slice(0, 20);
   }
-  return { disponivel, restaurarTela, largarTela, capturarTela, comTela, lerMercado, buscarNaLoja, promocoesDaLoja, ofertasDoApp, pesquisar, pedidos, lerEncarte, marcarLidas, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
+  return { disponivel, aparelho: situacaoDoAparelho, restaurarTela, largarTela, capturarTela, comTela, lerMercado, buscarNaLoja, promocoesDaLoja, ofertasDoApp, pesquisar, pedidos, lerEncarte, marcarLidas, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
 }
 module.exports = { criarAppsCelular, indicadorDePagina, digestDaPagina, fotoVazia, LIMITES_ENCARTE, LOJAS_APP, MERCADOS, LOJAS, CAMINHOS, codificar, MAX_TELAS_MERCADO };

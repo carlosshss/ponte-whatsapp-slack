@@ -262,6 +262,7 @@ const MOTIVOS = {
   celular: () => 'O celular não respondeu',
   semProduto: (app) => `Abri o app ${app.de}, mas não achei produto com preço na tela`,
   semLoja: (app) => `Abri o app ${app.de}, mas não achei a loja de Rio do Sul para escolher`,
+  cancelado: () => 'Você cancelou esta leitura',
   semCaminho: (app) => `Abri o app ${app.de}, mas não achei onde ficam as ofertas`,
 };
 const fraseDoMotivo = (loja, codigo) => (MOTIVOS[codigo] || MOTIVOS.semProduto)(NOMES[loja] || { de: 'da loja' });
