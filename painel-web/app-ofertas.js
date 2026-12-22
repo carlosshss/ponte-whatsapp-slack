@@ -343,6 +343,7 @@ function quadroAppsLojas(d) {
   const ultimo = d.ultima, ciclo = d.ciclo || null; // d.ciclo = contagens.ciclo, calculado no backend
   return secao('apps-lojas', 'Atualização de preços e ofertas',
     el('div', { class: 'casa-apps-resumo' },
+      d.leitor?.texto ? el('p', { class: d.leitor.fora ? 'suave erro' : 'suave', role: 'status' }, d.leitor.texto) : null,
       el('p', { class: 'suave', role: 'status' }, 'Mercados: ' + (ultimaMercado ? 'lidos ' + quandoLeitura(ultimaMercado) : 'ainda sem leitura') + ' · Lojas: ' + (ultimaLoja ? 'lidas ' + quandoLeitura(ultimaLoja) : 'ainda sem leitura')),
       lendoTxt || fila.total ? el('p', { class: 'suave', role: 'status' }, filaTxt) : null,
       el('div', { class: 'botoes casa-apps-acoes' },

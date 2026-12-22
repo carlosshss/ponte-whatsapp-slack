@@ -29,7 +29,7 @@ const { criarTravaDaTela, nascimento } = require('./tela-trava');
 const { criarAppsCelular } = require('./marketplaces/apps-celular');
 const { criarFotosEncarte } = require('./marketplaces/fotos-encarte');
 const { lerImagemParaApps } = require('./ler-imagem');
-const { criarMotor, MERCADOS, LOJAS } = require('./leitor-motor');
+const { criarMotor, alvosDe, LOJAS } = require('./leitor-motor');
 const { criarResultados } = require('./leitor-resultados');
 
 const PORTA_PADRAO = 3992;
@@ -146,7 +146,7 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
     if (!RE_ID.test(p.id)) return [400, { erro: 'id do pedido inválido' }];
     if (fila.feitos.includes(p.id)) return [200, { ok: true, repetido: true, situacao: 'feito' }];
     if (fila.abertos.some((x) => x.id === p.id)) return [200, { ok: true, repetido: true, situacao: 'aberto' }];
-    if (c.alvo) { if (!motor.alvosDe(c.alvo)) return [400, { erro: 'não conheço esse app' }]; p.alvo = c.alvo; }
+    if (c.alvo) { if (!alvosDe(c.alvo)) return [400, { erro: 'não conheço esse app' }]; p.alvo = c.alvo; }
     else if (c.item) {
       p.item = conferirItem(c.item);
       p.lojas = LOJAS.filter((x) => !c.lojas || c.lojas.includes(x));
@@ -198,7 +198,7 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
     salvar();
     fila.abertos = fila.abertos.filter((p) => !entregues.has(p.id) && agora() - p.em < l.pedidoVale);
     for (const p of [...fila.abertos]) {
-      const quais = p.alvo && motor.alvosDe(p.alvo);
+      const quais = p.alvo && alvosDe(p.alvo);
       const novo = p.depois;
       delete p.depois;
       executar(p, quais && !novo ? doMercado.filter((x) => x.em >= p.em && x.volta && x.lojas.some((loja) => quais.mercados.includes(loja) || quais.lojas.includes(loja))).map(({ n }) => ({ n })) : null);
@@ -266,8 +266,7 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
   }
   function guardarLista(c) {
     if (!Array.isArray(c.itens) || c.itens.length > 500) return [400, { erro: 'lista inválida' }];
-    const itens = c.itens.map(conferirItem);
-    if (itens.includes(null)) return [400, { erro: 'lista inválida' }];
+    const itens = c.itens.map(conferirItem).filter(Boolean); // um item estranho não impede a lista inteira
     lista = { em: agora(), hash: texto(c.hash, 80), itens };
     gravarAtomico(em('lista.json'), JSON.stringify(lista));
     mudou();
@@ -346,7 +345,7 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
   }
   return { iniciar, fechar, sair, reiniciarQuandoPuder, motor: () => motor };
 }
-module.exports = { criarLeitor, tokenDoBase, PORTA_PADRAO, MERCADOS, LOJAS };
+module.exports = { criarLeitor, tokenDoBase, PORTA_PADRAO };
 
 /** A chave no config.json. Sem conseguir ler, não muda nada (null). */
 function chaveLigada(base) {

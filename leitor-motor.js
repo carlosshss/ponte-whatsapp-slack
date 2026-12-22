@@ -114,6 +114,21 @@ function conexoesDe(A, agora = Date.now) {
 }
 
 
+function alvosDe(alvo) {
+  if (alvo === 'mercados') return { mercados: MERCADOS, lojas: [] };
+  if (alvo === 'lojas') return { mercados: [], lojas: LOJAS };
+  if (alvo === 'tudo') return { mercados: MERCADOS, lojas: LOJAS };
+  if (MERCADOS.includes(alvo)) return { mercados: [alvo], lojas: [] };
+  if (LOJAS.includes(alvo)) return { mercados: [], lojas: [alvo] };
+  return null;
+}
+function validarHorarios(grupo, texto) {
+  if (!PADRAO[grupo]) return { ok: false, mensagem: 'Não conheço esse horário.' };
+  const horarios = lerHorarios(texto);
+  if (!horarios) return { ok: false, mensagem: 'Não entendi os horários. Escreva assim: 7, 12, 18.' };
+  return { ok: true, horarios, mensagem: `${ROTULO_GRUPO[grupo]}: ${horarios.join(', ')}.` };
+}
+
 function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, lista = () => [], entregar, contarCompativeis = () => null, depoisDasFotos = async () => {}, aoMudar = () => {}, antesDeCada = null, pontos = null, recuperar = [], log = () => {}, agora = Date.now }) {
   for (const k of ['apps', 'horarios', 'feitos', 'leituras', 'cicloLojas', 'itensParciais']) A[k] = A[k] || {};
   const horarios = () => horariosDe(A);
@@ -437,15 +452,6 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
     if (ev.tipo === 'fotos') corrigirEspera(ev.loja, ev.produtos.length);
   }
 
-  function alvosDe(alvo) {
-    if (alvo === 'mercados') return { mercados: MERCADOS, lojas: [] };
-    if (alvo === 'lojas') return { mercados: [], lojas: LOJAS };
-    if (alvo === 'tudo') return { mercados: MERCADOS, lojas: LOJAS };
-    if (MERCADOS.includes(alvo)) return { mercados: [alvo], lojas: [] };
-    if (LOJAS.includes(alvo)) return { mercados: [], lojas: [alvo] };
-    return null;
-  }
-
   /**
    * Põe na fila a leitura de um alvo: 'mercados', 'lojas', 'tudo' ou um app. Devolve na hora
    * { ok, mensagem, fim }, onde fim é a promessa do resumo da leitura.
@@ -539,15 +545,14 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
   const pedirItem = (pronto, { lojas = LOJAS, dono = true, lote, registrar = true, pedido = null } = {}) => jobItem(pronto, lojas, dono, lote || { id: 'item:' + agora(), tipo: 'consulta_item' }, { registrar, pedido });
 
   function configurar(grupo, texto) {
-    if (!PADRAO[grupo]) return { ok: false, mensagem: 'Não conheço esse horário.' };
-    const lidos = lerHorarios(texto);
-    if (!lidos) return { ok: false, mensagem: 'Não entendi os horários. Escreva assim: 7, 12, 18.' };
+    const r = validarHorarios(grupo, texto), lidos = r.horarios;
+    if (!r.ok) return r;
     A.horarios[grupo] = lidos;
     // horário novo que já passou hoje não dispara leitura na hora em que foi salvo
     const slot = slotDe(lidos);
     if (slot) A.feitos[grupo] = slot.id;
     salvar();
-    return { ok: true, mensagem: `${ROTULO_GRUPO[grupo]}: ${lidos.join(', ')}.` };
+    return { ok: true, mensagem: r.mensagem };
   }
   function slotDe(lista) {
     const t = agora(), min = horaSp.minutoDoDia(t), dia = horaSp.dia(t);
@@ -629,7 +634,7 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
     return { atual: atual && { chave: atual.chave, rotulo: atual.rotulo }, fila: fila.map((j) => ({ chave: j.chave, rotulo: j.rotulo })),
       progresso: atual && atual.rotulo + (lote && lote.jobs.length > 1 ? ` ${lote.jobs.indexOf(atual) + 1} de ${lote.jobs.length}` : '') };
   }
-  return { atualizar, retomarPedido, pedirItem, pedirAvulso, cancelar, parar: () => (cancelando ? 'cancelado' : null), lerFotosPendentes, tique, retomarInterrompidas, configurar, horarios, situacao, alvosDe,
+  return { atualizar, retomarPedido, pedirItem, pedirAvulso, cancelar, parar: () => (cancelando ? 'cancelado' : null), lerFotosPendentes, tique, retomarInterrompidas, configurar, horarios, situacao,
     painel: () => montarPainel(A, situacao(), agora), problemas: () => problemasDe(A), conexoes: () => conexoesDe(A, agora), ocioso: () => !atual && !fila.length };
 }
-module.exports = { criarMotor, montarPainel, problemasDe, conexoesDe, horariosDe, lerHorarios, PADRAO, ROTULO_GRUPO, MERCADOS, LOJAS };
+module.exports = { criarMotor, montarPainel, problemasDe, conexoesDe, horariosDe, lerHorarios, validarHorarios, alvosDe, PADRAO, MERCADOS, LOJAS };

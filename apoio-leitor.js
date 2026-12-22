@@ -33,7 +33,7 @@ async function comLeitor(fn, { horarios = { mercados: longe(), lojas: longe() } 
       morreu: () => Promise.race([fim, dormir(20000).then(() => { throw new Error('o leitor não encerrou'); })]),
       resultados: (pronto) => ate(async () => { const r = (await pedir('/resultados?desde=0')).resultados; return pronto(r) ? r : null; }, 'resultados do leitor') };
   }
-  try { return await fn({ base, em, ligar, celular, viu: (linha) => ate(() => celular().includes(linha), linha) }); }
+  try { return await fn({ base, em, ligar, celular, filhos, viu: (linha) => ate(() => celular().includes(linha), linha) }); }
   finally {
     for (const p of filhos) if (p.exitCode === null && p.signalCode === null) { p.kill('SIGKILL'); await new Promise((ok) => p.once('exit', ok)); }
     fs.rmSync(base, { recursive: true, force: true });

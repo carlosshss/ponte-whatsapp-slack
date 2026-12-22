@@ -288,8 +288,7 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
   }
 
   /** Ofertas lidas de um link/encarte (ex.: Fort): entram no mesmo histórico e geram alerta. */
-  function registrarLote(loja, lista, origem = 'link', { app = false } = {}) {
-    const quando = Date.now();
+  function registrarLote(loja, lista, origem = 'link', { app = false, quando = Date.now() } = {}) {
     const tipo = app ? 'app' : 'encarte';
     const conhecidos = new Set(O.hist.slice(-4000).filter((o) => o && (o.origem === 'app') === app).map(chaveOferta));
     const novos = [];
@@ -308,9 +307,10 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
     return novos.length;
   }
 
-  function registrarDoApp(id, itens) {
+  /** `quando`: a hora da leitura, para o resultado do leitor separado que chega atrasado. */
+  function registrarDoApp(id, itens, { quando } = {}) {
     const fonte = require('./marketplaces/apps-leitores').NOMES[id];
-    return fonte?.mercado ? registrarLote(fonte.loja, itens, id, { app: true }) : 0;
+    return fonte?.mercado ? registrarLote(fonte.loja, itens, id, { app: true, quando }) : 0;
   }
 
   /** Grupo de mercado pelo nome do grupo ou pelo nome da comunidade a que ele pertence. */

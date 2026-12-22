@@ -9520,6 +9520,7 @@ require('./teste-reprocessar-orcamento');
 require('./teste-asp-barreiras');
 require('./teste-leitor-trava');
 require('./teste-leitor');
+require('./teste-leitor-cliente');
 
 test('WhatsApp: consulta com a IA fora do ar responde pelo comando direto do robô (antes só dizia "tente de novo")', async () => {
   const fs2 = require('node:fs'), os2 = require('node:os'), path2 = require('node:path');

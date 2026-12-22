@@ -12,5 +12,6 @@
   "agenteHorasPadrao": 24,
   "agenteMaxPorHora": 12,
   "zap": { "reciclar": false },
+  "leitorSeparado": false,
   "donoNome": ""
 }

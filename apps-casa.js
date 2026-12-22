@@ -380,14 +380,16 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   }
 
   // ---------- o que a leitura trouxe ----------
+  /** Do leitor separado o evento traz a hora da leitura (`em`), que pode ser bem antes de agora. */
+  const quandoLido = (ev) => (ev.em ? [{ quando: ev.em }] : []);
   /** Recebe um evento do motor (o formato está em leitor-motor.js) e devolve o que foi decidido. Não espera nada de fora. */
   function aplicar(ev) {
     if (ev.tipo === 'mercado') {
-      if (ev.r.produtos.length) ofertas.registrarDoApp(ev.loja, ev.r.produtos);
+      if (ev.r.produtos.length) ofertas.registrarDoApp(ev.loja, ev.r.produtos, ...quandoLido(ev));
       return { ...ev.r, achados: avaliar(ev.r.produtos) };
     }
     if (ev.tipo === 'fotos') {
-      if (ev.produtos.length) ofertas.registrarDoApp(ev.loja, ev.produtos);
+      if (ev.produtos.length) ofertas.registrarDoApp(ev.loja, ev.produtos, ...quandoLido(ev));
       return { achados: avaliar(ev.produtos) };
     }
     if (ev.tipo === 'item') return decidirItem(ev);
@@ -414,7 +416,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     const termo = [nomeComMedida, item.marca && !chaveProduto(item.nome).includes(chaveProduto(item.marca)) ? item.marca : ''].filter(Boolean).join(' ');
     return { chave: chaveProduto(item.nome), nome: item.nome, termo, termoChave: chaveProduto(termo), item };
   }
-  function decidirItem({ item, respostas, novas, registrar }) {
+  function decidirItem({ item, respostas, novas, registrar, em }) {
     const lojas = LOJAS.filter((l) => respostas.some((r) => r.loja === l));
     const novos = respostas.slice(0, novas).flatMap((r) => r.produtos);
     const produtos = respostas.flatMap((r) => r.produtos);
@@ -439,19 +441,19 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     const resultado = { termo: item.nome, melhor, titulos, porLoja, lojasResultado, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length, ...(semOfertaAdequada ? { semOfertaAdequada: true } : {}) };
     resultado.achados = avaliar(novos);
     if (registrar && lojas.length === LOJAS.length) {
-      precos()?.registrar?.(item, resultado);
+      precos()?.registrar?.(item, resultado, ...(em ? [em] : []));
       try { aoLerItem(item, resultado); } catch (e) { log('! apps: ' + e.message); }
     }
     return resultado;
   }
-  function receberPromocoes({ loja, r }) {
+  function receberPromocoes({ loja, r, em = agora() }) {
     const lista = itens();
     const daCasa = r.produtos.filter((p) => lista.some((i) => !incompativelCom(i, p.produto)));
-    if (!r.codigo) A.promocoes[loja] = { em: agora(), itens: daCasa.slice(0, 40) };
+    if (!r.codigo) A.promocoes[loja] = { em, itens: daCasa.slice(0, 40) };
     return { ...r, achados: avaliar(daCasa) };
   }
   /** Fim de um pedido de leitura: o texto do ciclo e um aviso só com os preços bons. Devolve a promessa do texto. */
-  function fecharLote({ alvo, tipoLote, mercados, lojas, volta, rs }) {
+  function fecharLote({ alvo, tipoLote, mercados, lojas, volta, rs, em = agora() }) {
     let produtos = 0, precosAchados = 0, procurados = 0;
     const falhas = new Set();
     for (const r of rs) {
@@ -463,10 +465,10 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     if (mercados) partes.push(`${produtos} ${produtos === 1 ? 'oferta lida' : 'ofertas lidas'}`);
     if (lojas && procurados) partes.push(`${precosAchados} de ${procurados} ${procurados === 1 ? 'produto com preço' : 'produtos com preço'}`);
     if (volta) ({ procurados, comPreco: precosAchados } = volta); // a volta inteira, não só o que faltava
-    let texto = `Ciclo concluído às ${horaSp.legivel(agora()).slice(-5)}: ${partes.join(' e ') || 'nada para procurar'}.`;
+    let texto = `Ciclo concluído às ${horaSp.legivel(em).slice(-5)}: ${partes.join(' e ') || 'nada para procurar'}.`;
     if (falhas.size) texto += ' ' + [...falhas].join('. ') + '.';
     // procurados/comPreco: a contagem estruturada do ciclo (contagem-casa.js); `texto` continua igual para o WhatsApp e os avisos.
-    A.ultima = { em: agora(), alvo: alvo === 'continua' ? 'lojas' : alvo, tipo: tipoLote, texto, procurados: lojas ? procurados : null, comPreco: lojas ? precosAchados : null };
+    A.ultima = { em, alvo: alvo === 'continua' ? 'lojas' : alvo, tipo: tipoLote, texto, procurados: lojas ? procurados : null, comPreco: lojas ? precosAchados : null };
     salvarEstado();
     return avisarAchados(rs.flatMap((r) => r?.achados || [])).then(() => texto);
   }
