@@ -332,7 +332,8 @@ function quadroAppsLojas(d) {
         temCompat ? [el('dt', {}, 'Itens compatíveis'), el('dd', {}, Number.isFinite(compat) ? quantidade(compat, 'item compatível', 'itens compatíveis') : 'não medido neste ciclo')] : null,
         el('dt', {}, 'Próxima leitura'), el('dd', {}, app.proximoEm ? quandoLeitura(app.proximoEm) : 'horário não informado'),
         el('dt', {}, 'Fila do celular'), el('dd', {}, filaFonte)),
-      motivo ? el('p', { class: 'suave erro', role: 'status' }, motivo) : null,
+      app.leitura ? el('p', { class: 'suave casa-app-leitura', role: 'status' }, [app.leitura.frase, app.leitura.detalhes.join(' · ')].filter(Boolean).join(' ')) : null,
+      motivo && (bloqueio || !app.leitura) ? el('p', { class: 'suave erro', role: 'status' }, motivo) : null,
       app.encartes ? el('p', { class: 'suave casa-app-encartes' }, app.encartes) : null,
       app.ultimoSucesso && app.status !== 'atualizado' ? el('p', { class: 'suave' }, 'Último resultado anterior preservado: ' + quandoLeitura(app.ultimoSucesso)) : null,
       el('div', { class: 'botoes' }, botao('Atualizar', { acao: 'appsAtualizar', alvo: app.id }, { rotuloLongo: 'Atualizar ' + (app.nome || app.origem || app.id), extra: { disabled: app.lendo || app.naFila || null } })));
@@ -363,7 +364,7 @@ function quadroAppsLojas(d) {
 }
 const STATUS_APP = {
   atualizado: ['Atualizado', 'bom'], na_fila: ['Na fila', 'info'], lendo: ['Lendo agora', 'info'],
-  falhou: ['Falhou', 'atencao'], bloqueado: ['Celular bloqueado', 'atencao'], sem_ofertas: ['Sem ofertas', 'neutro'],
+  falhou: ['Falhou', 'atencao'], bloqueado: ['Celular bloqueado', 'atencao'], parcial: ['Lido em parte', 'atencao'], sem_ofertas: ['Sem ofertas', 'neutro'],
   tentou: ['Tentou, sem sucesso', 'atencao'], nunca_lido: ['Nunca lido', 'neutro'],
 };
 const TIPO_CICLO = { mercado: 'Ofertas do mercado', consulta_item: 'Consulta de item', refresh_lote: 'Atualização em lote', promocoes: 'Promoções' };

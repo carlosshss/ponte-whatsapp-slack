@@ -2100,7 +2100,11 @@ async function iniciarSlack() {
   if (arquivosDePedidos) rotinas.incluir('limpeza-leituras', {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
-  const appsCelular = require('./marketplaces/apps-celular').criarAppsCelular({ log, pastaCapturas: path.join(BASE, 'encartes'),
+  // fila das fotos de encarte que esperam a IA: índice em disco, para sobreviver a reinício
+  const fotosEncarte = require('./marketplaces/fotos-encarte').criarFotosEncarte({ log, arquivo: path.join(BASE, 'encartes', 'fila-fotos.json'),
+    // Jornal/encarte dos mercados são imagens: a foto é lida pela visão da estação de IA (OCR como reserva). Lança quando não leu.
+    lerImagem: (caminho, _loja, opcoes) => require('./ofertas').lerImagemParaApps(BASE, caminho, { log, ...opcoes }) });
+  const appsCelular = require('./marketplaces/apps-celular').criarAppsCelular({ log, fotos: fotosEncarte, pastaCapturas: path.join(BASE, 'encartes'),
     arquivoTempoDeTela: path.join(BASE, 's20', 'logs', 'tempo-de-tela.txt'), // para devolver o ajuste do celular se a ponte cair no meio da leitura
     pastaLogs: path.join(BASE, 's20', 'logs'), // diagnóstico da leitura (XML dos folhetos do Fort)
     // digests das páginas de encarte já lidas (estado.appsLojas.paginasLidas): não relê na mesma semana
@@ -2293,9 +2297,7 @@ async function iniciarSlack() {
     compras: () => estado.mercadoProd?.compras || [], tetoDoDia: () => proatividade.tetoDe('relevante'),
     aoLerItem: (item, resultado) => mercado?.receberDosApps(item.nome, resultado),
     links: require('./links-compra').criarLinksCompra({ estado, salvarEstado }),
-    // Jornal/encarte dos mercados são imagens: o print da tela é lido pela visão da estação de IA (OCR como reserva).
-    // lança quando a leitura não valeu (Claude com erro e OCR sem nada): a página não é marcada como lida
-    lerImagem: (caminho) => require('./ofertas').lerImagemParaApps(BASE, caminho, { log }),
+    fotos: fotosEncarte,
     avisar: (texto) => avisos?.pronto() ? avisos.enviar(texto, 'mercado', { privado: true, imediato: true, urgente: true }) : false,
   });
   rotinas.incluir('apps-casa', { nome: 'Ofertas e preços dos apps', intervalo: 60000, executar: () => appsCasa.tique() });
