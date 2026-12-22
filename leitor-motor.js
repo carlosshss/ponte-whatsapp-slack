@@ -8,9 +8,9 @@
  *
  * Eventos: { tipo: 'mercado', loja, r, medida, digests } | { tipo: 'fotos', loja, produtos, digests }
  *   | { tipo: 'item', itemChave, item, respostas, novas, registrar, ciclos, pedidos } | { tipo: 'promocoes', loja, r, ciclo }
- *   | { tipo: 'lote', alvo, tipoLote, mercados, lojas, volta, pedidos, rs }
+ *   | { tipo: 'lote', alvo, tipoLote, mercados, lojas, volta, pedidos, fechou, rs }
  * `dados` (gravado por quem chama): { apps, horarios, feitos, leituras, cicloLojas, itensParciais, paginasLidas }.
- * `lista()` devolve os itens prontos para procurar: [{ chave, nome, termo, termoChave, item }].
+ * `lista()` devolve os itens prontos para procurar: [{ chave, nome, termo, termoChave, item }], ou null se ainda não há lista.
  */
 const horaSp = require('./hora-sp');
 const L = require('./marketplaces/apps-leitores');
@@ -114,7 +114,7 @@ function conexoesDe(A, agora = Date.now) {
 }
 
 
-function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, lista = () => [], entregar, contarCompativeis = () => null, depoisDasFotos = async () => {}, aoMudar = () => {}, pontos = null, recuperar = [], log = () => {}, agora = Date.now }) {
+function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, lista = () => [], entregar, contarCompativeis = () => null, depoisDasFotos = async () => {}, aoMudar = () => {}, antesDeCada = null, pontos = null, recuperar = [], log = () => {}, agora = Date.now }) {
   for (const k of ['apps', 'horarios', 'feitos', 'leituras', 'cicloLojas', 'itensParciais']) A[k] = A[k] || {};
   const horarios = () => horariosDe(A);
   const diario = LA.criarDiarioDeLeituras({ dados: A.leituras, agora });
@@ -186,6 +186,7 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
         atual = fila.shift();
         cancelando = false;
         aoMudar();
+        if (antesDeCada) await antesDeCada(); // o leitor separado aproveita o intervalo entre dois trabalhos para reiniciar
         let r = null;
         try { r = await atual.rodar(atual); }
         catch (e) { log(`! apps: ${atual.chave}: ${e.message}`); }
@@ -215,7 +216,6 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
     if (fora.length || parando) { log(`apps: leitura cancelada (${fora.length + (parando ? 1 : 0)})`); aoMudar(); }
     return fora.length + (parando ? 1 : 0);
   }
-
 
   /** "Encartes: 4 lidos, 10 páginas, parou por fim do encarte, 3 já vistas" a partir do resumo do leitor de encartes. */
   function textoDosEncartes(e) {
@@ -312,7 +312,7 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
   let lendoFotos = null;
   function lerFotosPendentes() {
     if (lendoFotos) return lendoFotos;
-    const lojas = fotosEncarte.lojasParaLer().filter((loja) => atual?.chave !== 'mercado:' + loja); // a leitura em curso já cuida das dela
+    const lojas = fotosEncarte.lojasParaLer().filter((loja) => atual?.chave !== 'mercado:' + loja && !pontos?.ler(loja)); // a leitura em curso (ou a retomar) já cuida das dela
     if (!lojas.length) return Promise.resolve(0);
     lendoFotos = (async () => {
       let total = 0;
@@ -345,7 +345,6 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
     const a = A.apps[loja] || {};
     A.apps[loja] = { ...a, n: (a.n || 0) + novas, ...(a.parcial && reg.situacao === 'completa' ? { em: reg.fim, ultimoSucesso: reg.fim, motivo: null, parcial: false } : {}) };
   }
-
 
   function jobMercado(loja, dono) {
     return pedir({ chave: 'mercado:' + loja, dono, rotulo: `Lendo app ${L.NOMES[loja].de}…`, rodar: async () => {
@@ -432,7 +431,8 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
    */
   function refazer(ev) {
     if (ev.tipo === 'mercado' && diario.de(ev.loja).ultima?.situacao === 'lendo') { diario.terminar(ev.loja, ev.medida); anotarApp(ev.loja, ev.r, null, 'mercado', ev.medida); }
-    if (ev.tipo === 'item') anotarItem(ev);
+    if (ev.tipo === 'item') { anotarItem(ev); if (ev.volta) ciclos.juntar(ev.itemChave, ev.respostas.slice(0, ev.novas)); }
+    if (ev.tipo === 'lote') for (const loja of ev.fechou || []) fecharLoja(loja);
     if (ev.tipo === 'promocoes') anotarPromocoes(ev);
     if (ev.tipo === 'fotos') corrigirEspera(ev.loja, ev.produtos.length);
   }
@@ -474,6 +474,25 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
     rodarLote(lote, quais);
     return { ok: true, mensagem: ocupado ? 'Na fila. Começo assim que terminar a leitura de agora.' : 'Começando a leitura dos apps.', fim: lote.fim };
   }
+  /**
+   * Pedido que um reinício cortou: só o que falta dele. App lido por inteiro depois de `desde` não é aberto de novo, e as
+   * lojas seguem da lista de onde pararam. `rsAntes`: o que já tinha sido entregue, para o resumo do fim valer pelo pedido todo.
+   */
+  function retomarPedido({ alvo, desde, pedido, dono = true, rsAntes = [] }) {
+    const quais = alvosDe(alvo);
+    if (!quais) return null;
+    const lido = (loja) => { const u = diario.de(loja).ultima; return !!u && u.inicio >= desde && !['lendo', 'reinicio'].includes(u.codigo || u.situacao); };
+    const itens = lista() || [];
+    const chaves = itens.map((i) => i.chave), id = `retoma:${agora()}:${lotes.length}`;
+    // volta já terminada depois do pedido não recomeça
+    const lojas = quais.lojas.filter((loja) => (ciclos.aberto(loja) ? ciclos.reabrir(loja, chaves) : (A.cicloLojas[loja]?.fim || 0) < desde && ciclos.abrir(loja, chaves, id)));
+    const lote = { id, alvo, jobs: [], pedidos: [pedido], inicio: agora(), rsAntes, tipo: quais.lojas.length ? 'consulta_item' : 'mercado', ...(lojas.length ? { ciclo: true, lojas } : {}) };
+    for (const loja of quais.mercados) if (!lido(loja)) lote.jobs.push(jobMercado(loja, dono));
+    if (lojas.length) pedirOQueFalta(lote, itens, lojas, dono);
+    log(`apps: ${alvo}: retomando o pedido de onde parou (${lote.jobs.length} leituras)`);
+    rodarLote(lote, quais);
+    return lote.fim;
+  }
   /** Um item da volta. Se outra busca igual já estava na fila, a resposta dela vale para esta volta. */
   function pedirDaVolta(item, lojas, dono, lote) {
     const job = jobItem(item, lojas, dono, lote), chave = item.chave;
@@ -486,28 +505,32 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
   }
   /** Continua a volta das lojas de onde parou: só os itens (e promoções) que faltam em cada uma. */
   function continuarLojas(quais) {
-    const itens = lista(), chaves = itens.map((i) => i.chave);
+    const itens = lista() || [], chaves = itens.map((i) => i.chave);
     const lojas = quais.filter((loja) => ciclos.reabrir(loja, chaves));
     for (const loja of quais) if (!lojas.includes(loja)) diario.de(loja).repetir = null; // passou da validade: o próximo horário lê
     if (!lojas.length) return [];
     const lote = { id: `continua:${agora()}:${lotes.length}`, alvo: 'continua', jobs: [], pedidos: [], inicio: agora(), tipo: 'refresh_lote', ciclo: true, lojas };
-    for (const item of itens) {
-      const faltam = lojas.filter((loja) => ciclos.pendente(loja, item.chave));
-      if (faltam.length) pedirDaVolta(item, faltam, false, lote);
-    }
-    for (const loja of lojas) if (ciclos.promocoesPendentes(loja)) lote.jobs.push(jobPromocoes(loja, false, lote));
+    pedirOQueFalta(lote, itens, lojas, false);
     log(`apps: ${lojas.join(', ')}: continuando a lista de onde parou (${lote.jobs.length} buscas)`);
     rodarLote(lote, { mercados: [], lojas });
     return lojas;
+  }
+  function pedirOQueFalta(lote, itens, lojas, dono) {
+    for (const item of itens) {
+      const faltam = lojas.filter((loja) => ciclos.pendente(loja, item.chave));
+      if (faltam.length) pedirDaVolta(item, faltam, dono, lote);
+    }
+    for (const loja of lojas) if (ciclos.promocoesPendentes(loja)) lote.jobs.push(jobPromocoes(loja, dono, lote));
   }
   function rodarLote(lote, quais) {
     lotes.push(lote);
     lote.fim = Promise.all(lote.jobs.map((j) => j.promessa)).then(async (rs) => {
       lotes.splice(lotes.indexOf(lote), 1);
-      for (const loja of lote.lojas || []) if (!lotes.some((l) => l.lojas?.includes(loja))) fecharLoja(loja);
-      const r = await entregar({ tipo: 'lote', alvo: lote.alvo, tipoLote: lote.tipo, mercados: quais.mercados.length > 0, lojas: quais.lojas.length > 0, pedidos: lote.pedidos,
-        volta: lote.alvo === 'continua' ? { ...ciclos.contagem(LOJAS), ids: Object.fromEntries(LOJAS.map((l) => [l, A.cicloLojas[l]?.id || null])) } : null, // a volta inteira, não só o que faltava
-        rs });
+      const fechou = (lote.lojas || []).filter((loja) => !lotes.some((l) => l.lojas?.includes(loja)));
+      fechou.forEach(fecharLoja);
+      const r = await entregar({ tipo: 'lote', alvo: lote.alvo, tipoLote: lote.tipo, mercados: quais.mercados.length > 0, lojas: quais.lojas.length > 0, pedidos: lote.pedidos, fechou,
+        volta: lote.alvo === 'continua' || (lote.rsAntes && quais.lojas.length) ? { ...ciclos.contagem(LOJAS), ids: Object.fromEntries(LOJAS.map((l) => [l, A.cicloLojas[l]?.id || null])) } : null, // a volta inteira, não só o que faltava
+        rs: [...(lote.rsAntes || []), ...rs] });
       salvar();
       return r;
     });
@@ -579,13 +602,14 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
   /** Chamado de minuto em minuto: dispara a leitura do horário que chegou (uma vez, até 3 horas depois). */
   function tique() {
     const disparados = [];
+    const grupos = ['mercados', 'lojas'].filter((g) => g !== 'lojas' || lista()); // sem a lista da Casa ainda, as lojas esperam
     const novos = new Set();
-    for (const grupo of ['mercados', 'lojas']) {
+    for (const grupo of grupos) {
       const slot = slotDe(horarios()[grupo]);
       if (slot && A.feitos[grupo] !== slot.id && slot.atraso * 60000 <= 3 * HORA) novos.add(grupo);
     }
-    retomarInterrompidas(['mercados', 'lojas'].filter((g) => !novos.has(g)));
-    for (const grupo of ['mercados', 'lojas']) {
+    retomarInterrompidas(grupos.filter((g) => !novos.has(g)));
+    for (const grupo of grupos) {
       const slot = slotDe(horarios()[grupo]);
       if (!slot || A.feitos[grupo] === slot.id || slot.atraso * 60000 > 3 * HORA) continue;
       A.feitos[grupo] = slot.id;
@@ -605,7 +629,7 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
     return { atual: atual && { chave: atual.chave, rotulo: atual.rotulo }, fila: fila.map((j) => ({ chave: j.chave, rotulo: j.rotulo })),
       progresso: atual && atual.rotulo + (lote && lote.jobs.length > 1 ? ` ${lote.jobs.indexOf(atual) + 1} de ${lote.jobs.length}` : '') };
   }
-  return { atualizar, pedirItem, pedirAvulso, cancelar, parar: () => (cancelando ? 'cancelado' : null), lerFotosPendentes, tique, retomarInterrompidas, configurar, horarios, situacao, alvosDe,
+  return { atualizar, retomarPedido, pedirItem, pedirAvulso, cancelar, parar: () => (cancelando ? 'cancelado' : null), lerFotosPendentes, tique, retomarInterrompidas, configurar, horarios, situacao, alvosDe,
     painel: () => montarPainel(A, situacao(), agora), problemas: () => problemasDe(A), conexoes: () => conexoesDe(A, agora), ocioso: () => !atual && !fila.length };
 }
 module.exports = { criarMotor, montarPainel, problemasDe, conexoesDe, horariosDe, lerHorarios, PADRAO, ROTULO_GRUPO, MERCADOS, LOJAS };
