@@ -596,7 +596,8 @@ async function lerImagemParaApps(base, caminhoAbsoluto, opcoes = {}) {
     const e = leitura.erroIa, limite = !!e && (e.limiteUso || /\blimit\b|limite|cota|quota/i.test(e.message || ''));
     throw Object.assign(new Error('imagem não lida'), { codigo: limite ? 'iaLimite' : 'iaFora', voltaEm: (e && e.voltaEm) || null });
   }
-  return leitura.itens || [];
+  const { inicio, validade } = leitura.periodo || {};
+  return (leitura.itens || []).map((i) => (validade ? { ...i, ...(inicio ? { inicio } : {}), validade } : i));
 }
 
 module.exports = { lerImagemParaApps, criarOfertas, ofertasParaCasa, periodoOfertas, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv, lerOcr, lerOcrTsv, prepararParaOcr, lerImagemComClaude, itensDaResposta, lerOfertasDaImagem, MERCADOS_PADRAO, encaixaOferta, classificarOferta, chaveParecida };

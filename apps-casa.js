@@ -525,13 +525,17 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   // ---------- trabalhos ----------
   /** Jornal/encarte lidos por imagem viram ofertas no mesmo histórico do app; só a página lida deixa de ser relida. */
   function ofertasDasFotos(loja, lidas) {
-    const digests = lidas.map((f) => f.digest).filter(Boolean), ofertasLidas = [];
-    for (const it of lidas.flatMap((f) => f.itens)) {
+    const digests = lidas.map((f) => f.digest).filter(Boolean);
+    if (digests.length && typeof apps.marcarLidas === 'function') apps.marcarLidas(loja, digests);
+    return ofertasDosItens(loja, lidas.flatMap((f) => f.itens));
+  }
+  function ofertasDosItens(loja, itensLidos) {
+    const ofertasLidas = [];
+    for (const it of itensLidos) {
       const nome = String(it.produto || it.nome || '').trim().slice(0, 160), preco = Number(it.preco);
       if (nome.length < 3 || !(preco > 0)) continue;
-      ofertasLidas.push({ loja, produto: nome, preco, de: null, quantidade: null, medida: null, pacote: null, kit: false, exclusiva: false, validade: it.validade || null, frete: null, condicao: null });
+      ofertasLidas.push({ loja, produto: nome, preco, de: null, quantidade: null, medida: null, pacote: null, kit: false, exclusiva: false, validade: it.validade || null, ...(it.validade && it.inicio ? { inicio: it.inicio } : {}), frete: null, condicao: null });
     }
-    if (digests.length && typeof apps.marcarLidas === 'function') apps.marcarLidas(loja, digests);
     return ofertasLidas;
   }
   /** Fotos que esperavam a IA: lê as que já podem ser tentadas, sem abrir app nenhum. Uma rodada por vez. */
@@ -584,6 +588,9 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       for (const arq of r.capturas || []) fotosEncarte.guardar({ loja, arq, digest: r.digests?.[arq] || null });
       const lidas = await fotosEncarte.ler(loja);
       produtos.push(...ofertasDasFotos(loja, lidas));
+      // página já lida que continua no app: as ofertas dela seguem valendo hoje, sem gastar a IA
+      const jaTem = new Set(produtos.map((p) => p.produto + '|' + p.preco));
+      produtos.push(...ofertasDosItens(loja, (r.jaLidas || []).flatMap((d) => fotosEncarte.ofertasDaPagina?.(loja, d) || [])).filter((p) => !jaTem.has(p.produto + '|' + p.preco)));
       const visto = r.encartes || {};
       const naoLidas = Math.min(fotosEncarte.pendentes(loja), (r.capturas || []).length + (visto.esperando || 0));
       const r2 = { ...r, produtos };
