@@ -166,3 +166,15 @@ test('f11-1 j) tokens do protótipo no CSS: escala de letra, três botões, selo
     assert.ok(css.includes(cls + ' {') || css.includes(cls + ','), cls);
   assert.match(css, /@media \(max-width: 780px\) \{\s*\.nav-principal \{ grid-template-columns: repeat\(5,/);
 });
+
+test('painel: nenhum nome global se repete entre os arquivos da tela (o último a carregar trocaria a função do outro)', () => {
+  const fs = require('node:fs'), pasta = require('node:path').join(__dirname, 'painel-web'), donos = new Map(), repetidos = [];
+  for (const arquivo of fs.readdirSync(pasta).filter((f) => /^app.*\.js$/.test(f))) {
+    for (const [, nome] of fs.readFileSync(require('node:path').join(pasta, arquivo), 'utf8').matchAll(/^(?:async )?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)) {
+      if (donos.has(nome)) repetidos.push(nome + ': ' + donos.get(nome) + ' e ' + arquivo);
+      donos.set(nome, arquivo);
+    }
+  }
+  assert.ok(donos.size > 100, 'leu os arquivos da tela');
+  assert.deepEqual(repetidos, []);
+});
