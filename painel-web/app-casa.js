@@ -431,7 +431,7 @@ function novaEntradaEstoque(chave = 'novo-item', inicial = 'tem') {
   const estado = campo(chave + '-estado', 'select');
   estado.append(...[['tem', 'Em estoque'], ['acabando', 'Acabando'], ['acabou', 'Acabou']].map(([k, r]) => el('option', { value: k }, r)));
   estado.value = rascunhos.get(chave + '-estado') || inicial;
-  const disponivel = campoCasa(chave + '-disponivel', { placeholder: 'Vazio = não informada (diferente de 0)', inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{0,3}' });
+  const disponivel = campoCasa(chave + '-disponivel', { placeholder: 'Deixe vazio se não souber', inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{0,3}' });
   const minimo = campoCasa(chave + '-minimo', { placeholder: 'Ex.: 1', inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{0,3}' });
   return formularioCasa(chave, 'Adicionar', () => nome.value.trim() && {
     acao: 'estoqueNovo', nome: nome.value.trim(), estado: estado.value,
@@ -471,7 +471,7 @@ function botoesSituacao(e) {
 /** Quantidade e remover: as mesmas ações mudam o mesmo estoque em qualquer aba. */
 function controlesDeEstoque(e, chave) {
   const nome = maiuscula(e.nome);
-  const qtd = campoCasa(chave + '-qtd', { value: e.qtd ?? '', placeholder: 'Vazio = não informada (diferente de 0)', inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{0,3}' });
+  const qtd = campoCasa(chave + '-qtd', { value: e.qtd ?? '', placeholder: 'Deixe vazio se não souber', inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{0,3}' });
   const minimo = campoCasa(chave + '-minimo', { value: e.minimo ?? 1, inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{0,3}', placeholder: 'Ex.: 1' });
   return {
     quantidade: formularioCasa(chave + '-qtd', 'Salvar', () => qtd.reportValidity() && minimo.reportValidity()
