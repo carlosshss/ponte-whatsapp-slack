@@ -875,7 +875,7 @@ test('aspirador: reinício com o robô no meio do cômodo: a passada dele conta,
   } finally { clearTimeout(fimDaPassada); await r.cancelar(); await f.fechar(); }
 });
 
-test('aspirador: reinício com o robô carregando na base: continua esperando os 40% em vez de sair com 33%', async () => {
+test('aspirador: reinício com o robô carregando na base: continua esperando os 60% em vez de sair com 33%', async () => {
   const f = await roboFalso({ limpezaMs: 100 }).iniciar();
   const pasta = pastaRobo(f.porta);
   fs.writeFileSync(path.join(pasta, 'plano.json'), JSON.stringify({ versao: 1, plano: { id: 1, situacao: 'rodando', atual: 0, inicio: new Date().toISOString(), opcoes: { panoACada: 0, terminarNaBase: true },
@@ -885,10 +885,12 @@ test('aspirador: reinício com o robô carregando na base: continua esperando os
   const d = depsTeste(r);
   try {
     await tique(d);
-    const espera = () => (r.planoAtual()?.mensagens || []).some((m) => /bateria em 33%; espero carregar até 40%/.test(m.texto || m));
+    const espera = () => (r.planoAtual()?.mensagens || []).some((m) => /bateria em 33%; espero carregar até 60%/.test(m.texto || m));
     assert.ok(await esperarAte(espera, 5000), JSON.stringify(r.planoAtual()));
-    assert.deepEqual(f.comodosLimpos, []);
-    f.mudar({ 6: 41 });
+    f.mudar({ 6: 45 });
+    await new Promise((ok) => setTimeout(ok, 300));
+    assert.deepEqual(f.comodosLimpos, [], 'com 45% ainda espera');
+    f.mudar({ 6: 61 });
     assert.ok(await esperarAte(() => r.planoAtual() && r.planoAtual().situacao === 'concluido', 8000), JSON.stringify(r.planoAtual()));
     assert.deepEqual(f.comodosLimpos, [1]);
   } finally { await r.cancelar(); await f.fechar(); }

@@ -220,7 +220,7 @@ const TEMPOS = {
   batida: 10000, passoLongo: 200,
   semResposta: 20000, avisoRepetido: 10 * 60000, avisosPorHora: 30, acompanhar: 15000, limiteGeral: 4 * 3600000,
 };
-const BATERIA_MINIMA = 20, BATERIA_PASSADA = 30, BATERIA_RETOMA = 40, VOLTA_SOZINHO = 21, CHEIA = 95;
+const BATERIA_MINIMA = 20, BATERIA_PASSADA = 30, BATERIA_SEM_RETOMADA = 40, BATERIA_RETOMA = 60, VOLTA_SOZINHO = 21, CHEIA = 95;
 
 // ------------------------------------------------------------------ conexão curta com o robô
 class Sessao {
@@ -700,7 +700,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
   const checar = (job) => { if (job.cancelado) throw new Interrompido(job.motivoCancelar); if (job.pular) throw new Pulado(); };
   const bateria = (d) => inteiro(d && d[DP.bateria]) ?? 0;
   const retomaSozinho = (d) => d[DP.retomar] !== false && d[DP.naoPerturbe] !== true;
-  const minimoPassada = (d) => (retomaSozinho(d) ? BATERIA_PASSADA : BATERIA_RETOMA);
+  const minimoPassada = (d) => (retomaSozinho(d) ? BATERIA_PASSADA : BATERIA_SEM_RETOMADA);
 
   /** Leitura no plano: aguenta falhas passageiras por até T.leitura. */
   async function lerPlano(job) {
