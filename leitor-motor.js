@@ -375,7 +375,12 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
       produtos.push(...ofertasDasFotos(loja, lidas));
       // página já lida que continua no app: as ofertas dela seguem valendo hoje, sem gastar a IA
       const jaTem = new Set(produtos.map((p) => p.produto + '|' + p.preco));
-      produtos.push(...ofertasDosItens(loja, (r.jaLidas || []).flatMap((d) => fotosEncarte.ofertasDaPagina?.(loja, d) || [])).filter((p) => !jaTem.has(p.produto + '|' + p.preco)));
+      produtos.push(...ofertasDosItens(loja, (r.jaLidas || []).flatMap((d) => fotosEncarte.ofertasDaPagina?.(loja, d) || [])).filter((p) => {
+        const k = p.produto + '|' + p.preco;
+        if (jaTem.has(k)) return false;
+        if (loja === 'brasilAtacadista') jaTem.add(k); // as páginas do Jornal se sobrepõem: a mesma oferta está em duas
+        return true;
+      }));
       const visto = r.encartes || {};
       const naoLidas = Math.min(fotosEncarte.pendentes(loja), Math.max((r.capturas || []).length, visto.paginas || 0) + (visto.esperando || 0));
       const r2 = { ...r, produtos };
