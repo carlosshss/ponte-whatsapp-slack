@@ -34,9 +34,26 @@ function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = 
   };
   const mudar = (mud) => { Object.assign(dps, mud); avisar(mud); };
   const voltarBase = () => { mudar({ 3: 'chargego', 5: 'to_charge', 2: false }); depois(voltaMs, () => mudar({ 5: 'charging' })); };
+  // barreiras (DP 105): só aceita o quadro curto com a soma do CORPO e o tamanho exato; relata (soma inteira) depois da sincronização completa
+  const passos = new Set();
+  const quadroRelato = (corpo) => { const b = Buffer.from([0xaa, corpo.length, ...corpo]); let s = 0; for (const x of b) s = (s + x) % 256; return Buffer.concat([b, Buffer.from([s])]); };
+  function comandoBarreiras(v) {
+    const b = Buffer.from(String(v), 'base64'), corpo = b.subarray(2, -1);
+    if (!r.barreiras || b[0] !== 0xaa || b[1] !== corpo.length || corpo.reduce((a, x) => (a + x) % 256, 0) !== b[b.length - 1]) return false;
+    const bytes = { 0x11: 8, 0x14: 16 }[corpo[0]];
+    if (bytes) { if (corpo.length !== 2 + corpo[1] * bytes) return false; r.barreiras[corpo[0]] = Buffer.from(corpo.subarray(1)); r.comandosBarreira = (r.comandosBarreira || 0) + 1; return true; }
+    if (corpo[0] !== 0x30 || corpo.length !== 1) return false;
+    if (['104', '106', '108'].every((k) => passos.has(k)) && !r.semRelato) {
+      depois(30, () => avisar({ 105: Buffer.concat([[0x23, 0], [0x20, 0], [0x24, ...r.barreiras[0x14]], [0x21, ...r.barreiras[0x11]]].map(quadroRelato)).toString('base64') }));
+    }
+    passos.clear();
+    return true;
+  }
   function aplicar(novo) {
     r.recebidos.push(novo);
     for (const [k, v] of Object.entries(novo)) {
+      if (r.barreiras && ['104', '106', '108'].includes(k)) { passos.add(k); continue; }
+      if (k === '105' && comandoBarreiras(v)) continue;
       if (k === '105') {
         const q = P.lerQuadroComodos(v);
         if (!q || q.cmd !== 0x37 || q.ids.some((id) => !COMODOS.some((c) => c[1] === id))) { mudar({ 109: 512 }); depois(5, () => mudar({ 109: 0 })); continue; }
@@ -715,7 +732,7 @@ test('aspirador: falha do robô vira aviso em português e o plano para', async 
 });
 
 test('aspirador: depois da falha, o dono retoma o plano do ponto em que parou (painel), mesmo com a ponte reiniciada', async () => {
-  const f = await roboFalso().iniciar(), pasta = pastaRobo(f.porta);
+  const f = await roboFalso({ limpezaMs: 250 }).iniciar(), pasta = pastaRobo(f.porta);
   const r1 = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
   let p = null, r2 = null;
   try {
@@ -957,4 +974,59 @@ test('aspirador: robô some no meio do cômodo: um aviso só, e o plano para dep
     assert.equal(avisosRobo.filter((x) => /sem resposta do robô/.test(x)).length, 1, avisosRobo.join(' | '));
     assert.ok(avisosRobo.some((x) => /Perdi a conexão com o robô durante Sala \(robô ocupado/.test(x)), avisosRobo.join(' | '));
   } finally { await r.cancelar(); await f.fechar(); }
+});
+
+// ---------- barreiras pela rede local (sessão longa) ----------
+const B = require('./robo-barreiras');
+const GEO_FALSA = { origin_x: 2370, origin_y: 1150, offset_x: 11, offset_y: 25 };
+const TEMPOS_BARR = { ...TEMPOS, batida: 60, passoLongo: 5, barreiras: { entreComandos: 15, antesDoSync: 15, entreSync: 10, relato: 600 } };
+function roboComBarreiras(f, barreiras = { 0x11: Buffer.from([0]), 0x14: Buffer.from([0]) }) {
+  f.barreiras = barreiras;
+  const pasta = pastaRobo(f.porta);
+  fs.writeFileSync(path.join(pasta, 'mapa.json'), JSON.stringify({ comodos: COMODOS.map(([nome, id]) => ({ nome, id, passadas: 1 })), geometria: GEO_FALSA, imagemPng: PNG_1X1, paredes: [], areas: [], dispositivo: ID }));
+  // a planta do teste tem 1x1: troca o tamanho no cabeçalho do PNG
+  const m = JSON.parse(fs.readFileSync(path.join(pasta, 'mapa.json'))), png = Buffer.from(m.imagemPng, 'base64'); png.writeUInt32BE(381, 16); png.writeUInt32BE(145, 20);
+  fs.writeFileSync(path.join(pasta, 'mapa.json'), JSON.stringify({ ...m, imagemPng: png.toString('base64') }));
+  return { pasta, r: robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS_BARR }) };
+}
+const P1 = [[0.2, 0.5], [0.3, 0.5]], P2 = [[0.5, 0.2], [0.5, 0.6]], Z1 = [[0.1, 0.1], [0.2, 0.1], [0.2, 0.3], [0.1, 0.3]];
+
+test('barreiras na rede local: 2 paredes e 1 zona confirmadas pelo robô falso, em uma conexão só e com batimento', async () => {
+  const f = await roboFalso().iniciar(), { r, pasta } = roboComBarreiras(f), b = r.barreiras();
+  try {
+    assert.equal(b.enviar({ paredes: [P1, P2], zonas: [Z1], versao: b.situacao().versao }).ok, true);
+    const u = await b._trabalho(), s = b.situacao();
+    assert.equal(u.situacao, 'confirmado', u.texto); assert.equal(f.conexoes, 1); assert.equal(f.barreiras[0x11][0], 2); assert.equal(f.barreiras[0x14][0], 1);
+    assert.deepEqual([s.paredes.length, s.zonas.length], [2, 1]); assert.ok(s.confirmadoEm);
+    const arq = path.join(pasta, 'barreiras.json'); assert.equal(fs.statSync(arq).mode & 0o777, 0o600); assert.doesNotMatch(fs.readFileSync(arq, 'utf8'), new RegExp(CHAVE + '|' + ID));
+    // outro processo (ponte reiniciada) vê o que o robô confirmou
+    assert.equal(robo.criarRobo({ pasta, portaAnuncio: 1 }).barreiras().situacao().versao, s.versao);
+  } finally { await f.fechar(); }
+});
+test('barreiras na rede local: enquanto espera o relato, ler e parar são atendidos na hora, e plano novo é recusado', async () => {
+  const f = await roboFalso().iniciar(), { r } = roboComBarreiras(f), b = r.barreiras();
+  f.semRelato = true;
+  try {
+    b.ler();
+    await esperarAte(() => f.recebidos.some((x) => x[105] === B.SINCRONIZAR));
+    assert.equal((await r.estado()).ok, true); assert.equal((await r.acao('parar')).ok, true);
+    assert.ok(b.situacao().andamento, 'atendeu sem esperar a leitura terminar'); assert.equal(f.conexoes, 1);
+    for (const x of [await r.plano([{ comodo: 'sala' }]), await r.acao('iniciar'), await r.acao('base')]) { assert.equal(x.ok, false); assert.equal(x.motivo, 'barreiras'); }
+    assert.equal((await b._trabalho()).situacao, 'sem-leitura'); assert.equal(f.comandosBarreira, undefined, 'ler não limpa nem cria');
+    assert.equal((await r.estado()).ok, true, 'depois volta à conexão curta'); assert.equal(f.conexoes, 2);
+  } finally { await f.fechar(); }
+});
+test('barreiras na rede local: robô limpando recusa; queda no meio avisa que pode ter ficado sem barreiras; nada é repetido', async () => {
+  const f = await roboFalso().iniciar(), { r } = roboComBarreiras(f), b = r.barreiras();
+  try {
+    f.mudar({ 5: 'selectroom' });
+    b.ler(); assert.equal((await b._trabalho()).situacao, 'recusado');
+    f.mudar({ 5: 'charging' });
+    b.enviar({ paredes: [P1], zonas: [], versao: b.situacao().versao });
+    await esperarAte(() => f.comandosBarreira >= 1);
+    for (const s of f.abertas) s.destroy();
+    assert.equal((await b._trabalho()).situacao, 'interrompido');
+    const n = f.recebidos.length; await new Promise((ok) => setTimeout(ok, 100)); assert.equal(f.recebidos.length, n);
+    assert.equal((await r.plano([{ comodo: 'sala' }])).ok, true, 'a reserva foi solta'); await r.cancelar();
+  } finally { await f.fechar(); }
 });

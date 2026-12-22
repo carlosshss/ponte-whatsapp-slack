@@ -75,7 +75,7 @@ const ASP_MEXE = 'Vai mover o robô. Confirmar?';
 let aspiradorPainel = { dados: null, erro: false, lendoEstado: false, acao: '', lidoEm: 0 };
 let requisicaoAspirador = null, formAspirador = null, confirmaAspirador = null, versaoFormAspirador = 0;
 const naAbaAspirador = () => !!D && destinoAtual()[0] === 'aspirador';
-const desenharAspirador = () => { if (naAbaAspirador()) desenhar(); };
+const desenharAspirador = () => { if (plantaGesto) { plantaPendente = true; return; } if (naAbaAspirador()) desenhar(); }; // no meio de um traço na planta, espera o dedo sair
 const planoAtivo = (p) => !!p && (p.situacao === 'rodando' || p.situacao === 'esperando-pano');
 
 function carregarAspirador() {
@@ -336,23 +336,6 @@ function arrastarComodo(ev, alca, f, mudou) {
   document.addEventListener('pointerup', soltar);
   document.addEventListener('pointercancel', soltar);
 }
-function cartaoMapaAspirador(x) {
-  const m = x.mapa;
-  if (!m || !m.imagem) return null;
-  const f = formAspirador, p = x.plano;
-  const marcados = new Set(f ? f.ordem.filter((n) => f.sel.get(n)?.marcado) : []);
-  const agora = p && p.situacao === 'rodando' && p.atual != null ? p.itens[p.atual]?.comodo : null;
-  const areas = m.comodos.filter((c) => c.limites).map((c) => {
-    const [x0, y0, x1, y1] = c.limites, pc = (n) => (n * 100).toFixed(2) + '%';
-    return el('span', { class: 'aspirador-area' + (c.nome === agora ? ' agora' : !planoAtivo(p) && marcados.has(c.nome) ? ' marcado' : ''),
-      style: 'left:' + pc(x0) + ';top:' + pc(y0) + ';width:' + pc(x1 - x0) + ';height:' + pc(y1 - y0), title: c.nome }, el('span', {}, c.nome));
-  });
-  return el('section', { class: 'cartao asp-cartao aspirador-mapa asp-mapa' },
-    dobra('asp-planta', el('span', { class: 'asp-dobra-t' }, el('b', {}, 'Planta da casa')),
-      el('div', { class: 'aspirador-planta' }, el('img', { src: m.imagem, alt: 'Planta da casa salva pelo programa do notebook' }), areas),
-      el('p', { class: 'suave' }, 'Planta copiada do programa do notebook. O contorno de cada cômodo é aproximado' +
-        (agora ? '; em laranja, o cômodo que está sendo limpo.' : marcados.size ? '; em verde, os marcados para limpar.' : '.'))));
-}
 /** Padrões do robô. Sucção e água salvam ao tocar, o volume ao soltar o controle, os interruptores ao virar. Sem "Agora:" (a opção acesa já mostra). */
 function cartaoAjustesAspirador(x) {
   const a = x.estado?.ok ? x.estado.ajustes : null;
@@ -381,7 +364,7 @@ function cartaoAjustesAspirador(x) {
 }
 let aspDobrasDecididas = false;
 function abaAspirador() {
-  if (!aspDobrasDecididas) { aspDobrasDecididas = true; if (window.innerWidth >= 700) { abertos.add('asp-planta'); abertos.add('asp-ajustes'); } }
+  if (!aspDobrasDecididas) { aspDobrasDecididas = true; if (window.innerWidth >= 700) { abertos.add('asp-ajustes'); } }
   const o = [cabecalho('Aspirador', 'Robô Smart 700 · o mesmo do comando "aspirador" no WhatsApp')];
   const a = aspiradorPainel, x = a.dados;
   if (!x) return [...o, a.erro ? el('div', { class: 'cartao' }, estadoVazio(typeof a.erro === 'string' ? a.erro : 'Não consegui abrir o aspirador.'),
@@ -391,12 +374,13 @@ function abaAspirador() {
   const ativo = planoAtivo(x.plano);
   return [...o, a.erro ? seloNaoAtualizou({ em: a.falhouEm, aoTentar: () => carregarAspirador() }) : null,
     el('div', { class: 'asp-grade' },
-      el('div', { class: 'asp-coluna' }, cartaoControleAspirador(x), x.plano ? cartaoPlanoAspirador(x.plano) : null, cartaoMapaAspirador(x)),
-      el('div', { class: 'asp-coluna' }, ativo ? null : cartaoMontarAspirador(x), cartaoAjustesAspirador(x)))];
+      el('div', { class: 'asp-coluna' }, cartaoControleAspirador(x), x.plano ? cartaoPlanoAspirador(x.plano) : null),
+      el('div', { class: 'asp-coluna' }, ativo ? null : cartaoMontarAspirador(x), cartaoAjustesAspirador(x)),
+      cartaoMapaAspirador(x))];
 }
 // andamento do plano: lê a ponte (não o robô) a cada 5 s com o plano rodando; parado, a cada 60 s
 setInterval(() => {
   if (!csrf || emAcao || document.visibilityState !== 'visible' || !naAbaAspirador() || !aspiradorPainel.dados) return;
-  if (planoAtivo(aspiradorPainel.dados.plano) || Date.now() - aspiradorPainel.lidoEm > 60000) carregarAspirador();
+  if (planoAtivo(aspiradorPainel.dados.plano) || aspiradorPainel.dados.barreiras?.andamento || Date.now() - aspiradorPainel.lidoEm > 60000) carregarAspirador();
 }, 5000);
 

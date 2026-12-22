@@ -475,7 +475,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
 
   // ---------- aba Aspirador: o MESMO robô dos comandos "aspirador ..." do WhatsApp (robo-aspirador.js) ----------
   // Só usa as funções do módulo. Nada de chave, IP ou id do robô sai daqui. Uma ação de cada vez, sem repetir sozinho.
-  const ASP_ACOES = new Set(['iniciar', 'plano', 'pausar', 'retomar', 'parar', 'base', 'localizar', 'continuar', 'cancelar', 'ajustar', 'retomarPlano', 'limparFalha', 'comodoPronto']);
+  const ASP_ACOES = new Set(['iniciar', 'plano', 'pausar', 'retomar', 'parar', 'base', 'localizar', 'continuar', 'cancelar', 'ajustar', 'retomarPlano', 'limparFalha', 'comodoPronto', 'barreirasLer', 'barreirasEnviar']);
   const ASP_MEXE = new Set(['iniciar', 'plano', 'retomar', 'retomarPlano', 'base', 'localizar', 'comodoPronto']); // mexem o robô: só com a confirmação da tela
   const ASP_SUCCAO = ['baixa', 'normal', 'alta'], ASP_AGUA = ['desligada', 'baixa', 'media', 'alta'];
   const ASP_PASSADAS = 5, ASP_PANO = 20, ASP_COMODOS = 20; // os mesmos limites de robo-aspirador.js (plano)
@@ -516,6 +516,10 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     }).filter((c) => c.nome);
     return { imagem: 'data:image/png;base64,' + png, comodos };
   }
+  /** Paredes virtuais e zonas proibidas em frações da planta (sem IP, id ou chave), ou null se este robô não tem o recurso. */
+  function aspBarreiras() {
+    try { return aspirador.barreiras ? aspirador.barreiras().situacao() : null; } catch { return null; }
+  }
   function aspPadroes() {
     let m; try { m = aspirador.mapa(); } catch { m = null; }
     const p = (m && m.padroes) || {};
@@ -534,11 +538,12 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
   /** Pedido da tela → pedido ao módulo, ou {erro}. Só ações, cômodos e valores da lista; nada a mais no corpo. */
   function aspValidar(c) {
     if (!c || typeof c !== 'object' || Array.isArray(c) || typeof c.acao !== 'string' || !ASP_ACOES.has(c.acao)) return { erro: 'Ação do aspirador desconhecida.' };
-    const aceitos = ['acao', 'confirmado', ...({ plano: ['itens', 'panoACada', 'terminarNaBase', 'succao', 'agua'], ajustar: ['succao', 'agua', 'volume', 'naoPerturbe', 'retomar', 'panoY'], comodoPronto: ['indice', 'comodo'] }[c.acao] || [])];
+    const aceitos = ['acao', 'confirmado', ...({ plano: ['itens', 'panoACada', 'terminarNaBase', 'succao', 'agua'], ajustar: ['succao', 'agua', 'volume', 'naoPerturbe', 'retomar', 'panoY'], comodoPronto: ['indice', 'comodo'], barreirasEnviar: ['paredes', 'zonas', 'versao', 'substituir'] }[c.acao] || [])];
     const sobra = Object.keys(c).find((k) => !aceitos.includes(k));
     if (sobra) return { erro: 'Campo não aceito nesta ação: ' + sobra.slice(0, 30) + '.' };
     if (c.confirmado !== undefined && typeof c.confirmado !== 'boolean') return { erro: 'Confirmação inválida.' };
     if (c.acao === 'comodoPronto' && !(Number.isInteger(c.indice) && c.indice >= 0 && c.indice < ASP_COMODOS && typeof c.comodo === 'string' && c.comodo)) return { erro: 'Escolha um cômodo do plano.' };
+    if (c.acao === 'barreirasEnviar') return require('./robo-barreiras').validarPedido(c);
     if (c.acao === 'plano') {
       const nomes = aspComodos().map((x) => x.nome);
       if (!nomes.length) return { erro: 'O mapa do aspirador ainda não foi copiado para cá.' };
@@ -624,7 +629,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const reg = lerSenha();
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const nome = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');
-      if (!/^(index\.html|app\.js|app-(?:nucleo|dinheiro|dinheiro-telas|casa|casa-telas|ofertas|compras|arvore|robo|aspirador|extrato|casca)\.js|app\.css|tema\.js|manifest\.webmanifest|icone-(?:180|192|512)\.png)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
+      if (!/^(index\.html|app\.js|app-(?:nucleo|dinheiro|dinheiro-telas|casa|casa-telas|ofertas|compras|arvore|robo|aspirador|aspirador-planta|extrato|casca)\.js|app\.css|tema\.js|manifest\.webmanifest|icone-(?:180|192|512)\.png)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
       let e;
       try {
         const arq = path.join(PASTA, nome), mtimeMs = fs.statSync(arq).mtimeMs;
@@ -1056,7 +1061,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       if (!aspirador) return json(res, 503, { erro: 'Robô aspirador indisponível neste painel.' });
       const configurado = !!aspirador.configurado();
       if (req.method === 'GET' && url.pathname === '/api/aspirador') {
-        const r = { configurado, comodos: aspComodos(), padroes: aspPadroes(), plano: aspPlano(), estado: aspPublico(aspEstado), ocupado: aspOcupado,
+        const r = { configurado, comodos: aspComodos(), padroes: aspPadroes(), plano: aspPlano(), estado: aspPublico(aspEstado), ocupado: aspOcupado, barreiras: aspBarreiras(),
           limites: { passadas: ASP_PASSADAS, panoACada: ASP_PANO, comodos: ASP_COMODOS } };
         if (url.searchParams.get('mapa') === '1') r.mapa = aspMapa();
         return json(res, 200, r);
@@ -1068,14 +1073,27 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       }
       if (req.method !== 'POST' || url.pathname !== '/api/aspirador') return json(res, 405, { erro: 'Método indisponível.' });
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
-      let c; try { c = await lerCorpo(req, 4096); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      let c; try { c = await lerCorpo(req, 8192); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
       const v = aspValidar(c);
       if (v.erro) return json(res, 400, { erro: v.erro });
       if (ASP_MEXE.has(v.acao) && c.confirmado !== true) return json(res, 400, { erro: 'Vai mover o robô: confirme na tela antes.', codigo: 'confirmar' });
+      if (v.acao === 'barreirasEnviar' && c.confirmado !== true) return json(res, 400, { erro: 'Vai substituir as barreiras do robô: confirme na tela antes.', codigo: 'confirmar' });
       if (!configurado) return json(res, 409, { erro: 'O robô aspirador ainda não foi configurado neste aparelho.', motivo: 'sem-config' });
       // continuar e cancelar só mexem no plano (o cancelar para o robô): passam mesmo com outra ação em andamento
       const leve = v.acao === 'comodoPronto' || v.acao === 'continuar' || v.acao === 'cancelar';
       if (!leve && aspOcupado) return json(res, 409, { erro: 'Ainda estou esperando a resposta da ação anterior do aspirador. Aguarde e confira o estado.', motivo: 'painel' });
+      // barreiras: começa e volta na hora (leva minutos); o andamento sai no GET, e "parar" continua sendo atendido
+      if (v.acao === 'barreirasLer' || v.acao === 'barreirasEnviar') {
+        if (!aspirador.barreiras) return json(res, 503, { erro: 'Barreiras indisponíveis neste painel.' });
+        try {
+          const r = v.acao === 'barreirasLer' ? aspirador.barreiras().ler() : aspirador.barreiras().enviar(v.pedido);
+          log(`painel: aspirador ${v.acao} → ${r.ok ? 'começou' : 'não ' + (r.motivo || '')}`);
+          return json(res, r.ok ? 202 : 409, { ok: r.ok, texto: r.texto, motivo: r.motivo || null, ...(r.ok ? {} : { erro: r.texto }), barreiras: aspBarreiras(), plano: aspPlano() });
+        } catch (e) {
+          log('! painel: aspirador ' + v.acao + ': ' + (e && e.message));
+          return json(res, 503, { erro: 'Não consegui preparar as barreiras. Nada foi enviado ao robô.' });
+        }
+      }
       if (!leve) aspOcupado = true;
       try {
         const r = v.acao === 'plano' ? await aspirador.plano(v.itens, v.opcoes) : v.acao === 'retomarPlano' ? await aspirador.retomarPlano() : v.acao === 'comodoPronto' ? aspirador.comodoPronto(c.indice, c.comodo) : v.acao === 'continuar' ? aspirador.continuar()

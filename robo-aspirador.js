@@ -36,6 +36,7 @@
  *   await robo.retomarPlano()    → {ok, texto}   segue o plano parado do ponto em que ficou
  *   await robo.comodoPronto(i, nome) → {ok, texto}   o dono diz que o cômodo i do plano já está pronto: sai da fila; se é o da vez, o robô para e segue
  *   robo.descartarPlanoSalvo(t)  → marca o plano salvo como interrompido (não mexe no robô)
+ *   robo.barreiras()             → {situacao(), ler(), enviar(pedido)} paredes virtuais e zonas proibidas, pela rede local (robo-barreiras.js)
  *   robo.aguaDosComodos()        → {Sala:'alta', ...} água que o robô usou em cada cômodo da última vez (vista durante a limpeza)
  * CONFIRMAÇÃO: este módulo executa o que pedem. A confirmação do dono (enquete "Sim, executar") fica em robo-comandos.js,
  * que é a porta do WhatsApp e do Claude. Notificações do plano saem por `avisar` (agrupadas e limitadas, nunca em laço).
@@ -216,6 +217,7 @@ const TEMPOS = {
   aposErroEnvio: 3000, pausaVolta: 15000, tentativasPausa: 3, assentar: 1000, esperaBase: 240000, retornoBase: 240000, acordar: 45000,
   falhaConfirma: 3000, offline: 90000, limiteComodo: 3600000, recarga: 5 * 3600000, cheioGraca: 240000, avisoRecarga: 300000,
   lembretePano: 30 * 60000, limitePano: 6 * 3600000,
+  batida: 10000, passoLongo: 200,
   semResposta: 20000, avisoRepetido: 10 * 60000, avisosPorHora: 30, acompanhar: 15000, limiteGeral: 4 * 3600000,
 };
 const BATERIA_MINIMA = 20, BATERIA_PASSADA = 30, BATERIA_RETOMA = 40, VOLTA_SOZINHO = 21, CHEIA = 95;
@@ -231,6 +233,7 @@ class Sessao {
       for (const q of quadros) {
         if (q.cmd === CMD.HEART_BEAT) continue;
         let dados; try { dados = decodificar(this.chave, q.payload); } catch { dados = { erroChave: true }; }
+        if (this.aoDps && dados && dados.dps) this.aoDps(dados.dps); // sessão longa: vê tudo o que o robô informa
         this.fila.push({ cmd: q.cmd, dados });
       }
       if (quadros.length) this.acordar();
@@ -400,6 +403,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
   }
   /** Abre uma conexão curta, roda fn(sessão) e fecha. Uma de cada vez (o robô só aceita uma). */
   function comRobo(fn) {
+    if (atendente) return atendente(fn); // sessão longa aberta: o pedido (ler, parar, ajustar) é atendido nela, sem esperar o fim
     return emFila(async () => {
       const cfg = lerConfig();
       let sess = null;
@@ -429,6 +433,60 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     });
   }
   const ler = () => comRobo((s) => s.consultar());
+
+  // ---------------- barreiras: uma sessão longa (até alguns minutos) que continua atendendo os outros pedidos
+  let atendente = null, reservado = '';
+  /** Ninguém começa limpeza ou plano enquanto as barreiras são lidas ou enviadas. */
+  function reservar(texto) {
+    if (rodando() || iniciando) return { recusa: 'Há uma limpeza do aspirador em andamento. Espere terminar para mexer nas barreiras.' };
+    if (reservado) return { recusa: reservado };
+    reservado = texto;
+    return () => { reservado = ''; };
+  }
+  function sessaoLonga(fn) {
+    return comRobo(async (s) => {
+      const pedidos = [];
+      let batida = Date.now();
+      const s2 = {
+        aoRelato: null,
+        async estado() { const d = await s.consultar(); return { pronto: ENTRE_COMODOS.has(d[DP.estado]), texto: textoEstado(d).toLowerCase() }; },
+        enviar: (dps) => s.definir(dps, { ms: T.folga }),
+        async esperar(ms, ate) {
+          const limite = Date.now() + ms;
+          for (;;) {
+            while (pedidos.length) { const p = pedidos.shift(); try { p.ok(await p.fn(s)); } catch (e) { p.falha(e.motivo === 'derrubou' ? new ErroRobo('ocupado', TEXTOS.ocupado) : e); } }
+            s.fila.length = 0;
+            if (ate && ate()) return true;
+            if (s.fechado) throw new ErroRobo('derrubou', 'O robô fechou a conexão.');
+            const resta = limite - Date.now();
+            if (resta <= 0) return false;
+            if (Date.now() - batida >= T.batida) { batida = Date.now(); s.enviar(CMD.HEART_BEAT, { gwId: s.id, devId: s.id }); }
+            await pausa(Math.min(T.passoLongo, resta));
+          }
+        },
+      };
+      s.aoDps = (dps) => { if (DP.comando in dps && s2.aoRelato) s2.aoRelato(dps[DP.comando]); };
+      atendente = (f) => new Promise((ok, falha) => pedidos.push({ fn: f, ok, falha }));
+      try { return await fn(s2); } finally {
+        atendente = null; s.aoDps = null;
+        for (const p of pedidos) comRobo(p.fn).then(p.ok, p.falha); // sobrou pedido: vai na próxima conexão
+      }
+    });
+  }
+  let barreirasDoRobo = null;
+  function barreiras() {
+    const arquivoBarreiras = path.join(pasta, 'barreiras.json');
+    if (!barreirasDoRobo) barreirasDoRobo = require('./robo-barreiras').criarBarreiras({
+      conexao: { reservar, usar: sessaoLonga }, log: registrar, tempos: T.barreiras,
+      guardado: { ler: () => lerJson(arquivoBarreiras), gravar: (o) => gravarJson(arquivoBarreiras, o) },
+      lerMapa() {
+        let m; try { m = lerJson(arquivoMapa); } catch { return null; }
+        let id = null; try { id = lerConfig().id; } catch { /* sem robô configurado: a ação avisa */ }
+        return { ...m, outroRobo: !!(m.dispositivo && id && m.dispositivo !== id) };
+      },
+    });
+    return barreirasDoRobo;
+  }
 
   async function esperarEstado(s, esperados, ms) {
     const limite = Date.now() + ms;
@@ -560,6 +618,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
   async function acao(nome, args) {
     const f = ACOES[nome];
     if (!f) return { ok: false, texto: 'Ação desconhecida do aspirador.' };
+    if (reservado && ['iniciar', 'retomar', 'base'].includes(nome)) return { ok: false, motivo: 'barreiras', texto: reservado };
     if (nome === 'parar') pararAcompanhamento();
     if (nome === 'pausar' && acompanhamento) acompanhamento.pausaPedida = true;
     let r;
@@ -1075,6 +1134,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     return { ok: true, itens: lista, opcoes: { panoACada, terminarNaBase: op.terminarNaBase !== false, succao: op.succao || null, agua: op.agua || null } };
   }
   async function iniciarPlano(itens, op = {}) {
+    if (reservado) return { ok: false, motivo: 'barreiras', texto: reservado };
     if (rodando() || iniciando) return { ok: false, motivo: 'plano', texto: 'Já há um plano do aspirador em andamento. Diga *aspirador parar* para cancelar antes.' };
     const prep = prepararPlano(itens, op);
     if (!prep.ok) return prep;
@@ -1227,7 +1287,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
 
   return {
     estado, acao, comodos, mapa, plano: iniciarPlano, continuar, cancelar, planoAtual, aoMudar, configurado,
-    problemaConfig, prepararPlano, planoSalvo, restantes, descartarPlanoSalvo, planoParado, retomarPlano, comodoPronto, aguaDosComodos, acompanhando: () => !!acompanhamento, pararAcompanhamento,
+    problemaConfig, prepararPlano, planoSalvo, restantes, descartarPlanoSalvo, planoParado, retomarPlano, comodoPronto, barreiras, aguaDosComodos, acompanhando: () => !!acompanhamento, pararAcompanhamento,
     definirAvisos(av, lg) { if (typeof av === 'function') opcoes.avisar = av; if (typeof lg === 'function') opcoes.log = lg; },
     definirBotoes(fn) { if (typeof fn === 'function') opcoes.botoes = fn; },
     _tempos: T,
