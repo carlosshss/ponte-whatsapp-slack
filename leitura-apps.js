@@ -80,7 +80,7 @@ function criarDiarioDeLeituras({ dados = {}, agora = Date.now } = {}) {
   /** Abre o registro da leitura. Se havia nova tentativa marcada, esta é ela. */
   function comecar(app, { tipo = 'mercado', pedido = 'horario', horario = null } = {}) {
     const d = de(app), r = d.repetir;
-    d.ultima = { app, tipo, pedido: r ? 'repeticao' : pedido, horario, tentativa: r ? r.tentativa : 1, inicio: agora(), fim: null, situacao: 'lendo', parou: null, codigo: null, motivo: null };
+    d.ultima = { app, tipo, pedido: r && r.tentativa > 1 ? 'repeticao' : pedido, horario, tentativa: r ? r.tentativa : 1, inicio: agora(), fim: null, situacao: 'lendo', parou: null, codigo: null, motivo: null };
     d.repetir = null;
     return d.ultima;
   }
@@ -97,9 +97,10 @@ function criarDiarioDeLeituras({ dados = {}, agora = Date.now } = {}) {
     guardar(d);
     return d.ultima;
   }
-  function marcarRepeticao(app, em) {
-    const d = de(app), t = d.ultima?.tentativa || 1;
-    d.repetir = t <= REPETIR.vezes ? { em, tentativa: t + 1 } : null;
+  /** `tentativa`: 1 quando a leitura nem chegou a começar; sem ela, é a seguinte à última. */
+  function marcarRepeticao(app, em, tentativa = (de(app).ultima?.tentativa || 1) + 1) {
+    const d = de(app);
+    d.repetir = tentativa <= REPETIR.vezes + 1 ? { em, tentativa } : null;
     return d.repetir;
   }
   /** Muda a medição de uma leitura já fechada (foto que esperava a IA e agora foi lida). */
