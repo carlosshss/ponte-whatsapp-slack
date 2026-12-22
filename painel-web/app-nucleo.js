@@ -411,13 +411,14 @@ function totaisDeHoje(d) {
   return { pode: num(t.podeGastar?.valor), saldo: num(t.podeGastar?.saldo), falta: num(t.faltaPagar?.total), qtd: numeroDisponivel(t.faltaPagar?.quantidade) ? t.faltaPagar.quantidade : null,
     periodo: t.faltaPagar?.rotulo || 'próximos 30 dias', mesNome: t.mes?.rotulo ? String(t.mes.rotulo).split(' de ')[0] : '', saiu: num(t.mes?.saiu), sobra: num(t.mes?.sobra) };
 }
-/** Os 3 cartões de números: Pode gastar agora (destaque), Falta pagar e Saiu no mês. Valor ausente mostra "Não disponível", nunca zero. */
+/** Os 3 cartões de números: Pode gastar agora com o Saldo atual ao lado (destaque), Falta pagar e Saiu no mês. Valor ausente mostra "Não disponível", nunca zero. */
 function indicadoresHoje(d) {
   const n = totaisDeHoje(d);
-  const cartao = (destino, rotulo, v, apoio, hero = false) => atalho(destino, cartaoResumo({ rotulo, valor: v === null ? 'Não disponível' : reais(v), apoio, destaque: v !== null }),
+  const cartao = (destino, rotulo, v, apoio, hero = false, lado = null) => atalho(destino, cartaoResumo({ rotulo, valor: v === null ? 'Não disponível' : reais(v), apoio, destaque: v !== null, lado }),
     'cartao-resumo-link' + (hero ? ' cartao-hero' : '') + (v === null ? ' sem-dado' : ''));
   return el('div', { class: 'cartoes-resumo', 'aria-label': 'Números de hoje' },
-    cartao('dinheiro/mes', 'Pode gastar agora', n.pode, n.pode !== null ? 'saldo em conta menos o que falta pagar' : 'precisa do saldo e das contas', true),
+    cartao('dinheiro/mes', 'Pode gastar agora', n.pode, n.pode !== null ? 'saldo menos o que falta pagar' : 'precisa do saldo e das contas', true,
+      n.saldo === null ? null : { rotulo: 'Saldo atual', valor: reais(n.saldo), apoio: 'em conta no banco' }),
     cartao('dinheiro/contas', 'Falta pagar · ' + n.periodo, n.falta, n.qtd === null ? 'sem leitura das contas' : quantidade(n.qtd, 'conta', 'contas')),
     cartao('dinheiro/mes', n.mesNome ? 'Saiu em ' + n.mesNome : 'Saiu no mês', n.saiu, n.sobra === null ? '' : (n.sobra >= 0 ? 'sobra prevista: ' : 'falta prevista: ') + reais(Math.abs(n.sobra))));
 }

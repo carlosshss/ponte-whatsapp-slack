@@ -23,6 +23,7 @@ test('Hoje separa números sem dado de zero', () => {
   const valores = doTipo(app.ctx.indicadoresHoje({ totais: { podeGastar: { valor: 0, saldo: 0 } } }), 'strong');
   assert.match(valores[0].textContent, /0,00/);
   assert.doesNotMatch(valores[0].textContent, /Não disponível/);
-  assert.match(valores[1].textContent, /Não disponível/);
+  assert.match(valores[1].textContent, /0,00/); // Saldo atual lido como zero (pedido do dono, 22/12)
   assert.match(valores[2].textContent, /Não disponível/);
+  assert.match(valores[3].textContent, /Não disponível/);
 });

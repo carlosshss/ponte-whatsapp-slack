@@ -1716,3 +1716,17 @@ body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: 
 .casa-ofertas-faltam, .casa-ofertas-por-item > h3, .casa-ofertas-todas > h3 { font-size: var(--t-secao); font-weight: 600; margin: 12px 0 6px; }
 .item-linha-direita .btn-secundario { font-size: 13px; font-weight: 500; padding: 0 12px; min-height: 44px; }
 .item-linha-direita .btn-secundario, .item-linha-direita .btn-principal { white-space: nowrap; }
+
+/* Hoje: Pode gastar agora | Saldo atual no mesmo cartão. O tamanho dos números segue a largura do cartão, para nunca passar da borda. */
+.cartao-resumo-duplo { flex-direction: row; gap: 12px; }
+.cartao-resumo-parte { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-width: 0; }
+.cartao-resumo-parte + .cartao-resumo-parte { border-left: 1px solid color-mix(in srgb, currentColor 22%, transparent); padding-left: 12px; }
+.cartao-resumo-parte .cartao-resumo-valor { white-space: nowrap; }
+.cartao-resumo-parte .cartao-resumo-apoio { white-space: normal; }
+.hoje-f11 .cartao-hero { container-type: inline-size; }
+.hoje-f11 .cartoes-resumo .cartao-hero .cartao-resumo-duplo .cartao-resumo-valor { font-size: clamp(16px, 5.2cqw, 28px); }
+@media (min-width: 1101px) { .hoje-f11 .cartoes-resumo { grid-template-columns: 1.5fr 1fr 1fr; } }
+@media (min-width: 591px) and (max-width: 1100px) {
+  .hoje-f11 .cartoes-resumo { grid-template-columns: 1fr 1fr; }
+  .hoje-f11 .cartoes-resumo .cartao-hero { grid-column: 1 / -1; }
+}

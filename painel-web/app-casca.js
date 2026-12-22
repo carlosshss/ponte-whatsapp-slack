@@ -61,8 +61,12 @@ function linhaItem({ nome, apoio = '', valor = '', acao = null, selo: seloItem =
   return el('div', { class: 'item-linha' }, corpo, el('span', { class: 'item-linha-direita' }, direita));
 }
 /** Cartão de resumo: rótulo de 1 linha, valor e apoio de 1 linha. `destaque` usa a letra de 28 px (só para dinheiro). */
-const cartaoResumo = ({ rotulo, valor, apoio = '', destaque = false }) => el('div', { class: 'cartao-resumo' + (destaque ? ' cartao-resumo-destaque' : '') },
-  el('span', { class: 'cartao-resumo-rotulo' }, rotulo), el('strong', { class: 'cartao-resumo-valor' }, valor), apoio ? el('span', { class: 'cartao-resumo-apoio' }, apoio) : null);
+/** `lado` ({ rotulo, valor, apoio }) põe um segundo número no mesmo cartão, separado por uma linha. */
+const cartaoResumo = ({ rotulo, valor, apoio = '', destaque = false, lado = null }) => {
+  const numero = (n) => [el('span', { class: 'cartao-resumo-rotulo' }, n.rotulo), el('strong', { class: 'cartao-resumo-valor' }, n.valor), n.apoio ? el('span', { class: 'cartao-resumo-apoio' }, n.apoio) : null];
+  return el('div', { class: 'cartao-resumo' + (destaque ? ' cartao-resumo-destaque' : '') + (lado ? ' cartao-resumo-duplo' : '') },
+    ...(lado ? [{ rotulo, valor, apoio }, lado].map((n) => el('div', { class: 'cartao-resumo-parte' }, ...numero(n))) : numero({ rotulo, valor, apoio })));
+};
 
 // ---------- menu ⋯ da barra de cima ----------
 function sairDoPainel() {

@@ -39,6 +39,17 @@ test('f11-4 b) os 3 números vêm de dados.totais, sem recalcular; ausência nã
   assert.equal((sem.match(/Não disponível/g) || []).length, 3, 'sem totais nada é recalculado nem vira zero');
 });
 
+test('Hoje mostra o Saldo atual ao lado de Pode gastar agora, vindo de totais.podeGastar.saldo; sem saldo não inventa', (t) => {
+  const { app } = hoje(t, base());
+  const cartoes = (totais) => app.ctx.indicadoresHoje({ ...base(), totais });
+  const com = cartoes({ podeGastar: { valor: 100.5, saldo: 350.75 } });
+  assert.equal(comClasse(com, 'cartao-resumo').length, 3, 'continua com 3 cartões');
+  assert.deepEqual(comClasse(com, 'cartao-resumo-parte').map(texto).map((x) => /Pode gastar agora.*100,50/.test(x) ? 'pode' : /Saldo atual.*350,75/.test(x) ? 'saldo' : x), ['pode', 'saldo']);
+  assert.match(texto(cartoes({ podeGastar: { valor: null, saldo: 350.75 } })), /Não disponível.*Saldo atual.*350,75/s, 'saldo aparece mesmo sem as contas');
+  assert.match(texto(cartoes({ podeGastar: { valor: -80, saldo: 0 } })), /Saldo atual.*0,00/s, 'zero lido é zero');
+  assert.doesNotMatch(texto(cartoes({ podeGastar: { valor: null, saldo: null } })), /Saldo atual/);
+});
+
 test('f11-4 c) Precisa de você mostra no máximo 5 linhas e o resto em "Ver todas"; só a 1ª ação fica visível, as outras no ⋯', (t) => {
   const avisos = Array.from({ length: 7 }, (_, i) => aviso(i + 1, i === 0 ? [{ rotulo: 'Ver lista', aba: 'casa' }, { rotulo: 'Outra', aba: 'dinheiro' }] : [{ rotulo: 'Ver', aba: 'casa' }]));
   const { tela } = hoje(t, base({ hoje: avisos }));
