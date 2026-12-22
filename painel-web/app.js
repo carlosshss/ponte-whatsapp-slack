@@ -222,6 +222,7 @@ function abrirLogin(msg, semSenha) {
   requisicaoAspirador = null;
   formAspirador = null;
   confirmaAspirador = null;
+  planta = plantaVazia();
   painelCompras = { dados: null, erro: false };
   cotacaoCompras = null;
   planoSincronizacao = null;

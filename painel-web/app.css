@@ -1495,6 +1495,56 @@ body.sem-conexao [data-acao] { opacity: .45; pointer-events: none; }
 .asp-volume-campo { display: flex; align-items: center; gap: 10px; flex: 0 1 220px; }
 .asp-volume { flex: 1; min-width: 0; min-height: 44px; margin: 0; accent-color: var(--ok); }
 .asp-volume-valor { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
+/* Planta da casa: fundo sempre claro (é uma imagem), barreiras em vermelho */
+.asp-grade > .asp-mapa { grid-column: 1 / -1; min-width: 0; }
+.planta-cabeca { align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; } .planta-cabeca h2, .asp-mapa > h2 { margin: 0; }
+.planta-zoom { display: flex; gap: 6px; } .planta-zoom button { min-width: 44px; min-height: 44px; padding: 0 10px; }
+.planta-janela { position: relative; width: 100%; margin: 0; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.planta-janela.ampliada { touch-action: none; cursor: grab; }
+.planta-janela.editando { touch-action: none; min-height: min(52vh, 320px); }
+.planta-janela.ferramenta-parede, .planta-janela.ferramenta-zona { cursor: crosshair; }
+.planta-janela.ferramenta-apagar { cursor: pointer; }
+.planta-janela:focus-visible { outline: 3px solid var(--ok); outline-offset: 2px; }
+.planta-folha { position: absolute; left: 0; top: 0; width: 100%; container-type: inline-size; }
+.planta-folha img { height: 100%; image-rendering: pixelated; pointer-events: none; }
+.planta-camada { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.planta-camada :is(polyline, polygon) { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
+.planta-camada .planta-halo { stroke: #fff; stroke-width: 9; } .planta-camada .planta-parede { stroke: #b3261e; stroke-width: 5; }
+.planta-camada .planta-zona { stroke: #b3261e; stroke-width: 2.5; stroke-dasharray: 7 5; stroke-linecap: butt; fill: #b3261e2e; }
+.planta-camada .planta-parede.selecionada { stroke-width: 7; } .planta-camada .planta-halo.selecionada { stroke: #172823; stroke-width: 11; }
+.planta-camada .planta-zona.selecionada { stroke-width: 3.5; fill: #b3261e4d; }
+.planta-camada .previa { opacity: .75; }
+.planta-camada .planta-parede.no-robo { stroke: #5c6b73; stroke-width: 4; } .planta-camada .planta-zona.no-robo { stroke: #5c6b73; fill: #5c6b7326; }
+.planta-rotulos { position: absolute; inset: 0; pointer-events: none; }
+.planta-rotulo { position: absolute; padding: 1px 6px; border-radius: 5px; background: #b3261e; color: #fff; font-size: .72rem; font-weight: 700; line-height: 1.4; white-space: nowrap; transform: translate(-50%, -135%); }
+.planta-rotulo.zona { transform: translate(4px, 4px); } .planta-rotulo.selecionada { background: #172823; } .planta-rotulo b { font-weight: inherit; }
+@container (max-width: 560px) { .planta-rotulo b { display: none; } }
+.planta-ponta { position: absolute; width: 16px; height: 16px; border-radius: 50%; border: 3px solid #172823; background: #fff; transform: translate(-50%, -50%); }
+.planta-ferramentas { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; } .planta-ferramentas button { min-height: 44px; }
+.planta-modos { display: flex; border: 1px solid var(--linha); border-radius: 10px; overflow: hidden; }
+.planta-modos button { padding: 4px 14px; border: 0; border-left: 1px solid var(--linha); border-radius: 0; background: transparent; color: var(--suave); }
+.planta-modos button:first-child { border-left: 0; } .planta-modos button[aria-pressed="true"] { background: var(--realce); color: var(--tinta); font-weight: 700; }
+.planta-dica, .planta-legenda { margin: 8px 0 0; font-size: .85rem; } .planta-dica { min-height: 2.6em; color: var(--suave); }
+.planta-lista { list-style: none; margin: 10px 0 0; padding: 0; } .planta-sem { margin: 12px 0 0; }
+.planta-lista li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; border-top: 1px solid var(--linha); }
+.planta-lista li.selecionada { background: var(--realce); } .planta-lista button { min-height: 44px; }
+.planta-item { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; justify-content: flex-start; text-align: left; } button.planta-item { padding-inline: 4px; border: 0; background: transparent; font-weight: 400; }
+.planta-item .nome { font-weight: 600; } .planta-amostra { flex: 0 0 22px; height: 5px; border-radius: 3px; background: #d2453b; }
+.planta-amostra.zona { height: 16px; border: 2px dashed #d2453b; background: #d2453b2e; }
+.planta-avisos { display: grid; gap: 10px; margin-top: 12px; } .planta-avisos p { margin: 0; }
+.planta-recado { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--fundo); } .planta-recado.bom { background: var(--realce); color: var(--ok); }
+.planta-recado.atencao, .planta-escolha { background: var(--fundoaviso); color: var(--aviso); } .planta-escolha { padding: 12px; border-radius: 10px; } .planta-escolha .botoes { margin-top: 10px; }
+.planta-rodape { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--linha); }
+.planta-rodape p { flex: 1 1 16rem; margin: 0; font-size: .88rem; } .planta-rodape .botoes { margin: 0; } .planta-enviar { flex-direction: column; line-height: 1.2; } .planta-enviar small { font-weight: 400; opacity: .85; }
+.planta-desfazer { min-width: 44px; gap: 6px; } .planta-so-largo { margin-left: 6px; }
+.planta-janela .aspirador-area > span { max-width: none; }
+@container (max-width: 420px) { .aspirador-area > span { padding: 0 1px; font-size: .53rem; letter-spacing: -.02em; } }
+@media (max-width: 600px) {
+  .planta-cabeca { flex-wrap: nowrap; } .planta-cabeca h2 { font-size: 1.08rem; white-space: nowrap; } .planta-zoom { gap: 0; } .planta-zoom button { padding: 0 6px; }
+  .planta-ferramentas { flex-wrap: nowrap; } .planta-so-largo { display: none; } .planta-desfazer { padding: 0; font-size: 1.25rem; }
+  .planta-modos { flex: 1; } .planta-modos button { flex: 1 1 auto; padding: 4px 5px; font-size: .82rem; }
+  .planta-rodape .botoes { width: 100%; display: flex; } .planta-rodape .botoes button { flex: 1; padding-inline: 8px; } .planta-rodape .botoes .planta-enviar { flex: 2; }
+}
 /* Busca: resultados */
 .busca-form { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .busca-form input { flex: 1; min-width: 0; margin: 0; }
