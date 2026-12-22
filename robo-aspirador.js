@@ -34,6 +34,7 @@
  *   robo.restantes(plano)        → [{comodo, passadas}] que faltam desse plano (o cômodo da vez com as passadas que faltam)
  *   robo.planoParado()           → último plano interrompido ou cancelado que ainda dá para seguir (até 24 h) ou null
  *   await robo.retomarPlano()    → {ok, texto}   segue o plano parado do ponto em que ficou
+ *   await robo.comodoPronto(i, nome) → {ok, texto}   o dono diz que o cômodo i do plano já está pronto: sai da fila; se é o da vez, o robô para e segue
  *   robo.descartarPlanoSalvo(t)  → marca o plano salvo como interrompido (não mexe no robô)
  *   robo.aguaDosComodos()        → {Sala:'alta', ...} água que o robô usou em cada cômodo da última vez (vista durante a limpeza)
  * CONFIRMAÇÃO: este módulo executa o que pedem. A confirmação do dono (enquete "Sim, executar") fica em robo-comandos.js,
@@ -195,6 +196,7 @@ function resumirEstado(dps) {
 // ------------------------------------------------------------------ erros e tempos
 class ErroRobo extends Error { constructor(motivo, texto) { super(redigir(texto)); this.motivo = motivo; } }
 class Interrompido extends Error {}
+class Pulado extends Error {} // o dono marcou o cômodo da vez como pronto
 const TEXTOS = {
   ocupado: 'O robô aspirador não atendeu: o programa "Robô Aspirador" do notebook (ou o app do celular) está usando o robô. Feche o programa no notebook e tente de novo.',
   offline: 'Não achei o robô aspirador na rede: ele não respondeu no IP salvo e não se anunciou no Wi-Fi. Veja se está ligado e no Wi-Fi.',
@@ -629,13 +631,14 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
   }
   function esperar(job, ms) {
     if (job.cancelado) return Promise.reject(new Interrompido(job.motivoCancelar));
+    if (job.pular) return Promise.reject(new Pulado());
     return new Promise((ok, falha) => {
-      const fim = () => { clearTimeout(t); job.despertar.delete(fim); if (job.cancelado) falha(new Interrompido(job.motivoCancelar)); else ok(); };
+      const fim = () => { clearTimeout(t); job.despertar.delete(fim); if (job.cancelado) falha(new Interrompido(job.motivoCancelar)); else if (job.pular) falha(new Pulado()); else ok(); };
       const t = setTimeout(fim, Math.max(0, ms));
       job.despertar.add(fim);
     });
   }
-  const checar = (job) => { if (job.cancelado) throw new Interrompido(job.motivoCancelar); };
+  const checar = (job) => { if (job.cancelado) throw new Interrompido(job.motivoCancelar); if (job.pular) throw new Pulado(); };
   const bateria = (d) => inteiro(d && d[DP.bateria]) ?? 0;
   const retomaSozinho = (d) => d[DP.retomar] !== false && d[DP.naoPerturbe] !== true;
   const minimoPassada = (d) => (retomaSozinho(d) ? BATERIA_PASSADA : BATERIA_RETOMA);
@@ -864,7 +867,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
         }
       } catch { /* envia mesmo assim */ }
       try { d = await enviarComodo(it.id); diagnosticar(job, `${it.comodo}: depois do início, tentativa ${tentativa}`, d); } catch (e) {
-        if (e instanceof Interrompido) throw e;
+        if (e instanceof Interrompido || e instanceof Pulado) throw e;
         job.ultimoErro = e.message;
         informar(job, `${it.comodo}: falha ao mandar o cômodo (${e.message}) · tentativa ${tentativa}/3.`);
         await esperar(job, T.aposErroEnvio); continue;
@@ -969,11 +972,13 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
   }
 
   async function rodarPlano(job) {
-    const n = job.itens.length;
+    const n = job.itens.length, prontos = () => job.itens.filter((x) => x.situacao === 'concluido').length;
     let feitos = 0, talvezLimpando = !!job.retomada, ultimo = job.ultimo, nota = '', retomavel = false; // retomada: o robô pode estar limpando desde a ponte velha
     try {
       for (let i = 0; i < n; i++) {
         const it = job.itens[i];
+        if (it.situacao === 'concluido') { feitos = prontos(); continue; } // o dono já marcou como pronto
+        try {
         job.atual = i; checar(job);
         // prepara: se ainda limpa, espera; se a bateria está baixa, carrega antes
         let d = await lerPlano(job);
@@ -982,7 +987,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
         const permitidos = i === 0 && !job.retomada ? new Set([...ENTRE_COMODOS, ...PAUSADO, ...VOLTANDO]) : new Set([...PODE_INICIAR, ...VOLTANDO]);
         if (!permitidos.has(d[DP.estado])) throw new Interrompido(`O robô não está pronto para limpar ${it.comodo} (${ESTADOS[d[DP.estado]] || d[DP.estado]}).`);
         if (bateria(d) < minimoPassada(d)) d = await esperarCarga(job, it);
-        const emenda = i < n - 1 && !(job.opcoes.panoACada && (i + 1) % job.opcoes.panoACada === 0);
+        const emenda = job.itens.slice(i + 1).some((x) => x.situacao !== 'concluido') && !(job.opcoes.panoACada && (i + 1) % job.opcoes.panoACada === 0);
         it.situacao = 'limpando'; const inicio = Date.now();
         informar(job, `Cômodo ${i + 1} de ${n}: ${it.comodo} (${it.passadas} passada${it.passadas > 1 ? 's' : ''}).`);
         talvezLimpando = true;
@@ -1004,10 +1009,17 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
           it.feitas = volta; mudou();
         }
         if (!emenda && !ENTRE_COMODOS.has(ultimo[DP.estado])) ultimo = await esperarFimDoComodo(job, it);
-        feitos++; talvezLimpando = false;
-        it.situacao = 'concluido'; it.minutos = Math.max(1, Math.round((Date.now() - inicio) / 60000));
+        talvezLimpando = false;
+        it.situacao = 'concluido'; feitos = prontos(); it.minutos = Math.max(1, Math.round((Date.now() - inicio) / 60000));
         informar(job, `✅ ${it.comodo} pronto (${it.passadas} passada${it.passadas > 1 ? 's' : ''}, ${it.minutos} min) · ${feitos} de ${n}.`, true);
         if (job.opcoes.panoACada && feitos < n && feitos % job.opcoes.panoACada === 0) await esperarTrocaPano(job, feitos, n);
+        } catch (e) {
+          if (!(e instanceof Pulado) || job.cancelado) throw e;
+          job.pular = false; it.situacao = 'concluido'; it.feitas = it.passadas; feitos = prontos();
+          informar(job, `✅ ${it.comodo}: você disse que já está pronto · ${feitos} de ${n}. Paro aqui e sigo para o próximo.`, true);
+          if (!(await pararDepoisDeInterromper())) throw new Interrompido(`Não confirmei que o robô parou em ${it.comodo}.`);
+          talvezLimpando = false; ultimo = await lerPlano(job);
+        }
       }
       checar(job);
       job.situacao = 'concluido';
@@ -1017,7 +1029,8 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
       }
     } catch (e) {
       const motivo = e instanceof Interrompido || e instanceof ErroRobo ? e.message : `Erro inesperado (${e && e.message})`;
-      job.situacao = job.cancelado ? 'cancelado' : 'interrompido';
+      job.situacao = job.cancelado ? 'cancelado' : 'interrompido'; job.pular = false;
+      if (job.ultimo) diagnosticar(job, `parou: última leitura, ${inteiro(job.ultimo[DP.area]) ?? '?'} m² em ${inteiro(job.ultimo[DP.minutos]) ?? '?'} min`, job.ultimo);
       const it = job.itens[job.atual];
       if (it && it.situacao !== 'concluido') it.situacao = 'interrompido';
       const faltam = job.itens.filter((x) => x.situacao !== 'concluido').map((x) => `${x.comodo} ×${Math.max(1, x.passadas - (x.feitas || 0))}`).join(', ');
@@ -1031,7 +1044,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
           : segurou === 'voltando' ? ' O robô está voltando à base: não consegui segurar.' : ' O robô parou.';
       }
     }
-    if (retomavel && !job.cancelado) nota += ' Depois de resolver, diga *aspirador retomar* (ou toque em Retomar no painel) para seguir do ponto em que parou.';
+    if (retomavel && !job.cancelado) nota += ' Depois de resolver, diga *aspirador retomar* (ou toque em Retomar no painel) para seguir do ponto em que parou. Se algum cômodo já ficou pronto, marque *Já está pronto* no painel antes.';
     job.fim = new Date().toISOString(); job.atual = null;
     await informar(job, nota, 'importante');
   }
@@ -1082,6 +1095,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     if (!aceitos.has(st)) return { ok: false, motivo: 'estado', texto: `O robô precisa estar na base ou parado para começar o plano (agora: ${textoEstado(d).toLowerCase()}).` };
     if (!retomada && bateria(d) < BATERIA_MINIMA) return { ok: false, motivo: 'bateria', texto: `Bateria em ${bateria(d)}%: carregue o robô até pelo menos ${BATERIA_MINIMA}% antes do plano.` };
     pararAcompanhamento();
+    try { if (fs.existsSync(arquivoPlano)) fs.copyFileSync(arquivoPlano, path.join(path.dirname(arquivoPlano), 'plano-anterior.json')); } catch { /* só para diagnóstico */ }
     const lista = prep.itens.map((x) => ({ ...x, feitas: 0, situacao: 'aguardando' }));
     const { panoACada } = prep.opcoes;
     const job = { id: ++idPlano, situacao: 'rodando', itens: lista, atual: 0, inicio: new Date().toISOString(), fim: null, mensagens: [], diagnostico: [],
@@ -1129,6 +1143,24 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     const p = planoParado();
     if (!p) return { ok: false, motivo: 'sem-plano', texto: 'Não há plano parado para retomar. Monte uma limpeza nova.' };
     return iniciarPlano(restantes(p), { ...(p.opcoes || {}), avisarInicio, continuacao: true });
+  }
+
+  /** O dono diz que um cômodo já ficou pronto (o robô nem sempre conta a passada). Parado: só sai da lista. Andando: se é o cômodo da vez, o robô para e segue para o próximo. */
+  function comodoPronto(indice, nome) {
+    if (iniciando) return { ok: false, motivo: 'plano', texto: 'O plano está começando. Espere alguns segundos.' };
+    const ativo = rodando(), p = ativo ? plano : planoParado() && (plano || paradoGuardado);
+    const it = p && Number.isInteger(indice) ? p.itens[indice] : null;
+    if (!it || it.comodo !== nome) return { ok: false, motivo: 'sem-plano', texto: 'O plano mudou. Confira a lista e tente de novo.' };
+    if (it.situacao === 'concluido') return { ok: true, texto: `${it.comodo} já estava pronto.` };
+    if (ativo && indice === plano.atual) {
+      plano.pular = true;
+      for (const fn of [...plano.despertar]) fn();
+      return { ok: true, texto: `${it.comodo} marcado como pronto. O robô para e segue para o próximo.` };
+    }
+    it.situacao = 'concluido'; it.feitas = it.passadas;
+    const texto = `${it.comodo} marcado como pronto.`;
+    if (plano) informar(plano, texto); else { p.mensagens = [...(p.mensagens || []), { em: new Date().toISOString(), texto }].slice(-30); gravarPlano(p); }
+    return { ok: true, texto: texto + (ativo || restantes(p).length ? '' : ' Não falta mais nenhum cômodo.') };
   }
 
   // ---------------- acompanhamento das ações avulsas (limpar tudo, retomar, base): avisa o fim, falhas e bateria
@@ -1195,7 +1227,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
 
   return {
     estado, acao, comodos, mapa, plano: iniciarPlano, continuar, cancelar, planoAtual, aoMudar, configurado,
-    problemaConfig, prepararPlano, planoSalvo, restantes, descartarPlanoSalvo, planoParado, retomarPlano, aguaDosComodos, acompanhando: () => !!acompanhamento, pararAcompanhamento,
+    problemaConfig, prepararPlano, planoSalvo, restantes, descartarPlanoSalvo, planoParado, retomarPlano, comodoPronto, aguaDosComodos, acompanhando: () => !!acompanhamento, pararAcompanhamento,
     definirAvisos(av, lg) { if (typeof av === 'function') opcoes.avisar = av; if (typeof lg === 'function') opcoes.log = lg; },
     definirBotoes(fn) { if (typeof fn === 'function') opcoes.botoes = fn; },
     _tempos: T,

@@ -475,8 +475,8 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
 
   // ---------- aba Aspirador: o MESMO robô dos comandos "aspirador ..." do WhatsApp (robo-aspirador.js) ----------
   // Só usa as funções do módulo. Nada de chave, IP ou id do robô sai daqui. Uma ação de cada vez, sem repetir sozinho.
-  const ASP_ACOES = new Set(['iniciar', 'plano', 'pausar', 'retomar', 'parar', 'base', 'localizar', 'continuar', 'cancelar', 'ajustar', 'retomarPlano', 'limparFalha']);
-  const ASP_MEXE = new Set(['iniciar', 'plano', 'retomar', 'retomarPlano', 'base', 'localizar']); // mexem o robô: só com a confirmação da tela
+  const ASP_ACOES = new Set(['iniciar', 'plano', 'pausar', 'retomar', 'parar', 'base', 'localizar', 'continuar', 'cancelar', 'ajustar', 'retomarPlano', 'limparFalha', 'comodoPronto']);
+  const ASP_MEXE = new Set(['iniciar', 'plano', 'retomar', 'retomarPlano', 'base', 'localizar', 'comodoPronto']); // mexem o robô: só com a confirmação da tela
   const ASP_SUCCAO = ['baixa', 'normal', 'alta'], ASP_AGUA = ['desligada', 'baixa', 'media', 'alta'];
   const ASP_PASSADAS = 5, ASP_PANO = 20, ASP_COMODOS = 20; // os mesmos limites de robo-aspirador.js (plano)
   const semMarcas = (t) => String(t ?? '').replace(/\*/g, '').slice(0, 600);
@@ -534,10 +534,11 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
   /** Pedido da tela → pedido ao módulo, ou {erro}. Só ações, cômodos e valores da lista; nada a mais no corpo. */
   function aspValidar(c) {
     if (!c || typeof c !== 'object' || Array.isArray(c) || typeof c.acao !== 'string' || !ASP_ACOES.has(c.acao)) return { erro: 'Ação do aspirador desconhecida.' };
-    const aceitos = ['acao', 'confirmado', ...({ plano: ['itens', 'panoACada', 'terminarNaBase', 'succao', 'agua'], ajustar: ['succao', 'agua', 'volume', 'naoPerturbe', 'retomar', 'panoY'] }[c.acao] || [])];
+    const aceitos = ['acao', 'confirmado', ...({ plano: ['itens', 'panoACada', 'terminarNaBase', 'succao', 'agua'], ajustar: ['succao', 'agua', 'volume', 'naoPerturbe', 'retomar', 'panoY'], comodoPronto: ['indice', 'comodo'] }[c.acao] || [])];
     const sobra = Object.keys(c).find((k) => !aceitos.includes(k));
     if (sobra) return { erro: 'Campo não aceito nesta ação: ' + sobra.slice(0, 30) + '.' };
     if (c.confirmado !== undefined && typeof c.confirmado !== 'boolean') return { erro: 'Confirmação inválida.' };
+    if (c.acao === 'comodoPronto' && !(Number.isInteger(c.indice) && c.indice >= 0 && c.indice < ASP_COMODOS && typeof c.comodo === 'string' && c.comodo)) return { erro: 'Escolha um cômodo do plano.' };
     if (c.acao === 'plano') {
       const nomes = aspComodos().map((x) => x.nome);
       if (!nomes.length) return { erro: 'O mapa do aspirador ainda não foi copiado para cá.' };
@@ -1073,11 +1074,11 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       if (ASP_MEXE.has(v.acao) && c.confirmado !== true) return json(res, 400, { erro: 'Vai mover o robô: confirme na tela antes.', codigo: 'confirmar' });
       if (!configurado) return json(res, 409, { erro: 'O robô aspirador ainda não foi configurado neste aparelho.', motivo: 'sem-config' });
       // continuar e cancelar só mexem no plano (o cancelar para o robô): passam mesmo com outra ação em andamento
-      const leve = v.acao === 'continuar' || v.acao === 'cancelar';
+      const leve = v.acao === 'comodoPronto' || v.acao === 'continuar' || v.acao === 'cancelar';
       if (!leve && aspOcupado) return json(res, 409, { erro: 'Ainda estou esperando a resposta da ação anterior do aspirador. Aguarde e confira o estado.', motivo: 'painel' });
       if (!leve) aspOcupado = true;
       try {
-        const r = v.acao === 'plano' ? await aspirador.plano(v.itens, v.opcoes) : v.acao === 'retomarPlano' ? await aspirador.retomarPlano() : v.acao === 'continuar' ? aspirador.continuar()
+        const r = v.acao === 'plano' ? await aspirador.plano(v.itens, v.opcoes) : v.acao === 'retomarPlano' ? await aspirador.retomarPlano() : v.acao === 'comodoPronto' ? aspirador.comodoPronto(c.indice, c.comodo) : v.acao === 'continuar' ? aspirador.continuar()
           : v.acao === 'cancelar' ? await aspirador.cancelar() : await aspirador.acao(v.acao, v.args);
         if (r && r.estado) aspEstado = { ok: true, ...r.estado, lidoEm: new Date().toISOString() };
         else if (r && !r.ok && ['ocupado', 'offline', 'chave', 'sem-config'].includes(r.motivo)) aspEstado = { ok: false, motivo: r.motivo, texto: r.texto, lidoEm: new Date().toISOString() };

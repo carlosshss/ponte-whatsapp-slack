@@ -256,8 +256,12 @@ function cartaoPlanoAspirador(p) {
       el('div', { class: 'botoes' }, botaoAspirador('Já troquei', { acao: 'continuar' }, { classe: 'on', onde: 'plano' }))) : null,
     el('ol', { class: 'aspirador-itens' }, p.itens.map((i, n) => {
       const [r, t] = !ativo && i.situacao === 'aguardando' ? ['Faltou', 'neutro'] : ASP_ITEM[i.situacao] || [i.situacao, 'neutro'];
+      const daVez = ativo && n === p.atual;
       return el('li', { class: rodando && n === p.atual ? 'agora' : null }, el('span', { class: 'nome' }, (n + 1) + '. ' + i.comodo),
-        el('span', { class: 'suave' }, i.feitas + '/' + i.passadas + (i.minutos ? ' · ' + i.minutos + ' min' : '')), etiqueta(r, t));
+        el('span', { class: 'suave' }, i.feitas + '/' + i.passadas + (i.minutos ? ' · ' + i.minutos + ' min' : '')), etiqueta(r, t),
+        i.situacao !== 'concluido' && (ativo || faltam.length) ? botaoAspirador('Já está pronto', { acao: 'comodoPronto', indice: n, comodo: i.comodo }, { mexe: true, onde: 'item-' + n, classe: 'asp-pronto', foco: 'pronto-' + n,
+          pergunta: daVez ? 'Parar em ' + i.comodo + ' e seguir para o próximo cômodo?' : 'Tirar ' + i.comodo + ' do que falta limpar?' }) : null,
+        confirmacaoAspirador('item-' + n));
     })),
     p.mensagens.length ? dobra('asp-mensagens', 'Andamento', el('ul', { class: 'aspirador-mensagens' },
       p.mensagens.slice().reverse().map((m) => el('li', {}, el('span', { class: 'suave' }, quandoLeitura(m.em)), ' ', m.texto)))) : null,

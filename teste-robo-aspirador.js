@@ -753,6 +753,41 @@ test('aspirador: depois da falha, o dono retoma o plano do ponto em que parou (p
   } finally { if (p) p.fechar(); await r1.cancelar(); if (r2) await r2.cancelar(); await f.fechar(); }
 });
 
+test('aspirador: "Já está pronto" tira o cômodo do plano parado e, com o plano andando, para o da vez e segue', async () => {
+  const f = await roboFalso({ limpezaMs: 3000 }).iniciar(), pasta = pastaRobo(f.porta);
+  const r1 = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
+  let p = null, r2 = null;
+  try {
+    assert.equal((await r1.plano([{ comodo: 'Sala', passadas: 3 }, { comodo: 'Quarto' }, { comodo: 'Lavação' }])).ok, true);
+    assert.ok(await esperarAte(() => f.comodosLimpos.length === 1));
+    assert.ok(await esperarAte(() => { if (r1.planoAtual().situacao === 'interrompido') return !!r1.planoAtual().fim; f.falhar(); return false; }));
+    r2 = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS }); // também depois de a ponte reiniciar
+    p = await painelAspirador(r2);
+    const pronto = (indice, comodo, confirmado = true) => p.mandar({ acao: 'comodoPronto', indice, comodo, confirmado });
+    assert.equal((await pronto(0, 'Sala', false)).status, 400, 'pede confirmação');
+    assert.equal((await pronto('0', 'Sala')).status, 400);
+    assert.equal((await pronto(0, 'Quarto')).status, 409, 'índice e nome têm de bater');
+    const ok = await pronto(0, 'Sala');
+    assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
+    assert.deepEqual(ok.corpo.plano.faltam, [{ comodo: 'Quarto', passadas: 1 }, { comodo: 'Lavação', passadas: 1 }]);
+    assert.deepEqual(f.comodosLimpos, [1], 'parado: marcar não mexe no robô');
+    assert.equal((await p.mandar({ acao: 'retomarPlano', confirmado: true })).status, 200);
+    assert.ok(await esperarAte(() => f.comodosLimpos.length === 2 && f.dps[5] === 'selectroom'));
+    assert.equal((await pronto(0, 'Quarto')).status, 200);
+    assert.ok(await esperarAte(() => r2.planoAtual().situacao === 'concluido', 9000), JSON.stringify(r2.planoAtual()));
+    assert.deepEqual(f.comodosLimpos, [1, 3, 0], 'não repete a Sala nem o Quarto');
+    assert.deepEqual(r2.planoAtual().itens.map((i) => i.situacao), ['concluido', 'concluido']);
+    // o último cômodo marcado como pronto encerra o plano; um que está na fila sai sem parar o da vez
+    assert.equal((await r2.plano([{ comodo: 'Sala' }, { comodo: 'Quarto' }])).ok, true);
+    assert.ok(await esperarAte(() => f.comodosLimpos.length === 4 && f.dps[5] === 'selectroom'));
+    assert.equal((await pronto(1, 'Quarto')).status, 200);
+    assert.equal(f.dps[5], 'selectroom', 'o da vez segue');
+    assert.equal((await pronto(0, 'Sala')).status, 200);
+    assert.ok(await esperarAte(() => r2.planoAtual().situacao === 'concluido', 9000), JSON.stringify(r2.planoAtual()));
+    assert.deepEqual(f.comodosLimpos, [1, 3, 0, 1]);
+  } finally { if (p) p.fechar(); await r1.cancelar(); if (r2) await r2.cancelar(); await f.fechar(); }
+});
+
 test('aspirador: "aspirador retomar" no WhatsApp segue o plano parado, com confirmação; em falha o pedido continua valendo', async () => {
   const f = await roboFalso({ limpezaMs: 300 }).iniciar();
   const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS }), d = depsTeste(r);

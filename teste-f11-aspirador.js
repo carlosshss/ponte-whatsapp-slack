@@ -52,6 +52,19 @@ test('Plano interrompido: "Retomar de onde parou" confirma na tela, diz o que fa
   assert.equal(JSON.stringify(app.ctx.envios), '[{"acao":"retomarPlano","confirmado":true}]');
   assert.ok(!rotulos(app.ctx.cartaoPlanoAspirador({ ...plano, faltam: [] })).includes('Retomar de onde parou'));
 });
+test('Plano: "Já está pronto" em cada cômodo que falta, com a confirmação na própria linha', () => {
+  const plano = { situacao: 'rodando', atual: 1, inicio: '2026-12-22T13:09:16Z', fim: null, opcoes: { panoACada: 0, terminarNaBase: true }, mensagens: [], faltam: [],
+    itens: [{ comodo: 'Quarto', passadas: 2, feitas: 2, situacao: 'concluido' }, { comodo: 'Corredor', passadas: 3, feitas: 0, situacao: 'limpando' }, { comodo: 'Sala', passadas: 3, feitas: 0, situacao: 'aguardando' }] };
+  const app = montar(ok('Limpando cômodos', 'selectroom'), plano);
+  app.definir('globalThis.envios = []; enviarAspirador = c => envios.push(c)');
+  const botoes = () => doTipo(app.ctx.cartaoPlanoAspirador(plano), 'button').filter((b) => b.textContent === 'Já está pronto' && b.attrs['data-foco'] !== 'asp-confirmar');
+  assert.equal(botoes().length, 2, 'o concluído não tem botão');
+  clicar(botoes()[0]);
+  const c = app.ctx.cartaoPlanoAspirador(plano);
+  assert.match(texto(c), /Parar em Corredor e seguir para o próximo cômodo\?/);
+  clicar(doTipo(c, 'button').find((b) => b.attrs['data-foco'] === 'asp-confirmar'));
+  assert.equal(JSON.stringify(app.ctx.envios), '[{"acao":"comodoPronto","indice":1,"comodo":"Corredor","confirmado":true}]');
+});
 test('Limpar cômodos: um cômodo por linha com caixa, nome, passadas e alça; sucção e água só em "Mudar para esta limpeza"', () => {
   const app = montar(ok('Na base', 'docked'));
   const c = app.ctx.cartaoMontarAspirador(app.ctx.__x);
