@@ -71,7 +71,7 @@ function barraFiltros(chave, busca, mes, campos, ativos, limpar) {
 const nomeMesAno = (m) => maiuscula(nomeMes(m)) + ' de ' + m.slice(0, 4);
 const somarMes = (m, n) => { const x = Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1 + n; return Math.floor(x / 12) + '-' + doisDigitos(x % 12 + 1); };
 /** "Hoje", "Ontem" ou "21/12, segunda". */
-function nomeDoDia(dia) {
+function diaDoExtrato(dia) {
   if (!dia) return 'Sem data';
   const h = new Date(), iso = (x) => x.getFullYear() + '-' + doisDigitos(x.getMonth() + 1) + '-' + doisDigitos(x.getDate()), agora = iso(h);
   if (dia === agora) return 'Hoje';
@@ -82,7 +82,7 @@ function nomeDoDia(dia) {
 function listaPorDia(itens, diaDe, linha) {
   const grupos = [];
   for (const i of itens) { const dia = diaDe(i) || ''; if (!grupos.length || grupos[grupos.length - 1][0] !== dia) grupos.push([dia, []]); grupos[grupos.length - 1][1].push(linha(i)); }
-  return grupos.map(([dia, linhas]) => el('section', { class: 'din-dia', 'aria-label': nomeDoDia(dia) }, el('h3', {}, nomeDoDia(dia)), linhas));
+  return grupos.map(([dia, linhas]) => el('section', { class: 'din-dia', 'aria-label': diaDoExtrato(dia) }, el('h3', {}, diaDoExtrato(dia)), linhas));
 }
 const paginador = (texto, anterior, proxima) => el('div', { class: 'din-paginas' }, anterior, el('span', { class: 'suave', role: 'status' }, texto), proxima);
 /** Lista cinza enquanto os dados chegam; quem usa leitor de tela ouve `texto`. */

@@ -80,7 +80,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'hoje' && parte === 'conversas') return d.conversas;
   if (aba === 'hoje' && parte === 'tarefas') return [d.tarefas, d.autorizacoes];
   if (aba === 'hoje' && parte === 'documentos') return d.documentos;
-  if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.vigiaFontes, d.coerencia, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia, d.bemEstar];
+  if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.vigiaFontes, d.coerencia, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia, d.bemEstar, d.conversas, d.autorizacoes, d.tarefas, d.documentos];
   if (aba === 'dinheiro' && parte === 'extrato') return extratoPainel;
   if (aba === 'dinheiro') return [d.vigiaFontes, extratoPainel, parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   // f08: a Casa tem 3 telas; Compras e Onde comprar também mostram o painel de compras (lista, comparar lojas).
