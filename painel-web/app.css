@@ -1680,3 +1680,39 @@ mark.hl { background: var(--fundoaviso); color: inherit; border-radius: 3px; pad
   .hoje-f11 .busca-doc { flex: 1 1 100%; }
 }
 @media (max-width: 590px) { .hoje-f11 .cartao-hero { grid-column: 1 / -1; } }
+
+/* f11-bugs: celular (360 a 414 px). Correções de barra de baixo, topo, números e linhas que quebravam. */
+body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: env(safe-area-inset-top, 0px); background: var(--pn-page); z-index: 40; pointer-events: none; } /* rolando, nada passa atrás do relógio do iPhone */
+@media (max-width: 780px) {
+  .lateral { padding: 4px max(7px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(7px, env(safe-area-inset-left)); }
+  .nav-principal { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .nav-principal a { min-width: 0; padding: 4px 0; }
+  .nav-principal a > span:not(.simbolo) { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; word-break: keep-all; font-size: clamp(10px, 2.9vw, 12px); }
+  .pagina { padding-bottom: calc(104px + env(safe-area-inset-bottom)); } /* a barra de baixo nunca cobre o fim da página */
+  .menu-mais .botao-tema { justify-content: flex-start; }
+}
+@media (max-width: 590px) {
+  .cartoes-resumo .cartao-resumo-valor { font-size: clamp(16px, 5.2vw, 22px); white-space: nowrap; }
+  .hoje-f11 .cartoes-resumo .cartao-resumo-valor { font-size: clamp(16px, 5.2vw, 22px); }
+  .hoje-f11 .cartoes-resumo .cartao-hero .cartao-resumo-valor, .din-hero .cartao-resumo-destaque .cartao-resumo-valor { font-size: clamp(24px, 8vw, 32px); }
+  .din-pn-cab { flex-wrap: wrap; row-gap: 2px; }
+  .din-pn-cab h3 { flex: 1 1 auto; min-width: 0; }
+  .din-pn-numero, .din-pn-total, .din-pn-total a, .din-pn-total button { white-space: nowrap; }
+  .din-esb { gap: 6px; }
+  .din-esb-valor { font-size: clamp(11px, 3.3vw, 15px); white-space: nowrap; letter-spacing: -.01em; }
+  .din-cat-linha { flex-wrap: wrap; row-gap: 2px; }
+  .din-cat-nome { flex: 0 1 auto; flex-wrap: wrap; }
+  .din-cat-valor { margin-left: auto; }
+  .aspirador-ajustes .preferencia, .preferencia { min-height: 44px; }
+}
+@media (max-width: 480px) {
+  .subnav.paginas { gap: 0; }
+  .subnav.paginas a:not(.bt) { padding: 9px 10px; }
+}
+/* f11-bugs: Casa › Lista (parte de baixo) e ações discretas nas linhas */
+.casa-avisos { display: block; margin: 12px 0; padding: 0; background: var(--cartao); border: 1px solid var(--linha); border-radius: 12px; }
+.casa-sem-oferta { margin: 8px 0; background: var(--cartao); border: 1px solid var(--linha); border-radius: 12px; padding: 0; }
+.casa-sem-oferta > summary { padding: 12px var(--margem-item); }
+.casa-ofertas-faltam, .casa-ofertas-por-item > h3, .casa-ofertas-todas > h3 { font-size: var(--t-secao); font-weight: 600; margin: 12px 0 6px; }
+.item-linha-direita .btn-secundario { font-size: 13px; font-weight: 500; padding: 0 12px; min-height: 44px; }
+.item-linha-direita .btn-secundario, .item-linha-direita .btn-principal { white-space: nowrap; }
