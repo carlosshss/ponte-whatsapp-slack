@@ -44,11 +44,11 @@ const num = (v) => (Number.isFinite(v) ? v : null);
 function medirEncartes(e, { esperandoIa = 0 } = {}) {
   if (!e) return null;
   const por = Array.isArray(e.porEncarte) ? e.porEncarte : [];
-  const novas = e.paginas || 0, vistas = novas + (e.puladas || 0);
+  const novas = e.paginas || 0, vistas = novas + (e.puladas || 0) + (e.esperando || 0);
   const totais = por.map((x) => num(x.total));
   return { vistos: num(e.vistos) ?? e.encartes ?? 0, lidos: e.encartes || 0,
     paginas: { vistas, lidas: Math.max(0, vistas - esperandoIa), total: totais.length && totais.every((t) => t !== null) ? totais.reduce((s, t) => s + t, 0) : null, novas, esperandoIa },
-    lista: por.map((x) => ({ nome: x.nome || null, paginas: (x.paginas || 0) + (x.puladas || 0), total: num(x.total), parou: x.parou || null })) };
+    lista: por.map((x) => ({ nome: x.nome || null, paginas: (x.paginas || 0) + (x.puladas || 0) + (x.esperando || 0), total: num(x.total), parou: x.parou || null })) };
 }
 /** Por que a leitura de um mercado parou. O pior vence; sem nenhum problema, 'terminou'. Devolve { parou, codigo }. */
 function motivoDoMercado(r, encartes) {

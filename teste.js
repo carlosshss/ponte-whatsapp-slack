@@ -9385,6 +9385,7 @@ require('./teste-apps-sem-site');
 require('./teste-apps-mercado');
 require('./teste-apps-tela');
 require('./teste-apps-medicao');
+require('./teste-fotos-encarte');
 require('./teste-f08-rotas');
 require('./teste-f08-casa');
 require('./teste-f11-casa');

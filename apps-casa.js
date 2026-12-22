@@ -10,7 +10,6 @@
  * - Preço bom (menor dos últimos 90 dias ou 15% abaixo do que o dono costuma pagar) vira aviso.
  * Só leitura: nada de carrinho, pedido ou pagamento.
  */
-const fs = require('node:fs');
 const horaSp = require('./hora-sp');
 const { chaveProduto, tokensProduto } = require('./util');
 const C = require('./compatibilidade');
@@ -20,6 +19,7 @@ const { palavrasProduto, dadosDoItem, marcaConfere, capacidadeDe, produtoCombina
 const M = require('./medida-preco');
 const L = require('./marketplaces/apps-leitores');
 const { MERCADOS, LOJAS } = require('./marketplaces/apps-celular');
+const { criarFotosEncarte } = require('./marketplaces/fotos-encarte');
 
 const LA = require('./leitura-apps');
 const { criarCicloLojas } = require('./ciclo-lojas');
@@ -270,12 +270,13 @@ function pesquisaDeProduto(consulta, { conhecidos = [] } = {}) {
   return t.split(/\s+/).length <= 4 ? { tipo: 'talvez', termo } : { tipo: 'internet' };
 }
 
-function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, aoLerItem = () => {}, links = null, log = () => {}, agora = Date.now, lerImagem = null }) {
+function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, aoLerItem = () => {}, links = null, log = () => {}, agora = Date.now, lerImagem = null, fotos = null }) {
   const embalagemDe = (item) => EMB.embalagemParaItem(item, estado);
   const incompativelCom = (item, titulo) => motivoIncompativel(item, titulo, { embalagem: embalagemDe(item) });
   const A = (estado.appsLojas = estado.appsLojas || {});
   for (const k of ['apps', 'horarios', 'feitos', 'historico', 'avisados', 'promocoes']) A[k] = A[k] || {};
   const diario = LA.criarDiarioDeLeituras({ dados: (A.leituras = A.leituras || {}), agora });
+  const fotosEncarte = fotos || criarFotosEncarte({ lerImagem, agora, log }); // sem fila injetada, vale só enquanto o processo vive
   const ciclos = criarCicloLojas({ dados: (A.cicloLojas = A.cicloLojas || {}), agora });
   // leitura aberta no disco = cortada pelo reinício: diz isso no painel em vez de deixar o "Atualizado" antigo
   for (const loja of diario.fecharCortadas()) {
@@ -522,6 +523,56 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   }
 
   // ---------- trabalhos ----------
+  /** Jornal/encarte lidos por imagem viram ofertas no mesmo histórico do app; só a página lida deixa de ser relida. */
+  function ofertasDasFotos(loja, lidas) {
+    const digests = lidas.map((f) => f.digest).filter(Boolean), ofertasLidas = [];
+    for (const it of lidas.flatMap((f) => f.itens)) {
+      const nome = String(it.produto || it.nome || '').trim().slice(0, 160), preco = Number(it.preco);
+      if (nome.length < 3 || !(preco > 0)) continue;
+      ofertasLidas.push({ loja, produto: nome, preco, de: null, quantidade: null, medida: null, pacote: null, kit: false, exclusiva: false, validade: it.validade || null, frete: null, condicao: null });
+    }
+    if (digests.length && typeof apps.marcarLidas === 'function') apps.marcarLidas(loja, digests);
+    return ofertasLidas;
+  }
+  /** Fotos que esperavam a IA: lê as que já podem ser tentadas, sem abrir app nenhum. Uma rodada por vez. */
+  let lendoFotos = null;
+  function lerFotosPendentes() {
+    if (lendoFotos) return lendoFotos;
+    const lojas = fotosEncarte.lojasParaLer().filter((loja) => atual?.chave !== 'mercado:' + loja); // a leitura em curso já cuida das dela
+    if (!lojas.length) return Promise.resolve(0);
+    lendoFotos = (async () => {
+      let total = 0;
+      for (const loja of lojas) {
+        const lidas = await fotosEncarte.ler(loja);
+        if (!lidas.length) continue;
+        const produtos = ofertasDasFotos(loja, lidas);
+        total += lidas.length;
+        log(`apps: ${loja}: a IA voltou e leu ${lidas.length} páginas guardadas (${produtos.length} ofertas); faltam ${fotosEncarte.pendentes(loja)}`);
+        if (produtos.length) ofertas.registrarDoApp(loja, produtos);
+        corrigirEspera(loja, produtos.length);
+        const achados = avaliar(produtos);
+        salvarEstado();
+        fotosEncarte.confirmar(lidas);
+        await avisarAchados(achados);
+      }
+      return total;
+    })().catch((e) => { log('! apps: fotos guardadas: ' + e.message); return 0; }).finally(() => { lendoFotos = null; });
+    return lendoFotos;
+  }
+  /** A leitura que só esperava a IA vira completa quando a última foto dela é lida. */
+  function corrigirEspera(loja, novas) {
+    const reg = diario.corrigir(loja, (u) => {
+      if (!u.encartes?.paginas.esperandoIa) return;
+      const p = u.encartes.paginas;
+      p.esperandoIa = Math.min(p.esperandoIa, fotosEncarte.pendentes(loja));
+      p.lidas = p.vistas - p.esperandoIa;
+      if (!p.esperandoIa && u.parou === 'iaLimite') u.parou = 'terminou';
+    });
+    if (!reg) return;
+    const a = A.apps[loja] || {};
+    A.apps[loja] = { ...a, n: (a.n || 0) + novas, ...(a.parcial && reg.situacao === 'completa' ? { em: reg.fim, ultimoSucesso: reg.fim, motivo: null, parcial: false } : {}) };
+  }
+
   function jobMercado(loja, dono) {
     return pedir({ chave: 'mercado:' + loja, dono, rotulo: `Lendo app ${L.NOMES[loja].de}…`, rodar: async () => {
       diario.comecar(loja, { pedido: dono ? 'dono' : 'horario', horario: dono ? null : A.feitos.mercados || null });
@@ -530,29 +581,18 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       try { r = await apps.lerMercado(loja); }
       catch (e) { diario.terminar(loja, { parou: 'erro', codigo: 'erro', motivo: null }); throw e; }
       const produtos = [...(r.produtos || [])];
-      let naoLidas = 0; // páginas fotografadas que a IA não conseguiu ler
-      // Jornal/encarte lidos por imagem (print da tela): viram ofertas no mesmo histórico do app.
-      const lidas = []; // digests das páginas cuja leitura deu certo: só essas deixam de ser relidas
-      for (const arq of r.capturas || []) {
-        if (typeof lerImagem !== 'function') break;
-        try {
-          const itens = await lerImagem(arq, loja);
-          if (r.digests?.[arq]) lidas.push(r.digests[arq]);
-          for (const it of itens || []) {
-            const nome = String(it.produto || it.nome || '').trim().slice(0, 160), preco = Number(it.preco);
-            if (nome.length < 3 || !(preco > 0)) continue;
-            produtos.push({ loja, produto: nome, preco, de: null, quantidade: null, medida: null, pacote: null, kit: false, exclusiva: false, validade: it.validade || null, frete: null, condicao: null });
-          }
-        } catch (e) { naoLidas++; log(`! apps: jornal ${loja}: ${e.message}`); }
-        finally { try { fs.unlinkSync(arq); } catch { /* sem print para limpar */ } }
-      }
-      if (lidas.length && typeof apps.marcarLidas === 'function') apps.marcarLidas(loja, lidas);
+      for (const arq of r.capturas || []) fotosEncarte.guardar({ loja, arq, digest: r.digests?.[arq] || null });
+      const lidas = await fotosEncarte.ler(loja);
+      produtos.push(...ofertasDasFotos(loja, lidas));
+      const visto = r.encartes || {};
+      const naoLidas = Math.min(fotosEncarte.pendentes(loja), (r.capturas || []).length + (visto.esperando || 0));
       const r2 = { ...r, produtos };
       const medida = diario.terminar(loja, LA.medirMercado(r, { esperandoIa: naoLidas }));
       anotarApp(loja, r2, null, 'mercado', medida);
       if (produtos.length) ofertas.registrarDoApp(loja, produtos);
       const achados = avaliar(produtos);
       salvarEstado();
+      fotosEncarte.confirmar(lidas);
       return { ...r2, achados };
     } });
   }
@@ -868,6 +908,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       disparados.push(grupo);
     }
     repetirFalhas();
+    lerFotosPendentes();
     return disparados;
   }
 
@@ -935,7 +976,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     });
   }
 
-  return { atualizar, procurar, buscarItem, comando, tique, retomarInterrompidas, painel, problemas, conexoes, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
+  return { atualizar, lerFotosPendentes, procurar, buscarItem, comando, tique, retomarInterrompidas, painel, problemas, conexoes, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
 }
 
 module.exports = { criarAppsCasa, pedidoDePreco, pesquisaDeProduto, pareceProduto, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO, marcaConfere, tamanhoServe, capacidadeDe, dadosDoItem, medidaDoItemCadastro, motivoIncompativel, motivoEstruturado, fichaCanonica };

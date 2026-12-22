@@ -533,7 +533,7 @@ async function lerImagemComClaude(base, imagemRelativa, { timeoutMs = 180000, mo
   const txt = await r.text();
   let j = {};
   try { j = JSON.parse(txt); } catch { /* veio texto cru */ }
-  if (!r.ok) throw new Error(j.erro || 'a IA respondeu ' + r.status);
+  if (!r.ok) throw Object.assign(new Error(j.erro || 'a IA respondeu ' + r.status), { limiteUso: !!j.limiteUso || r.status === 429, voltaEm: Number(j.voltaEm) || null });
   return String(j.texto || txt);
 }
 
@@ -555,10 +555,11 @@ function itensDaResposta(texto) {
  * falhar ou não achar item, cai no OCR local (Tesseract com pré-processamento).
  * `lida` diz se a leitura valeu: true quando o Claude respondeu sem erro (mesmo com 0 itens) ou o OCR
  * achou itens; false quando o Claude deu erro e o OCR não achou nada (a imagem deve ser lida de novo).
+ * `soIa`: com a IA fora, não cai no OCR; quem chamou guarda a foto e tenta depois. `erroIa` traz o erro dela.
  */
-async function lerOfertasDaImagem(base, caminhoAbsoluto, { log = () => {}, modelo = 'sonnet', timeoutMs = 180000, lerValidade = false, periodo = {} } = {}) {
+async function lerOfertasDaImagem(base, caminhoAbsoluto, { log = () => {}, modelo = 'sonnet', timeoutMs = 180000, lerValidade = false, periodo = {}, soIa = false } = {}) {
   const rel = path.relative(base, caminhoAbsoluto);
-  let claudeRespondeu = false;
+  let claudeRespondeu = false, erroIa = null;
   try {
     const itens = itensDaResposta(await lerImagemComClaude(base, rel, { modelo, timeoutMs }));
     claudeRespondeu = true;
@@ -568,7 +569,9 @@ async function lerOfertasDaImagem(base, caminhoAbsoluto, { log = () => {}, model
     }
     log('ofertas: o Claude não achou item na imagem; tentando OCR');
   } catch (e) {
-    log(`ofertas: o Claude não leu a imagem (${e.message}); tentando OCR`);
+    erroIa = e;
+    log(`ofertas: o Claude não leu a imagem (${e.message})${soIa ? '' : '; tentando OCR'}`);
+    if (soIa) return { itens: [], fonte: 'claude', periodo, lida: false, erroIa };
   }
   const limpa = await prepararParaOcr(caminhoAbsoluto).catch(() => caminhoAbsoluto);
   const tsv = await lerOcrTsv(limpa).catch(() => '');
@@ -580,13 +583,19 @@ async function lerOfertasDaImagem(base, caminhoAbsoluto, { log = () => {}, model
     if (!itens.length) itens = extrairOfertas(txt);
   }
   if (limpa !== caminhoAbsoluto) fs.rmSync(limpa, { force: true });
-  return { itens, fonte: 'ocr', periodo, lida: claudeRespondeu || itens.length > 0 };
+  return { itens, fonte: 'ocr', periodo, lida: claudeRespondeu || itens.length > 0, ...(erroIa ? { erroIa } : {}) };
 }
 
-/** Leitor de imagens do jobMercado: devolve os itens e lança 'imagem não lida' quando a leitura não valeu. */
+/**
+ * Leitor de imagens dos apps: devolve os itens ([] = a IA leu e não há oferta) e lança 'imagem não lida' quando a leitura
+ * não valeu, com codigo 'iaLimite' (e voltaEm, se a IA disser) ou 'iaFora'.
+ */
 async function lerImagemParaApps(base, caminhoAbsoluto, opcoes = {}) {
   const leitura = await lerOfertasDaImagem(base, caminhoAbsoluto, opcoes);
-  if (leitura.lida === false) throw new Error('imagem não lida');
+  if (leitura.lida === false) {
+    const e = leitura.erroIa, limite = !!e && (e.limiteUso || /\blimit\b|limite|cota|quota/i.test(e.message || ''));
+    throw Object.assign(new Error('imagem não lida'), { codigo: limite ? 'iaLimite' : 'iaFora', voltaEm: (e && e.voltaEm) || null });
+  }
   return leitura.itens || [];
 }
 

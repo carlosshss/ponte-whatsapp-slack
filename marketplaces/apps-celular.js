@@ -158,7 +158,7 @@ const CAMINHOS = {
 
 const codificar = (termo) => encodeURIComponent(String(termo || '').trim()).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 
-function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, arquivoTempoDeTela = null, capturarPng = null, limitesEncarte = {}, paginasLidas = null, pastaLogs = null } = {}) {
+function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, arquivoTempoDeTela = null, capturarPng = null, limitesEncarte = {}, paginasLidas = null, pastaLogs = null, fotos = null } = {}) {
   const falhas = criarFalhasApps({ pasta: pastaLogs ? path.join(pastaLogs, 'falhas-apps') : null, agora, log });
   const limites = { ...LIMITES_ENCARTE, ...limitesEncarte };
   let aparelho = serial, procurando = null;
@@ -500,7 +500,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   async function lerPaginas(loja, { modo, maxPaginas }) {
     const { gestos, espera } = GESTOS_ENCARTE[modo] || GESTOS_ENCARTE.horizontal;
     const capturas = [], vistos = new Set(), digests = {};
-    let parou = 'fim', puladas = 0, total = null;
+    let parou = 'fim', puladas = 0, esperando = 0, total = null, capa = null;
     const memoria = paginasLidas ? (paginasLidas[loja] || {}) : null;
     const janela = limites.diasLidas * 86400000;
     const guardar = async () => {
@@ -514,14 +514,17 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       const d = digest(buf);
       if (vistos.has(d)) return false;
       vistos.add(d);
+      capa = capa || d;
       // já lida nos últimos dias: conta para virar a página e achar o fim, mas não vai para a leitura
       if (memoria && typeof memoria[d] === 'number' && agora() - memoria[d] < janela) { puladas++; return true; }
+      if (fotos?.pendente(loja, d)) { esperando++; return true; } // a foto já está na fila da IA: não fotografa de novo
       const arq = await salvarCaptura(loja, buf);
+      fotos?.guardar({ loja, arq, digest: d, capa, pagina: vistos.size }); // na fila já: um reinício agora não perde a foto
       capturas.push(arq); digests[arq] = d; // só vira "lida" em marcarLidas, depois da leitura da imagem dar certo
       return true;
     };
     try {
-      if (!(await guardar())) return { capturas, digests, puladas, total, parou: 'erro' };
+      if (!(await guardar())) return { capturas, digests, puladas, esperando, total, parou: 'erro' };
       for (;;) {
         let tela = null;
         try { tela = await capturarTela(); } catch { /* sem a árvore da tela: o digest decide */ }
@@ -539,9 +542,9 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       }
     } catch (e) {
       log(`! apps: encarte ${loja}: ${e.message}`);
-      return { capturas, digests, puladas, total, parou: 'erro', codigo: e.codigo || null };
+      return { capturas, digests, puladas, esperando, total, parou: 'erro', codigo: e.codigo || null };
     }
-    return { capturas, digests, puladas, total, parou };
+    return { capturas, digests, puladas, esperando, total, parou };
   }
   /** Tira do estado os digests com mais de `diasLidas` dias e deixa só os `maxDigests` mais recentes da loja. */
   function podarLidas(loja) {
@@ -579,16 +582,17 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       catch (e) { log(`! apps: encarte ${loja}: ${e.message}`); r.codigo = e.codigo || null; }
       try { await voltar(item); } catch (e) { log(`! apps: encarte ${loja}: não voltei à lista: ${e.message}`); r.parou = 'erro'; r.codigo = r.codigo || e.codigo || null; }
       capturas.push(...r.capturas); Object.assign(digests, r.digests);
-      porEncarte.push({ nome: typeof item === 'string' ? item : item?.texto || null, paginas: r.capturas.length, puladas: r.puladas || 0, total: r.total ?? null, parou: r.parou });
+      porEncarte.push({ nome: typeof item === 'string' ? item : item?.texto || null, paginas: r.capturas.length, puladas: r.puladas || 0, esperando: r.esperando || 0, total: r.total ?? null, parou: r.parou });
       motivos.push(r.parou);
       if (r.codigo) codigo = r.codigo;
       if (r.parou === 'erro') { await provaDaFalha(loja, 'encarte'); break; } // a tela está num estado desconhecido: não toca em mais nada
     }
     podarLidas(loja);
-    const lidos = porEncarte.filter((e) => e.paginas + e.puladas > 0).length;
+    const lidos = porEncarte.filter((e) => e.paginas + e.puladas + e.esperando > 0).length;
     const puladas = porEncarte.reduce((s, e) => s + e.puladas, 0);
-    const resumo = { vistos: encartes.length, encartes: lidos, paginas: capturas.length, puladas, parou: MOTIVO_PIOR.find((m) => motivos.includes(m)) || null, porEncarte, ...(codigo ? { codigo } : {}) };
-    log(`apps: ${loja}: encartes lidos ${resumo.encartes}, páginas ${resumo.paginas}${puladas ? `, já vistas ${puladas}` : ''}, parou: ${resumo.parou || 'sem encarte'}`);
+    const esperando = porEncarte.reduce((s, e) => s + e.esperando, 0);
+    const resumo = { vistos: encartes.length, encartes: lidos, paginas: capturas.length, puladas, esperando, parou: MOTIVO_PIOR.find((m) => motivos.includes(m)) || null, porEncarte, ...(codigo ? { codigo } : {}) };
+    log(`apps: ${loja}: encartes lidos ${resumo.encartes}, páginas ${resumo.paginas}${puladas ? `, já vistas ${puladas}` : ''}${esperando ? `, esperando a IA ${esperando}` : ''}, parou: ${resumo.parou || 'sem encarte'}`);
     return { capturas, digests, resumo };
   }
   const cartoesDeFolheto = (ns) => ns.filter((n) => n.clicavel && n.y1 > 900 && n.x2 - n.x1 > 300 && n.y2 - n.y1 > 300).sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
@@ -861,7 +865,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
         return { ...base, parcial: true, codigo: falha.codigo, motivo: L.fraseDoMotivo(loja, falha.codigo), evidencia: await provaDaFalha(loja, falha.codigo) };
       }
       // tudo o que o app mostrou já era conhecido (só páginas de encarte já lidas) também é leitura boa
-      if (!produtos.length && !c.capturas.length && !(c.encartes && c.encartes.puladas)) return { ...falhou(loja, 'semProduto'), abriu: true, encartes: c.encartes, evidencia: await provaDaFalha(loja, 'semProduto') };
+      if (!produtos.length && !c.capturas.length && !(c.encartes && c.encartes.puladas + c.encartes.esperando)) return { ...falhou(loja, 'semProduto'), abriu: true, encartes: c.encartes, evidencia: await provaDaFalha(loja, 'semProduto') };
       return { ...base, codigo: null, motivo: null };
     });
   }
