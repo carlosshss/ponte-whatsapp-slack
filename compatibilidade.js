@@ -212,7 +212,7 @@ const CONFIRMAR = ['variante_indefinida', 'medida_cadastro_indefinida', 'medida_
  * Os estados de leitura (anterior, legado, sem resultado, falha) são aplicados por classificarCotacao em cima deste.
  * embalagem: resultado de embalagemDoItem, passado explicitamente (nunca guardado no item).
  */
-function compatibilidade(item, titulo, { embalagem = null } = {}) {
+function calcularCompatibilidade(item, titulo, { embalagem = null } = {}) {
   const e = motivoEstruturado(item, titulo, { embalagem });
   const alvo = comEmbalagem(item, embalagem), reprovado = !!e;
   const a = medidaDoItemCadastro(typeof alvo === 'object' && alvo ? alvo : { nome: String(alvo || '') }), b = M.lerMedida(titulo);
@@ -244,7 +244,25 @@ function compatibilidade(item, titulo, { embalagem = null } = {}) {
   if (a.pacote > 1 && a.pacote === b.pacote && !!a.kit === !!b.kit) return { estado: 'exato', base: 'un' };
   return { estado: 'confirmar_medida', tipo: 'medida_nao_informada', motivo: 'medida não informada nos dois lados' };
 }
+/**
+ * Função pura de (item, título, embalagem): o painel e o WhatsApp a chamam item × oferta (1162 ofertas) a cada
+ * atualização, e cada chamada relê medidas e tipos por regex (~2 s de laço de eventos parado por montagem).
+ * Resultado guardado por entrada idêntica; devolve cópia para ninguém alterar o que ficou guardado.
+ */
+const CACHE_COMPAT = new Map();
+const CACHE_COMPAT_MAX = 30000;
+function compatibilidade(item, titulo, opcoes = {}) {
+  let chave;
+  try { chave = JSON.stringify([item, titulo, opcoes.embalagem ?? null]); } catch { return calcularCompatibilidade(item, titulo, opcoes); }
+  let r = CACHE_COMPAT.get(chave);
+  if (!r) {
+    r = calcularCompatibilidade(item, titulo, opcoes);
+    if (CACHE_COMPAT.size >= CACHE_COMPAT_MAX) CACHE_COMPAT.delete(CACHE_COMPAT.keys().next().value);
+    CACHE_COMPAT.set(chave, r);
+  }
+  return { ...r };
+}
 /** Vocabulário da oferta local para o estado do contrato. */
 const grauDeOferta = (c) => ({ exato: 'mesma_embalagem', mesma_base: 'mesma_base', confirmar_medida: 'conferir', kit: 'conferir', incompativel: 'incompativel' })[c.estado];
 
-module.exports = { compatibilidade, grauDeOferta, ESTADOS, comEmbalagem, tamanhoDentro, TOLERANCIA, semMedida, palavrasProduto, semAcento, dadosDoItem, marcaConfere, capacidadeDe, produtoCombina, casaProduto, porEmbalagem, medidaDoItemCadastro, tamanhoServe, motivoEstruturado, motivoIncompativel };
+module.exports = { compatibilidade, calcularCompatibilidade, grauDeOferta, ESTADOS, comEmbalagem, tamanhoDentro, TOLERANCIA, semMedida, palavrasProduto, semAcento, dadosDoItem, marcaConfere, capacidadeDe, produtoCombina, casaProduto, porEmbalagem, medidaDoItemCadastro, tamanhoServe, motivoEstruturado, motivoIncompativel };

@@ -117,7 +117,19 @@ function analisarMedida(texto) {
 }
 
 /** { qtd, base: 'g'|'ml'|null, pacote: N|null, kit: bool } lido do texto. qtd é o total na base. */
+const CACHE_MEDIDA = new Map();
+const CACHE_MEDIDA_MAX = 20000;
 function lerMedida(texto) {
+  // Pura no texto, e chamada milhares de vezes por montagem do painel (cada análise é um punhado de regex).
+  const chave = String(texto ?? '');
+  const guardada = CACHE_MEDIDA.get(chave);
+  if (guardada) return { ...guardada };
+  const r = lerMedidaCalculada(texto);
+  if (CACHE_MEDIDA.size >= CACHE_MEDIDA_MAX) CACHE_MEDIDA.delete(CACHE_MEDIDA.keys().next().value);
+  CACHE_MEDIDA.set(chave, r);
+  return { ...r };
+}
+function lerMedidaCalculada(texto) {
   const a = analisarMedida(texto);
   if (!a.conteudo) return { qtd: a.pacote, base: null, pacote: a.pacote, kit: a.kit };
   let qtd = a.conteudo.qtd;
