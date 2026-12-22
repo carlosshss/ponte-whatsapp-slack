@@ -157,7 +157,7 @@ test('Casa UX13/UX14: orçamento separa pago, comprometido e conhecido; telas ex
   assert.match(fonte, /itens da lista com preço/);
   // a busca de Preços vale para a lista principal e os acompanhamentos no mesmo filtro
   const precos = fonte.slice(fonte.indexOf('function precosDaCasa'), fonte.indexOf('function estadoPreco'));
-  assert.match(precos, /precosDaListaDeCompras\(daLista\)/);
+  assert.match(precos, /precosDaListaDeCompras\(daLista, \{ emLinhas \}\)/);
   assert.match(precos, /filtravel\('precos'/);
   assert.match(fonte, /casa-preco-lista/);
 });

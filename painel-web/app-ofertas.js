@@ -235,7 +235,7 @@ function reconhecerLinkDeLoja(u) {
  * Links para comprar (pedido do dono, 17/12/2026): a Ponte não põe nada no carrinho das lojas;
  * ela guarda aqui o link do que ele pediu. Comprei e Descartar só marcam (não mexem em estoque nem gasto).
  */
-function linksParaComprar(links = []) {
+function linksParaComprar(links = [], situacaoInicial = 'aberto') {
   const SIT = { aberto: 'Em aberto', comprei: 'Comprei', descartado: 'Descartado' };
   const lojas = [...new Map(links.map((l) => [l.loja, l.lojaNome || nomeLoja(l.loja)])).entries()];
   const fLoja = campo('links-loja', 'select', { 'aria-label': 'Filtrar por loja' });
@@ -244,7 +244,7 @@ function linksParaComprar(links = []) {
   fSit.append(el('option', { value: '' }, 'Todas as situações'), ...Object.entries(SIT).map(([id, nome]) => el('option', { value: id }, nome)));
   const fTipo = campo('links-tipo', 'select', { 'aria-label': 'Filtrar por tipo de link' });
   fTipo.append(el('option', { value: '' }, 'Link direto e busca'), el('option', { value: 'produto' }, 'Link direto do produto'), el('option', { value: 'busca' }, 'Busca na loja'), el('option', { value: 'colado' }, 'Colado'));
-  fLoja.value = rascunhos.get('links-loja') ?? ''; fSit.value = rascunhos.get('links-situacao') ?? 'aberto'; fTipo.value = rascunhos.get('links-tipo') ?? '';
+  fLoja.value = rascunhos.get('links-loja') ?? ''; fSit.value = rascunhos.get('links-situacao') ?? situacaoInicial; fTipo.value = rascunhos.get('links-tipo') ?? '';
   const reais2 = (v) => Number.isFinite(v) ? reais(v) : 'preço não lido';
   const itens = links.map((l) => el('article', { class: 'item', 'data-loja': l.loja, 'data-situacao': l.situacao, 'data-tipo': l.tipo },
     el('div', { class: 'linha' }, el('strong', {}, l.pedido || l.titulo), etiqueta(SIT[l.situacao] || l.situacao, l.situacao === 'aberto' ? 'atencao' : 'neutro')),
@@ -276,11 +276,12 @@ function linksParaComprar(links = []) {
   };
   link.addEventListener('input', analisarLink);
   if (link.value) analisarLink();
+  const comColar = situacaoInicial === 'aberto'; // na lista de links já usados, colar um link novo fica no cartão "Links salvos"
   const corpo = el('div', {},
-    el('p', { class: 'suave' }, 'A Ponte não põe nada no carrinho das lojas por enquanto. Ela acha o preço nos apps e guarda o link aqui; a compra é sua, no app da loja.'),
+    !comColar ? null : el('p', { class: 'suave' }, 'A Ponte não põe nada no carrinho das lojas por enquanto. Ela acha o preço nos apps e guarda o link aqui; a compra é sua, no app da loja.'),
     el('div', { class: 'botoes' }, el('label', {}, 'Loja', fLoja), el('label', {}, 'Situação', fSit), el('label', {}, 'Tipo de link', fTipo)),
     lista(itens), vazioFiltro,
-    dobra('links-colar', 'Colar um link',
+    !comColar ? null : dobra('links-colar', 'Colar um link',
       el('div', { class: 'campos' }, el('label', {}, 'Link', link), el('label', {}, 'Produto', produto)), avisoLink,
       botao('Salvar link', () => (link.value ? { acao: 'linkColar', link: link.value, produto: produto.value } : null), { chave: 'links-colar-salvar', aoDar: () => limparCampos(link, produto) })));
   filtrar();
@@ -341,17 +342,19 @@ function quadroAppsLojas(d) {
   const ultimo = d.ultima, ciclo = d.ciclo || null; // d.ciclo = contagens.ciclo, calculado no backend
   return secao('apps-lojas', 'Atualização de preços e ofertas',
     el('div', { class: 'casa-apps-resumo' },
-      el('p', { class: 'suave', role: 'status' }, [quantidade(mercados.length, 'mercado', 'mercados'), quantidade(lojas.length, 'loja online', 'lojas online'),
-        'mercados: ' + (ultimaMercado ? 'último sucesso ' + quandoLeitura(ultimaMercado) : 'sem leitura concluída'),
-        'lojas: ' + (ultimaLoja ? 'último sucesso ' + quandoLeitura(ultimaLoja) : 'sem leitura concluída')].join(' · ')),
-      el('p', { class: 'suave', role: 'status' }, filaTxt),
-      ultimo ? el('p', { class: 'suave', role: 'status' }, 'Último ciclo concluído' + (ultimo.em ? ' em ' + quandoLeitura(ultimo.em) : '') + ': ' + (ciclo && ciclo.procurados != null ? ciclo.comPreco + ' de ' + ciclo.procurados + ' produtos com preço' + (ciclo.atual ? '' : ' (ciclo anterior: não é a cobertura atual da lista)') : ultimo.texto)) : el('p', { class: 'suave' }, 'Nenhum ciclo concluído ainda.'),
-      temCompat ? null : el('p', { class: 'suave' }, 'Itens compatíveis: ainda não medidos neste ciclo; o resumo não repete “não informado” por fonte.'),
+      el('p', { class: 'suave', role: 'status' }, 'Mercados: ' + (ultimaMercado ? 'lidos ' + quandoLeitura(ultimaMercado) : 'ainda sem leitura') + ' · Lojas: ' + (ultimaLoja ? 'lidas ' + quandoLeitura(ultimaLoja) : 'ainda sem leitura')),
+      lendoTxt || fila.total ? el('p', { class: 'suave', role: 'status' }, filaTxt) : null,
       el('div', { class: 'botoes casa-apps-acoes' },
         botao('Atualizar tudo', { acao: 'appsAtualizar', alvo: 'tudo' }, { classe: 'on', rotuloLongo: 'Atualizar todas as fontes de preços uma por vez', extra: { disabled: !!(fila.total || fila.lendo || lendoTxt || grupoOcupado(apps)) || null } }),
         botao('Atualizar mercados', { acao: 'appsAtualizar', alvo: 'mercados' }, { rotuloLongo: 'Atualizar somente as ofertas dos mercados', extra: { disabled: grupoOcupado(mercados) || null } }),
         botao('Atualizar lojas', { acao: 'appsAtualizar', alvo: 'lojas' }, { rotuloLongo: 'Atualizar somente os preços das lojas online', extra: { disabled: grupoOcupado(lojas) || null } }))),
     dobra('casa-apps-detalhe', 'Detalhes das ' + apps.length + ' fontes',
+      el('p', { class: 'suave', role: 'status' }, [quantidade(mercados.length, 'mercado', 'mercados'), quantidade(lojas.length, 'loja online', 'lojas online'),
+        'mercados: ' + (ultimaMercado ? 'último sucesso ' + quandoLeitura(ultimaMercado) : 'sem leitura concluída'),
+        'lojas: ' + (ultimaLoja ? 'último sucesso ' + quandoLeitura(ultimaLoja) : 'sem leitura concluída')].join(' · ')),
+      lendoTxt || fila.total ? null : el('p', { class: 'suave' }, filaTxt),
+      ultimo ? el('p', { class: 'suave', role: 'status' }, 'Último ciclo concluído' + (ultimo.em ? ' em ' + quandoLeitura(ultimo.em) : '') + ': ' + (ciclo && ciclo.procurados != null ? ciclo.comPreco + ' de ' + ciclo.procurados + ' produtos com preço' + (ciclo.atual ? '' : ' (ciclo anterior: não é a cobertura atual da lista)') : ultimo.texto)) : el('p', { class: 'suave' }, 'Nenhum ciclo concluído ainda.'),
+      temCompat ? null : el('p', { class: 'suave' }, 'Itens compatíveis: ainda não medidos neste ciclo; o resumo não repete “não informado” por fonte.'),
       el('p', { class: 'suave' }, 'Uma leitura por vez no celular; cada fonte guarda o último sucesso mesmo quando a tentativa seguinte falha. O horário é de Brasília.'),
       (horarios.mercados || horarios.lojas) ? el('p', { class: 'suave' }, 'Horários configurados: mercados ' + (horarios.mercados || []).join(', ') + ' · lojas ' + (horarios.lojas || []).join(', ') + '.') : null,
       el('div', { class: 'botoes' }, atalho('robo/preferencias', 'Ajustar horários dos avisos', 'bt')),
@@ -493,8 +496,7 @@ function ofertasDaCasa(local, avisos, listaPrecos = [], apps = null, contagens =
     no: () => el('article', atributosDaOferta(o), corpoDaOferta(o)),
   }));
   // UX57: orientação à compra. Um bloco por item em falta (backend: local.porItem), antes da lista completa.
-  const cartaoPorItem = modo === 'onde' ? (o) => cartaoCompactoDaOferta(o, corpoDaOferta(o), 'item') : (o) => el('article', atributosDaOferta(o), corpoDaOferta(o));
-  const blocoPorItem = secaoPorItem(local.porItem, ofertas, cartaoPorItem);
+  const blocoPorItem = modo === 'onde' ? ofertasEmLinhas(local.porItem, ofertas, corpoDaOferta) : secaoPorItem(local.porItem, ofertas, (o) => el('article', atributosDaOferta(o), corpoDaOferta(o)));
   const lojas = [...new Set([...ofertas.map((o) => nomeLoja(o.loja)), ...(apps?.apps || []).filter((a) => a.mercado).map((a) => nomeLoja(a.id))])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
   const semOfertaNaGrade = lojas.filter((loja) => !ofertas.some((o) => nomeLoja(o.loja) === loja));
   const extras = [{ chave: 'necessidade', rotulo: 'Filtrar por necessidade', opcoes: [['', 'Todas as ofertas'], ['lista', 'Reposição confirmada'], ['candidatas', 'Alternativas a conferir'], ['promocao', 'Promoções']],
@@ -505,8 +507,8 @@ function ofertasDaCasa(local, avisos, listaPrecos = [], apps = null, contagens =
     const total = co ? co.totalOfertas : ofertas.length;
     const todas = el('div', { class: 'casa-ofertas-todas', id: 'casa-ofertas-todas', hidden: true });
     const montar = () => todas.replaceChildren(...[filtravel('ofertas', 'Buscar produto ou loja', [['', 'Todas as lojas'], ...lojas.map((loja) => [loja, nomeLoja(loja)])],
-      linhas.map((l, i) => ({ ...l, no: () => cartaoCompactoDaOferta(ofertas[i], corpoDaOferta(ofertas[i]), 'todas') })),
-      'grade-precos', 'Nenhuma oferta local disponível. Atualize os mercados para ler os apps.', 'Nenhuma oferta corresponde à busca.', 'Filtrar por loja', extras)].flat(Infinity).filter(Boolean));
+      linhas.map((l, i) => ({ ...l, no: () => linhaDaOferta(ofertas[i], corpoDaOferta(ofertas[i])) })),
+      'casa-tudo-linhas', 'Nenhuma oferta local disponível. Atualize os mercados para ler os apps.', 'Nenhuma oferta corresponde à busca.', 'Filtrar por loja', extras)].flat(Infinity).filter(Boolean));
     const botaoTodas = el('button', { type: 'button', class: 'bt casa-ver-todas', 'data-foco': 'ofertas-ver-todas', 'aria-expanded': 'false', 'aria-controls': 'casa-ofertas-todas' }, 'Ver todas as ofertas (' + total + ')');
     let mostrando = false;
     const alternar = (abrir) => {
@@ -521,9 +523,9 @@ function ofertasDaCasa(local, avisos, listaPrecos = [], apps = null, contagens =
     // chegou por "Ver onde comprar" de um item (#casa/ofertas com a busca preenchida): mostra as ofertas desse item
     if (rascunhos.get('ofertas-todas') === '1' || (apelido === 'ofertas' && rascunhos.get('ofertas-busca'))) alternar(true);
     return secao('ofertas', 'Ofertas para o que falta',
-      resumoReposicao,
-      blocoPorItem || el('p', { class: 'suave' }, 'Nenhum item em falta com oferta local agora.'),
-      semOfertaNaGrade.length ? el('p', { class: 'suave' }, 'Sem oferta válida disponível na grade: ' + semOfertaNaGrade.map((l) => nomeLoja(l)).join(', ') + '. Confira o último sucesso e a tentativa em Detalhes das fontes; leitura sem oferta não significa loja sem estoque.') : null,
+      el('p', { class: 'suave' }, !co ? 'Sem a contagem de ofertas nesta leitura.' : (co.comConfirmada + ' de ' + co.itensEmFalta + ' itens com oferta certa') + (co.comCandidata ? ' · ' + co.comCandidata + ' para conferir' : '')),
+      blocoPorItem || el('p', { class: 'suave' }, 'Nenhum item em falta com oferta agora.'),
+      semOfertaNaGrade.length ? el('p', { class: 'suave' }, 'Sem oferta lida: ' + semOfertaNaGrade.map((l) => nomeLoja(l)).join(', ') + '. Isso não quer dizer que a loja está sem estoque.') : null,
       el('div', { class: 'botoes' }, botaoTodas), todas,
       apps?.apps?.length ? avisos : dobra('casa-fontes-ofertas', 'Fontes e avisos',
         fontes.length ? el('ul', { class: 'casa-fontes' }, fontes.map((f) => el('li', {}, nomeLoja(f.loja), f.ultima ? ' · ' + data(f.ultima) : ''))) : null, avisos));
@@ -644,12 +646,12 @@ function cartaoPrecoDaLista(i) {
   return el('article', { class: 'cartao cartao-preco casa-preco-lista' }, cabeca, leitura, pacote, el('div', { class: 'rodape-preco' }, acoes, historico));
 }
 /** Itens da lista de compras com o preço da Amazon/apps, o veredito e o histórico (precos-estoque.js). */
-function precosDaListaDeCompras(itens, { acompanhamento = false } = {}) {
+function precosDaListaDeCompras(itens, { acompanhamento = false, emLinhas = false } = {}) {
   // O balde vem do backend (contagem-casa.js: i.balde), o mesmo que entra na soma da cobertura; aqui só vira o filtro.
   const TIPO_DO_BALDE = { confirmado: 'oferta', anterior: 'conferir', kit: 'conferir', a_confirmar: 'conferir', legado: 'conferir', incompativel: 'sem', sem_resultado: 'sem', falha: 'falhou', pendente: 'busca', outro: 'busca' };
   return itens.map((i) => {
     const tipo = TIPO_DO_BALDE[i.balde] || 'busca';
-    return { termo: [i.nome, i.titulo, i.loja].filter(Boolean).join(' '), tipo, origem: acompanhamento ? 'acompanhamento' : 'lista', no: cartaoPrecoDaLista(acompanhamento ? { ...i, acompanhamento: true } : i) };
+    return { termo: [i.nome, i.titulo, i.loja].filter(Boolean).join(' '), tipo, origem: acompanhamento ? 'acompanhamento' : 'lista', no: emLinhas ? linhaDoPreco(i, () => cartaoPrecoDaLista(i)) : cartaoPrecoDaLista(acompanhamento ? { ...i, acompanhamento: true } : i) };
   });
 }
 const horaSP = (em) => (em ? new Date(em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
@@ -717,7 +719,9 @@ function assistenteDaCasa(a) {
     el('div', { class: 'acao-secao' }, botao('Desligar todos os avisos', { acao: 'avisosDesligar' }), botao('Ligar todos os avisos', { acao: 'avisosLigar' })));
 }
 
-function precosDaCasa(estoque, precos, avisos, daLista = [], contagens = null) {
+/** `modo` 'linhas' (Casa › Lista): uma linha por preço, com o cartão completo na janela, e a conta da cobertura recolhida. */
+function precosDaCasa(estoque, precos, avisos, daLista = [], contagens = null, modo = '') {
+  const emLinhas = modo === 'linhas';
   const nome = campoCasa('novo-produto', { placeholder: 'Ex.: café torrado 500 g', required: true, maxlength: 60 });
   const marca = campoCasa('novo-produto-marca', { placeholder: 'Ex.: Melitta (opcional)', maxlength: 40 });
   const qtd = campoCasa('novo-produto-qtd', { placeholder: 'Ex.: 500 (opcional)', inputmode: 'decimal', maxlength: 12 });
@@ -743,9 +747,9 @@ function precosDaCasa(estoque, precos, avisos, daLista = [], contagens = null) {
   const juntadoResolvido = (p) => { const partes = String(p.nome || '').split(/\s*[,;]\s*|\s+e\s+/).map(semAc).filter(Boolean); return partes.length > 1 && partes.every((pt) => primeiras.has(pt.split(' ')[0])); };
   const itens = [...precos].filter((p) => !estoque.some((e) => chaveProduto(e.nome) === chaveProduto(p.nome)) && !juntadoResolvido(p)).sort((a, b) => estadoPreco(a).ordem - estadoPreco(b).ordem).map((p) => ({
     termo: [p.nome, p.marca, p.resultado?.loja].filter(Boolean).join(' '), tipo: estadoPreco(p).filtro, origem: 'acompanhamento',
-    no: cartaoPreco(p),
+    no: emLinhas ? casaLinha({ nome: maiuscula(p.nome), apoio: 'fora da lista · ' + estadoPreco(p).selo.toLowerCase(), acao: casaSeta(), aoAbrir: () => casaJanela({ titulo: maiuscula(p.nome), corpo: el('div', { class: 'casa-janela-corpo' }, cartaoPreco(p)) }) }) : cartaoPreco(p),
   }));
-  const linhasLista = precosDaListaDeCompras(daLista).map((l) => ({ ...l, origem: 'lista' }));
+  const linhasLista = precosDaListaDeCompras(daLista, { emLinhas }).map((l) => ({ ...l, origem: 'lista' }));
   // Cobertura: todos os números vêm de contagens.precos (backend). Cada item está em um só balde e a soma fecha com o total.
   const cp = contagens ? contagens.precos : null;
   const totalLista = cp ? cp.total : (daLista.length ? '—' : 0);
@@ -768,6 +772,12 @@ function precosDaCasa(estoque, precos, avisos, daLista = [], contagens = null) {
       + (kits ? ' · ' + kits + ' kit(s) a conferir fora da conta exata' : '')
       + ' · soma: ' + somaLista + ' itens distintos'
     : (precos.length ? quantidade(precos.length, 'acompanhamento', 'acompanhamentos') + ' · preço por item e por loja quando disponível' : '');
+  if (emLinhas) return secao('precos', 'Preços online',
+    totalLista ? el('p', { class: 'suave' }, compativeis + ' de ' + totalLista + ' itens da lista com preço confirmado') : null,
+    linhas.length ? filtravel('precos', 'Buscar produto, marca ou loja', filtros, linhas, 'casa-tudo-linhas', vazioOriginal, 'Nenhum produto corresponde a esses filtros.', 'Filtrar por situação',
+      [{ chave: 'origem', rotulo: 'Filtrar por origem', opcoes: [['', 'Lista e acompanhamentos'], ['lista', 'Da lista de compras'], ['acompanhamento', 'Acompanhamentos adicionais']], combina: (l, v) => l.origem === v }]) : null,
+    dobra('adicionar-preco', 'Acompanhar outro produto', novo),
+    cobertura ? dobra('casa-precos-conta', 'Como esta conta foi feita', el('p', { class: 'suave' }, cobertura)) : null);
   return secao('precos', 'Preços online', avisos,
     el('div', { class: 'casa-precos-acoes' }, precos.length || daLista.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo),
     totalLista ? el('h3', { class: 'casa-titulo' }, 'Preços da lista de compras', el('span', { class: 'suave' }, compativeis + ' de ' + totalLista + ' confirmados')) : null,

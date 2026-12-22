@@ -65,7 +65,7 @@ test('f11-3 b) Lista: cabeçalho com a contagem do servidor e o gasto do totais;
   assert.match(cab, /gasto da casa em dezembro: R\$\s2\.746,48/);
   assert.deepEqual(doTipo(comClasse(tela, 'casa-nav'), 'a').map((a) => a.textContent.replace(/\d+$/, '')), ['Lista', 'Pedidos']);
   assert.doesNotMatch(texto(tela), /Dados da casa lidos|Leitura por fonte/);
-  assert.deepEqual(doTipo(comClasse(tela, 'casa-chips'), 'button').map((b) => b.textContent), ['Por loja', 'Por nome', 'Tudo em casa']);
+  assert.deepEqual(doTipo(comClasse(tela, 'casa-chips'), 'button').map((b) => b.textContent), ['Para comprar', 'Tudo em casa']);
   assert.ok(doTipo(tela, 'button').some((b) => b.textContent === '+ Item'), 'o botão + Item está no cabeçalho');
 });
 
@@ -121,22 +121,19 @@ test('f11-3 d) Lista por loja: um cartão por loja (maior primeiro), 5 linhas, "
   const sem = cartaoDa(tela, 'sem-preco');
   assert.match(comClasse(sem, 'casa-loja-cab')[0].textContent, /Sem preço ainda3 itens/);
   assert.ok(doTipo(sem, 'button').some((b) => b.textContent === 'Buscar preços'));
-  assert.match(texto(comClasse(sem, 'casa-sem-preco-resumo')), /Toque num item para anotar a quantidade ou o preço/);
-  assert.equal(linhasDe(sem).length, 3);
+  assert.deepEqual(linhasDe(sem).map(nomeDe), [...SEM].sort((a, b) => a.localeCompare(b, 'pt-BR')), 'nomes inteiros, um por linha');
 });
 
-test('f11-3 e) Por nome e Tudo em casa: os botões só trocam o painel; Tudo traz também o que está em estoque', () => {
+test('f11-3 e) Para comprar e Tudo em casa: os botões só trocam o painel; Tudo traz também o que está em estoque', () => {
   const d = payload({ totais: TOTAIS });
   const tela = telas(d).desenharCasaLista(d, '');
-  const painel = (k) => comClasse(tela, 'casa-lojas').concat(comClasse(tela, 'casa-lista-nome'), comClasse(tela, 'casa-lista-tudo')).find((p) => p.dataset.visao === k);
-  assert.ok(!painel('loja').hidden && painel('nome').hidden && painel('tudo').hidden);
+  const painel = (k) => comClasse(tela, 'casa-lojas').concat(comClasse(tela, 'casa-lista-tudo')).find((p) => p.dataset.visao === k);
+  assert.ok(!painel('loja').hidden && painel('tudo').hidden);
   const chip = (t) => doTipo(comClasse(tela, 'casa-chips'), 'button').find((b) => b.textContent === t);
-  clicar(chip('Por nome'));
-  assert.ok(painel('loja').hidden && !painel('nome').hidden);
-  assert.equal(chip('Por nome').attrs['aria-pressed'], 'true');
-  assert.deepEqual(linhasDe(painel('nome')).map(nomeDe), [...FORT, ...SHOPEE, ...SEM].sort((a, b) => a.localeCompare(b, 'pt-BR')));
   clicar(chip('Tudo em casa'));
-  assert.ok(!painel('tudo').hidden);
+  assert.ok(painel('loja').hidden && !painel('tudo').hidden);
+  assert.equal(chip('Tudo em casa').attrs['aria-pressed'], 'true');
+  assert.deepEqual(linhasDe(painel('tudo')).map(nomeDe).filter((n) => n !== 'Açúcar'), [...FORT, ...SHOPEE, ...SEM].sort((a, b) => a.localeCompare(b, 'pt-BR')), 'a ordem por nome continua, em Tudo em casa');
   const acucar = linhasDe(painel('tudo')).find((l) => nomeDe(l) === 'Açúcar');
   assert.ok(acucar, 'o que está em estoque aparece em Tudo');
   assert.match(acucar.textContent, /Em estoque/);
@@ -171,16 +168,19 @@ test('f11-3 g) "+ Item" abre a janela com o formulário de novo item', () => {
   assert.ok(doTipo(j.corpo, 'button').some((b) => b.textContent === 'Adicionar'));
 });
 
-test('f11-3 h) Lista guarda as telas que saíram do meio: Lotes, Compras recorrentes, Manutenção recolhidos, e o atalho para ofertas e preços', () => {
+test('f11-3 h) Lista guarda as telas que saíram do meio: Lotes, Compras recorrentes, Manutenção recolhidos, e a tela junta traz Preços e ofertas logo abaixo', () => {
   const d = payload();
-  const tela = telas(d).desenharCasaLista(d, '');
+  const { app, desenharCasaLista } = telas(d);
+  const tela = desenharCasaLista(d, '');
   const blocos = doTipo(tela, 'details').filter((x) => x.classList.contains('casa-bloco'));
   assert.deepEqual(blocos.map((b) => b.children[0].textContent), ['Lotes e validade', 'Compras recorrentes', 'Manutenção e garantias']);
   assert.ok(blocos.every((b) => b.attrs.open === undefined));
-  assert.ok(doTipo(comClasse(tela, 'casa-ofertas-atalho'), 'a').some((a) => /onde-comprar$/.test(a.attrs.href)));
+  const precos = doTipo(app.abaCasa(d, 'onde-comprar', '', '').slice(3), 'details').filter((x) => x.classList.contains('casa-bloco'));
+  assert.deepEqual(precos.map((b) => b.children[0].textContent).slice(0, 3), ['Ofertas dos mercados', 'Preços online dos itens da lista', 'Comparar lojas nos apps']);
+  assert.ok(precos.every((b) => b.attrs.open === undefined));
 });
 
-test('f11-3 i) Pedidos: A caminho com selo e "Abrir ›", Links salvos só em aberto com "Comprei", Gasto da casa, Recebidos e Notas fiscais recolhidos', () => {
+test('f11-3 i) Pedidos: A caminho com situação e a linha inteira abrindo a janela, Links salvos só em aberto com "Comprei", Gasto da casa e um grupo só de histórico', () => {
   const d = payload({ totais: TOTAIS, orcamento: ORCAMENTO });
   const { app, desenharCasaPedidos } = telas(d, '#casa/compras');
   janelaFalsa(app);
@@ -190,24 +190,28 @@ test('f11-3 i) Pedidos: A caminho com selo e "Abrir ›", Links salvos só em ab
   const caminho = comClasse(tela, 'casa-a-caminho')[0], linhas = linhasDe(caminho);
   assert.match(comClasse(caminho, 'casa-loja-cab')[0].textContent, /A caminho3/);
   assert.equal(linhas.length, 3, 'o entregue não está em A caminho');
-  assert.match(linhas[0].textContent, /Shopee · pedido de 14\/12/);
-  assert.match(linhas[0].textContent, /confirmado por e-mail/);
+  assert.match(linhas[0].textContent, /Compra na Shopeepedido em 14\/12 · final 002W/);
+  assert.doesNotMatch(linhas[0].textContent, /e-mail/, 'a origem fica na janela');
   assert.match(linhas[0].textContent, /Sem rastreio/);
   assert.match(linhas[2].textContent, /Enviado/);
-  assert.ok(linhas.every((l) => doTipo(l, 'button').some((b) => b.textContent === 'Abrir ›')));
+  assert.ok(linhas.every((l) => doTipo(l, 'button').length === 1 && doTipo(l, 'button')[0].classList.contains('item-linha-abrir')));
   const salvos = comClasse(tela, 'casa-links-salvos')[0];
   assert.match(comClasse(salvos, 'casa-loja-cab')[0].textContent, /Links salvos2/);
   const ls = linhasDe(salvos);
   assert.deepEqual(ls.map(nomeDe), ['Suco em pó', 'Suco em pó']);
   assert.match(ls[0].textContent, /Mercado Livre.*R\$\s8,00/);
   assert.ok(ls.every((l) => doTipo(l, 'button').some((b) => b.textContent === 'Comprei')));
-  assert.match(texto(comClasse(tela, 'casa-gasto')), /Gasto da casa em dezembroo orçamento fica no DinheiroR\$\s2\.746,48/);
-  const recolhidos = doTipo(comClasse(tela, 'casa-recolhidos')[0], 'details');
-  assert.deepEqual(recolhidos.map((x) => x.children[0].textContent), ['Recebidos · os já entregues (1)', 'Notas fiscais · histórico das compras com nota']);
+  assert.match(texto(comClasse(tela, 'casa-gasto')), /Gasto da casa em dezembroorçamento no DinheiroR\$\s2\.746,48/);
+  const recolhidos = doTipo(comClasse(tela, 'casa-grupo'), 'details').filter((x) => x.classList.contains('casa-bloco'));
+  assert.deepEqual(recolhidos.map((x) => x.children[0].textContent), ['Recebidos (1)', 'Notas fiscais', 'Links já usados (1)', 'Economia das compras', 'Planejar uma compra']);
   assert.ok(recolhidos.every((x) => x.attrs.open === undefined));
   // abrir um pedido mostra o detalhe na janela
   abrir(linhas[0]);
-  assert.match(app.ctx.__janelas.at(-1).titulo, /Shopee · pedido de 14\/12/);
+  const j = app.ctx.__janelas.at(-1);
+  assert.equal(j.titulo, 'Compra na Shopee');
+  assert.match(texto(j.corpo), /Pedido em14\/12/);
+  assert.match(texto(j.corpo), /Fonte: e-mail de confirmação/);
+  assert.ok(doTipo(j.corpo, 'a').some((a) => a.attrs.href === '#casa/carrinho/aaaaaaaaaa'), 'o registro do pedido continua a um toque');
 });
 
 test('f11-3 j) Pedidos: "Salvar" abre a janela "Salvar um link" com loja e tipo reconhecidos; "Descartar" fica na janela do link, em vermelho e com confirmação', () => {
@@ -238,7 +242,7 @@ test('f11-3 k) o que saiu do meio da leitura continua em Pedidos, em blocos reco
   const { app, desenharCasaPedidos } = telas(d, '#casa/compras');
   const tela = desenharCasaPedidos(d, '');
   const titulos = doTipo(tela, 'details').filter((x) => x.classList.contains('casa-bloco')).map((x) => x.children[0].textContent);
-  for (const t of ['Todos os links', 'Orçamento da casa', 'Economia das compras', 'Lista para comprar']) assert.ok(titulos.some((x) => x.startsWith(t)), t);
+  for (const t of ['Links já usados', 'Economia das compras', 'Planejar uma compra']) assert.ok(titulos.some((x) => x.startsWith(t)), t);
   app.definir('painelCompras = { dados: { revisao: "r", capacidade: [{ id: "amazon", nome: "Amazon", matriz: [] }], itens: [], catalogo: [], grupos: [], pedidos: [] }, erro: false, id: "" }');
   assert.ok(doTipo(desenharCasaPedidos(d, ''), 'details').some((x) => x.children[0].textContent === 'O que cada loja permite'), 'O que cada loja permite');
 });
@@ -258,4 +262,112 @@ test('f11-3 m) sem dados da casa as subtelas avisam e oferecem tentar de novo; p
     assert.match(texto(t), /não estão disponíveis nesta leitura/);
     assert.ok(doTipo(t, 'button').some((b) => b.textContent === 'Tentar novamente'));
   }
+});
+
+// ---------- 22/12: Casa simples (linhas enxutas; o detalhe na janela) ----------
+const DIA = 86400000;
+const noRelogio = (app) => app.definir('Date.now = () => ' + AGORA);
+
+test('casa simples: a linha mostra nome, preço e Comprei; preço por kg e hora da leitura só na janela', () => {
+  const d = payload();
+  const { app, desenharCasaLista } = telas(d);
+  janelaFalsa(app); noRelogio(app);
+  const linha = linhasDe(cartaoDa(desenharCasaLista(d, ''), 'Shopee')).find((l) => nomeDe(l) === 'Alho triturado');
+  assert.match(linha.textContent, /^Alho trituradoR\$\s11,00Comprei$/);
+  abrir(linha);
+  const corpo = texto(app.ctx.__janelas.at(-1).corpo);
+  assert.match(corpo, /Por medidaR\$ 4,98 o kg/);
+  assert.match(corpo, /Preço lido(hoje|21\/12) às 08:30/);
+});
+
+test('casa simples: preço que não é de hoje é sinalizado e perde o destaque; o de hoje não; sem data diz que não tem data', () => {
+  const d = payload();
+  const lista = d.dia.precosDaLista, por = (n) => lista.find((i) => i.nome === n);
+  por('Tempero pronto').quando = AGORA - DIA;
+  por('Sabão líquido').quando = AGORA - 8 * DIA;
+  por('Arroz 5 kg').quando = null;
+  const { app, desenharCasaLista } = telas(d);
+  noRelogio(app);
+  const linhas = linhasDe(comClasse(desenharCasaLista(d, ''), 'casa-lojas')[0]), de = (n) => linhas.find((l) => nomeDe(l) === n);
+  const esperado = { 'Alho triturado': null, 'Tempero pronto': /preço de ontem/, 'Sabão líquido': /preço de 13\/12/, 'Arroz 5 kg': /preço sem data/ };
+  for (const [nome, frase] of Object.entries(esperado)) {
+    assert.equal(de(nome).classList.contains('casa-preco-antigo'), !!frase, nome);
+    if (frase) assert.match(de(nome).textContent, frase); else assert.doesNotMatch(de(nome).textContent, /preço de|sem data/);
+  }
+});
+
+test('casa simples: quem tinha "Por nome" guardado cai em Para comprar', () => {
+  const d = payload();
+  const { app, desenharCasaLista } = telas(d);
+  app.definir("rascunhos.set('casa-visao', 'nome')");
+  const tela = desenharCasaLista(d, '');
+  assert.ok(!comClasse(tela, 'casa-lojas')[0].hidden && comClasse(tela, 'casa-lista-tudo')[0].hidden);
+  assert.equal(doTipo(comClasse(tela, 'casa-chips'), 'button').find((b) => b.textContent === 'Para comprar').attrs['aria-pressed'], 'true');
+});
+
+test('casa simples: item sem preço diz "Sem preço ainda" e deixa buscar dali; Buscar preços vale para todos', () => {
+  const d = payload();
+  const { app, desenharCasaLista } = telas(d);
+  janelaFalsa(app);
+  const linha = linhasDe(cartaoDa(desenharCasaLista(d, ''), 'sem-preco')).find((l) => nomeDe(l) === 'Ração de gato');
+  assert.doesNotMatch(linha.textContent, /R\$/);
+  abrir(linha);
+  const j = app.ctx.__janelas.at(-1);
+  assert.equal(j.valor, '');
+  assert.equal(j.apoio, 'Sem preço ainda');
+  assert.deepEqual(doTipo(j.acoes, 'button').map((b) => b.textContent), ['Comprei', 'Buscar preço online']);
+  assert.equal(doTipo(j.acoes, 'a').length, 0, 'sem link de loja inventado');
+});
+
+test('casa simples: pedido com nome e comprovante mostra produto, valor e chegada; sem isso, forma curta e "Não disponível" na janela', () => {
+  const d = payload();
+  d.dia.entregas.lista = [
+    { id: 'c1', loja: 'mercadolivre', lojaNome: 'Mercado Livre', nome: 'fone de ouvido', etapa: 'enviado', rastreio: 'AA123456789BR', numero: '2612000001', origem: 'gmail', pedido: 'bbbbbbbbbb', prazo: '2026-12-24', pedidoEm: AGORA - 5 * DIA, atrasoDias: 0 },
+    { id: 'c2', loja: 'amazon', lojaNome: 'Amazon', nome: 'Filtro de água', etapa: 'enviado', origem: 'gmail', prazo: '2026-12-18', pedidoEm: AGORA - 9 * DIA, atrasoDias: 3 },
+    { id: 'c3', loja: 'mercadolivre', lojaNome: 'Mercado Livre', etapa: 'desconhecida', numero: '2612009876', origem: 'gmail', pedidoEm: AGORA - 2 * DIA, atrasoDias: 0 },
+  ];
+  const { app, desenharCasaPedidos } = telas(d, '#casa/compras');
+  janelaFalsa(app); noRelogio(app);
+  app.definir('painelCompras = { dados: { revisao: "r", capacidade: [], itens: [], catalogo: [], grupos: [], pedidos: [{ id: "bbbbbbbbbb", itens: [], condicoes: {}, registros: [{ id: "c1", comprovantes: { compra: { centavos: 18990 } } }] }] }, erro: false, id: "" }');
+  const linhas = linhasDe(comClasse(desenharCasaPedidos(d, ''), 'casa-a-caminho')[0]);
+  const com = linhas.find((l) => nomeDe(l) === 'Fone de ouvido'), atrasado = linhas.find((l) => nomeDe(l) === 'Filtro de água'), sem = linhas.find((l) => nomeDe(l) === 'Compra no Mercado Livre');
+  assert.match(com.textContent, /Mercado Livre · chega até 24\/12/);
+  assert.match(com.textContent, /R\$\s189,90/);
+  assert.match(atrasado.textContent, /era para 18\/12/);
+  assert.match(atrasado.textContent, /Atrasado/);
+  assert.match(sem.textContent, /pedido em 19\/12 · final 9876/);
+  assert.doesNotMatch(atrasado.textContent + sem.textContent, /R\$/, 'sem comprovante não há valor');
+  abrir(com);
+  let j = app.ctx.__janelas.at(-1);
+  assert.match(j.valor, /189,90/);
+  assert.deepEqual(doTipo(j.acoes, 'a').map((a) => a.textContent), ['Rastrear nos Correios']);
+  abrir(atrasado);
+  assert.match(texto(app.ctx.__janelas.at(-1).corpo), /Passou do prazo\. Confira o pedido no app da loja\.[\s\S]*3 dias de atraso/);
+  abrir(sem);
+  j = app.ctx.__janelas.at(-1);
+  assert.match(texto(j.corpo), /Chega atéNão disponível/);
+  assert.match(texto(j.corpo), /ValorNão disponível/);
+  assert.match(texto(j.corpo), /Nada a fazer agora/);
+  assert.equal(doTipo(j.acoes, 'a').length, 0);
+});
+
+test('casa simples: o orçamento é só um atalho para o Dinheiro; o bloco abre para quem chega por #casa/orcamento', () => {
+  const d = payload({ orcamento: ORCAMENTO });
+  const { desenharCasaPedidos } = telas(d, '#casa/compras');
+  const blocos = (t) => doTipo(t, 'details').filter((x) => x.classList.contains('casa-bloco')).map((x) => x.children[0].textContent);
+  const tela = desenharCasaPedidos(d, '');
+  assert.ok(!blocos(tela).includes('Orçamento da casa'));
+  assert.ok(doTipo(comClasse(tela, 'casa-gasto')[0], 'a').some((a) => a.attrs.href === '#dinheiro'));
+  const antigo = doTipo(desenharCasaPedidos(d, 'orcamento'), 'details').find((x) => x.children[0].textContent === 'Orçamento da casa');
+  assert.ok(antigo && antigo.attrs.open !== undefined);
+});
+
+test('casa simples: lista vazia orienta o próximo passo', () => {
+  const d = payload();
+  d.dia.estoque = []; d.dia.precosDaLista = []; d.dia.linksCompra = []; d.dia.entregas.lista = [];
+  const { desenharCasaLista, desenharCasaPedidos } = telas(d);
+  assert.match(texto(comClasse(desenharCasaLista(d, ''), 'casa-lojas')), /Sua lista está vazia\. Toque em \+ Item para começar\./);
+  const pedidos = texto(desenharCasaPedidos(d, ''));
+  assert.match(pedidos, /Nenhum pedido a caminho\./);
+  assert.match(pedidos, /Nenhum link salvo\./);
 });

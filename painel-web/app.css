@@ -1951,3 +1951,109 @@ body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: 
   .hoje-f11 .cartoes-resumo { grid-template-columns: 1fr 1fr; }
   .hoje-f11 .cartoes-resumo .cartao-hero { grid-column: 1 / -1; }
 }
+
+/* ---------- Casa: Lista e Pedidos em linhas calmas (nome, preço e uma ação); o detalhe fica na janela lateral ---------- */
+.casa-chips { margin: 16px 0; }
+.casa-lojas, .casa-pedidos { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0; }
+.casa-lojas.casa-uma-coluna { grid-template-columns: minmax(0, 760px); }
+.casa-coluna { display: grid; gap: 16px; align-content: start; min-width: 0; }
+.casa-coluna > .casa-loja-cartao, .casa-lojas .casa-loja-cartao { margin: 0; }
+.casa-loja-cartao { --margem-item: 16px; padding-bottom: 6px; }
+.casa-loja-cab { min-height: 56px; padding: 6px 16px 2px; }
+.casa-loja-cab h2 { font-size: var(--t-secao); white-space: nowrap; }
+.casa-loja-cab .btn-link { flex: 0 0 auto; }
+.casa-loja-cab .contagem { font-size: var(--t-apoio); background: none; padding: 0; }
+.casa-loja-cab .btn-link { margin-right: -8px; }
+.casa-loja-cartao > .estado-vazio { margin: 0; padding: 4px 16px 14px; border: 0; background: none; }
+.casa-gasto { padding: 0; }
+.casa-loja-cartao .item-linha, .casa-tudo-linhas .item-linha { position: relative; min-height: 56px; padding: 6px 16px; }
+.casa-loja-cartao .item-linha-direita, .casa-tudo-linhas .item-linha-direita { gap: 12px; }
+/* a linha inteira abre a janela; o botão da linha fica por cima */
+.casa-loja-cartao .item-linha-abrir::after, .casa-tudo-linhas .item-linha-abrir::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+.casa-loja-cartao .item-linha-abrir:focus-visible, .casa-tudo-linhas .item-linha-abrir:focus-visible { outline: none !important; }
+.casa-loja-cartao .item-linha-abrir:focus-visible::after, .casa-tudo-linhas .item-linha-abrir:focus-visible::after { outline: 2px solid var(--ok); outline-offset: -3px; }
+.casa-loja-cartao .item-linha:has(.item-linha-abrir):hover, .casa-tudo-linhas .item-linha:hover { background: color-mix(in srgb, var(--pn-card2) 55%, transparent); }
+.casa-loja-cartao .item-linha-direita button, .casa-loja-cartao .item-linha-direita a { position: relative; z-index: 1; }
+.casa-tudo-linhas .item-linha-direita button { position: relative; z-index: 1; }
+.casa-loja-cartao .item-linha-nome, .casa-tudo-linhas .item-linha-nome { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.casa-loja-cartao .item-linha-apoio, .casa-tudo-linhas .item-linha-apoio { white-space: normal; }
+.casa-loja-cartao .item-linha-valor { min-width: 5.4em; font-weight: 600; }
+.casa-preco-antigo .item-linha-valor { font-weight: 400; color: var(--suave); }
+.casa-preco-bom { color: var(--pn-ok); }
+.item-linha-direita .casa-comprei { min-width: 76px; min-height: 44px; padding: 0 12px; margin-right: -12px; font-size: var(--t-apoio); font-weight: 600; border-radius: 8px; }
+.casa-comprei:hover { background: var(--realce); }
+.casa-seta { color: var(--pn-faint); font-size: 1.2rem; line-height: 1; }
+.casa-loja-ver { margin: 2px 8px 0; min-height: 44px; }
+.casa-link-rapido { padding: 10px 16px; border-top: 1px solid var(--linha); }
+.casa-link-rapido input { margin: 0; font-size: var(--t-item); }
+.casa-pedido-situacao { font-size: var(--t-apoio); color: var(--suave); white-space: nowrap; }
+.casa-pedido-linha .item-linha-direita > :is(.selo, .casa-pedido-situacao) { order: -1; margin: 0; }
+.casa-loja-cartao .selo, .casa-janela .selo { height: auto; min-height: 22px; padding: 0 8px; font-size: var(--t-min); font-weight: 600; }
+/* Tudo em casa, ofertas e preços online: duas colunas de linhas no computador */
+.casa-lista-tudo > .casa-tudo-linhas { background: var(--cartao); border: 1px solid var(--linha); border-radius: 12px; overflow: hidden; }
+.casa-tudo-linhas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 !important; column-gap: 24px !important; }
+.casa-tudo-linhas[hidden], .casa-tudo-linhas > [hidden] { display: none; }
+.casa-tudo-linhas .item-linha:first-child { border-top: 1px solid var(--linha); }
+.casa-tudo-linhas .item-linha { margin-top: -1px; }
+.casa-situacao::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--pn-neutral); vertical-align: 1px; }
+.casa-situacao-ok::before { background: var(--pn-ok); }
+.casa-situacao-aviso::before { background: var(--pn-warn); }
+.casa-situacao-ruim::before { background: none; border: 2px solid var(--pn-neutral); width: 4px; height: 4px; }
+/* um cartão só para os blocos recolhidos */
+.casa-grupo { margin: 16px 0 0; padding-bottom: 0; }
+.casa-grupo > .casa-bloco, .casa-grupo > details { margin: 0; padding: 0 16px; border: 0; border-top: 1px solid var(--linha); border-radius: 0; background: none; box-shadow: none; }
+.casa-grupo > details > summary { min-height: 52px; color: var(--tinta); font-size: var(--t-item); font-weight: 500; justify-content: space-between; }
+.casa-grupo > details > summary::before { order: 1; margin: 0; color: var(--pn-faint); font-size: 1.2rem; }
+.casa-grupo > details[open] { padding-bottom: 16px; }
+.casa-grupo > details[open] > summary { font-weight: 600; }
+.casa-grupo > details .item-linha { padding-inline: 0; }
+.casa-grupo > details > .casa-loja-linhas > .item-linha:first-child { border-top: 1px solid var(--linha); }
+.casa-grupo .casa-sem-oferta, .casa-grupo .casa-avisos { margin: 0; padding: 0; border: 0; border-top: 1px solid var(--linha); border-radius: 0; background: none; }
+.casa-grupo .casa-sem-oferta > summary { padding: 0; }
+.casa-grupo .casa-ofertas-por-item { gap: 0; }
+.casa-grupo section.secao { gap: 10px !important; margin: 0; }
+.casa-grupo section.secao > details, .casa-grupo section.secao > .acao-secao > details { margin: 0; }
+.casa-grupo section.secao p { margin: 0; }
+.casa-grupo .estado-vazio { margin: 0; padding: 0; border: 0; background: none; font-size: var(--t-item); }
+.casa-grupo .casa-apps-resumo { margin: 0; padding: 0; border: 0; background: none; }
+.casa-grupo .etiqueta { justify-self: start; }
+.casa-grupo details > summary { scroll-margin-top: 72px; }
+.casa-lojas > .estado-vazio { grid-column: 1 / -1; margin: 0; padding: 20px 16px; border-style: solid; }
+/* corpo das janelas da Casa */
+.casa-janela .formulario-casa > label, .casa-janela .campos > label { flex: 0 0 auto; width: 100%; max-width: 100%; box-sizing: border-box; }
+.casa-janela label :is(input, select) { font-weight: 400; }
+.casa-janela, .casa-janela-corpo { display: grid; gap: 14px; min-width: 0; }
+.casa-janela-corpo > details { margin: 0; border-top: 1px solid var(--linha); }
+.casa-janela-corpo details + details { margin-top: -14px; }
+.casa-janela-corpo > details:last-child { border-bottom: 1px solid var(--linha); }
+.casa-janela-corpo .botoes { margin: 0; }
+.casa-janela-corpo p { margin: 0; }
+.casa-janela-corpo .tres { margin: 0; }
+.casa-fatos { margin: 0; }
+.casa-fatos > div { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid var(--linha); font-size: var(--t-item); }
+.casa-fatos > div:first-child { border-top: 0; }
+.casa-fatos dt { flex: 0 0 auto; color: var(--suave); }
+.casa-fatos dd { margin: 0; min-width: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.casa-passo { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.casa-passo .selo { margin: 0; }
+.casa-janela-link { display: grid; gap: 6px; justify-items: start; }
+.casa-janela-link a { text-decoration: none; }
+.casa-janela .cartao { padding: 0; border: 0; background: none; box-shadow: none; }
+.casa-janela :is(.cartao .cabeca-preco > .nome, .casa-oferta-detalhe > h3.nome, .casa-oferta-detalhe > .preco-topo) { display: none; }
+.casa-oferta-opcoes h3 { margin: 0 0 4px; font-size: var(--t-secao); }
+.casa-oferta-opcoes .contagem { margin-left: 8px; color: var(--suave); font-size: var(--t-apoio); font-weight: 400; }
+.casa-oferta-opcoes > details { margin: 0; border-top: 1px solid var(--linha); }
+@media (max-width: 760px) {
+  .casa-lojas, .casa-lojas.casa-uma-coluna, .casa-pedidos, .casa-tudo-linhas { grid-template-columns: minmax(0, 1fr); }
+  .casa-lojas > .casa-coluna { display: contents; }
+  .casa-loja-cartao { --margem-item: 14px; }
+  .casa-loja-cartao .item-linha, .casa-tudo-linhas .item-linha { padding-inline: 14px; }
+  .casa-loja-cartao .item-linha-direita { gap: 6px; }
+  .casa-loja-cab, .casa-link-rapido { padding-inline: 14px; }
+  .casa-loja-cab { gap: 4px; }
+  #conteudo[data-aba="casa"] :is(.casa-lista-tudo, .casa-grupo) .ferramentas > select { flex: 1 1 100%; width: 100%; grid-column: 1 / -1; }
+  .casa-grupo > .casa-bloco, .casa-grupo > details { padding-inline: 14px; }
+  .casa-pedido-linha .item-linha-direita { display: grid; grid-template-columns: auto auto; justify-items: end; align-items: center; gap: 2px 10px; }
+  .casa-pedido-linha .item-linha-direita > :is(.selo, .casa-pedido-situacao, .item-linha-valor) { grid-column: 1; order: 0; }
+  .casa-pedido-linha .item-linha-direita > .casa-seta { grid-column: 2; grid-row: 1 / span 2; }
+}

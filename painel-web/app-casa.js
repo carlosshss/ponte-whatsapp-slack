@@ -482,7 +482,7 @@ function controlesDeEstoque(e, chave) {
 }
 
 /** O mesmo produto do estoque: cartão na Lista e no Estoque, linha compacta em Preços. */
-function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = false, precos = [], listaPrecos = [] } = {}) {
+function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = false, precos = [], listaPrecos = [], janela = null } = {}) {
   const nome = maiuscula(e.nome);
   const { quantidade, remover } = controlesDeEstoque(e, chave);
   const buscar = botaoBuscarCasa(e.nome);
@@ -543,6 +543,18 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
     botoesSituacao(e));
   const marcarComprado = botao('Já comprei', { acao: 'estoque', nome: e.nome, estado: 'tem' }, { classe: 'leve', rotuloLongo: 'Já comprei ' + nome });
   const buscarNoDetalhe = falta ? buscar : null;
+  if (janela) {
+    // na janela do item o nome, o preço e a loja já estão em cima: aqui os fatos em pares, a situação e, recolhidos, a contagem e a edição
+    const p = janela.preco, sobra = e.validade || e.recorrente || e.essencial;
+    return el('div', { class: 'casa-janela-corpo' }, conflitos, p ? null : precoConhecido,
+      botoesSituacao(e),
+      casaFatos([['Por medida', p ? p.precoReferencia || (p.unitario ? reais(p.unitario.valor) + ' o ' + p.unitario.rotulo : null) : null], ['Preço lido', p ? (p.quando ? quandoLeitura(p.quando) : 'Não disponível') : null], ['Marca', marca || null],
+        ['Embalagem', temPacote ? embalagem : 'Não informada'], ['Tem em casa', e.qtd != null ? e.qtd + ' ' + unidadeContagem : 'Não informado'], ['Mínimo', e.minimo != null ? String(e.minimo) : null],
+        ['Comprar', e.qtd != null && e.qtd < e.minimo ? String(e.minimo - e.qtd) : null], ['Validade', e.validade ? diaMes(e.validade) + '/' + e.validade.slice(0, 4) : null],
+        ['Marcado como', sobra ? [e.recorrente ? 'compra recorrente' : '', e.essencial ? 'essencial' : ''].filter(Boolean).join(', ') : null]]),
+      falta ? el('div', { class: 'botoes' }, principal, p || !naLista?.link ? null : secundarias) : el('div', { class: 'botoes' }, verPrecos),
+      dobra('gerir-estoque-' + chave, 'Quantidade e opções', quantidade, el('div', { class: 'botoes' }, remover)), editar);
+  }
   if (compacto) return el('article', { class: 'item' }, info, principal, secundarias, quantidade, el('div', { class: 'botoes' }, remover), editar);
   return el('article', { class: 'cartao casa-estoque-item' }, info,
     el('div', { class: 'botoes botoes-principais' }, principal),
