@@ -475,7 +475,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
 
   // ---------- aba Aspirador: o MESMO robô dos comandos "aspirador ..." do WhatsApp (robo-aspirador.js) ----------
   // Só usa as funções do módulo. Nada de chave, IP ou id do robô sai daqui. Uma ação de cada vez, sem repetir sozinho.
-  const ASP_ACOES = new Set(['iniciar', 'plano', 'pausar', 'retomar', 'parar', 'base', 'localizar', 'continuar', 'cancelar', 'ajustar', 'retomarPlano']);
+  const ASP_ACOES = new Set(['iniciar', 'plano', 'pausar', 'retomar', 'parar', 'base', 'localizar', 'continuar', 'cancelar', 'ajustar', 'retomarPlano', 'limparFalha']);
   const ASP_MEXE = new Set(['iniciar', 'plano', 'retomar', 'retomarPlano', 'base', 'localizar']); // mexem o robô: só com a confirmação da tela
   const ASP_SUCCAO = ['baixa', 'normal', 'alta'], ASP_AGUA = ['desligada', 'baixa', 'media', 'alta'];
   const ASP_PASSADAS = 5, ASP_PANO = 20, ASP_COMODOS = 20; // os mesmos limites de robo-aspirador.js (plano)

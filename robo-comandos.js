@@ -104,6 +104,7 @@ function interpretar(texto, { comodos = () => [], esperandoPano = false } = {}) 
   if ((a = /^agua (\w+)$/.exec(r)) && AGUA[a[1]]) return { acao: 'ajustar', args: { agua: AGUA[a[1]] } };
   if ((a = /^volume (\d{1,3})$/.exec(r))) return { acao: 'ajustar', args: { volume: Number(a[1]) } };
   if ((a = /^nao perturbe (\w+)$/.exec(r)) && (LIGA.test(a[1]) || DESLIGA.test(a[1]))) return { acao: 'ajustar', args: { naoPerturbe: LIGA.test(a[1]) } };
+  if (/^(?:limpar|apagar|tirar) (?:a |o )?(?:falha|erro|aviso)$/.test(r)) return { acao: 'limparFalha' };
   if ((a = /^(?:retomada|retomar apos recarga|retomar depois de carregar) (\w+)$/.exec(r)) && (LIGA.test(a[1]) || DESLIGA.test(a[1]))) return { acao: 'ajustar', args: { retomar: LIGA.test(a[1]) } };
   if ((a = /^pano em y (\w+)$/.exec(r)) && (LIGA.test(a[1]) || DESLIGA.test(a[1]))) return { acao: 'ajustar', args: { panoY: LIGA.test(a[1]) } };
   if (/^(?:plano|limpa|limpar|limpe|aspira|aspirar|passa|passar)\b/.test(r)) {
@@ -124,7 +125,7 @@ const AJUDA = `🤖 *Aspirador* (robô Smart 700, pela rede de casa)
 • *aspirador* — estado e bateria
 • *aspirador cômodos* — cômodos do mapa
 • *aspirador plano sala 3, corredor 2, quarto pano 2* — limpa nessa ordem; número = passadas (padrão 1); pano 2 = para e pede troca de pano a cada 2 cômodos. Opcional: água baixa/média/alta, sucção baixa/normal/alta, sem base
-• *aspirador limpar tudo* · *retomar* · *base* · *localizar*
+• *aspirador limpar tudo* · *retomar* · *base* · *localizar* · *limpar falha*
 • *aspirador pausar* · *aspirador parar* — na hora, sem confirmação
 • *já troquei* — segue o plano depois da troca do pano
 • *aspirador sucção alta* · *água média* · *volume 60* · *não perturbe ligar* · *retomada ligar* · *pano em y ligar*
@@ -498,6 +499,7 @@ async function comando(texto, deps = {}) {
     if (p && p.situacao === 'rodando') return '🤖 O plano do aspirador já está andando.';
     pedido.acao = 'retomar';
   }
+  if (pedido.acao === 'limparFalha') return (await robo.acao('limparFalha')).texto;
   // plano parado no meio (falha, pausa por fora, cancelado): "retomar" segue o plano, não só o cômodo
   if (pedido.acao === 'retomar' && robo.planoParado && robo.planoParado()) return propor(robo, st, { acao: 'retomar-plano' }, deps);
   if (pedido.acao === 'ajustar' && Object.keys(pedido.args || {}).every((k) => k === 'volume')) return '🤖 ' + (await robo.acao('ajustar', pedido.args)).texto;

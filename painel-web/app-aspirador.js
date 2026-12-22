@@ -193,7 +193,7 @@ function faseAspirador(x) {
   if (/charg|dock|standby|sleep/.test(t) || /base|espera|repouso/i.test(txt)) return 'base';
   return ativo ? 'limpando' : 'desconhecida';
 }
-const ASP_COMANDOS = { base: ['iniciar', 'localizar'], limpando: ['pausar', 'base'], pausada: ['retomar', 'parar'], voltando: ['parar', 'localizar'], falha: ['localizar', 'base'], desconhecida: ['iniciar', 'localizar'] };
+const ASP_COMANDOS = { base: ['iniciar', 'localizar'], limpando: ['pausar', 'base'], pausada: ['retomar', 'parar'], voltando: ['parar', 'localizar'], falha: ['limparFalha', 'localizar', 'base'], desconhecida: ['iniciar', 'localizar'] };
 function botoesComandosAspirador(x) {
   const ativo = planoAtivo(x.plano), fase = faseAspirador(x);
   const todos = {
@@ -202,6 +202,7 @@ function botoesComandosAspirador(x) {
     retomar: () => botaoAspirador('Retomar', { acao: 'retomar' }, { mexe: true, classe: 'on', detalhe: () => 'O robô volta a limpar de onde pausou.' }),
     parar: () => botaoAspirador(ativo ? 'Parar (cancela o plano)' : 'Parar', { acao: 'parar' }, { pergunta: ativo ? 'Cancelar o plano e parar o robô?' : 'Parar a limpeza?' }),
     base: () => botaoAspirador('Voltar à base', { acao: 'base' }, { mexe: true, detalhe: () => ativo ? 'O plano em andamento será cancelado.' : 'O robô vai para a base carregar.' }),
+    limparFalha: () => botaoAspirador('Já resolvi', { acao: 'limparFalha' }),
     localizar: () => botaoAspirador('Localizar', { acao: 'localizar' }, { mexe: true, detalhe: () => 'O robô fala ou apita para você achar onde ele está.' }),
   };
   return ASP_COMANDOS[fase].filter((k) => !(ativo && k === 'iniciar')).map((k) => todos[k]());
@@ -248,7 +249,7 @@ function cartaoPlanoAspirador(p) {
     el('meter', { min: 0, max: p.itens.length, value: feitos, 'aria-label': 'Cômodos prontos' }),
     atual ? el('p', { class: 'nome aspirador-agora' }, 'Agora: ' + atual.comodo + ' · passada ' + Math.min(atual.feitas + 1, atual.passadas) + ' de ' + atual.passadas) : null,
     faltam.length ? el('div', { class: 'asp-retomar' },
-      el('p', { class: 'suave' }, falha ? 'Resolva a falha no robô, coloque ele no chão e toque em Retomar.' : 'Segue do cômodo em que parou, com as passadas que faltam.'),
+      el('p', { class: 'suave' }, falha ? 'Resolva a falha, coloque o robô no chão e toque em Retomar: o aviso é apagado sozinho.' : 'Segue do cômodo em que parou, com as passadas que faltam.'),
       confirmacaoAspirador('plano') || el('div', { class: 'botoes' }, botaoAspirador('Retomar de onde parou', { acao: 'retomarPlano' }, { mexe: true, classe: 'on', onde: 'plano', detalhe: () => 'Faltam: ' + lista + (p.opcoes.terminarNaBase ? ' · volta à base no fim' : '') }))) : null,
     p.situacao === 'esperando-pano' ? el('div', { class: 'aspirador-pano', role: 'status' },
       el('p', { class: 'nome' }, 'Troque o pano do robô.'), el('p', { class: 'suave' }, 'Depois toque em "Já troquei" (ou responda "já troquei" no WhatsApp).'),
