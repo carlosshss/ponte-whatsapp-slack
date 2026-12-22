@@ -465,7 +465,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     try {
       const { etapas } = require('./fila-publicacao');
       const a = filaPublicacao ? filaPublicacao.acompanhar() : { itens: [], lote: null };
-      const doChat = (publicacoesChat?.listar?.() || []).map((p) => ({ id: p.id, quem: p.ia, titulo: p.titulo, commit: String(p.versao || '').slice(0, 10), situacao: p.situacao, texto: p.texto || '', ramo: null, em: p.em, chat: true, ...etapas(p) }));
+      const doChat = (publicacoesChat?.listar?.() || []).map((p) => ({ id: p.id, quem: p.ia, titulo: p.titulo, commit: String(p.versao || '').slice(0, 10), situacao: p.situacao, texto: p.texto || '', ramo: null, em: p.em, chat: true, versao: p.situacao === 'publicada' && p.versao ? String(p.versao).slice(0, 10) : null, ...etapas(p) }));
       const ordem = (p) => (p.situacao === 'publicada' ? 2 : ['falhou', 'conflito', 'rejeitada'].includes(p.situacao) ? 1 : 0);
       const pulso = publicacoesChat?.publicadorAtivo?.() ?? null;
       let noAr = null; try { const v = JSON.parse(fs.readFileSync(path.join(base, 'VERSAO.json'), 'utf8')); noAr = { commit: String(v.commit || '').slice(0, 10), em: v.em || null }; } catch { /* fora do S20 */ }
@@ -591,7 +591,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     return new Promise((ok, erro) => {
       let n = 0; const b = [];
       req.on('data', (c) => { n += c.length; if (n > max) { erro(new Error('grande')); req.destroy(); } else b.push(c); });
-      req.on('end', () => { try { ok(JSON.parse(Buffer.concat(b).toString('utf8') || '{}')); } catch { erro(new Error('json')); } });
+      req.on('end', () => { try { const c = JSON.parse(Buffer.concat(b).toString('utf8') || '{}'); auditoria.anotar(req, c); ok(c); } catch { erro(new Error('json')); } });
       req.on('error', erro);
     });
   }

@@ -6,11 +6,19 @@ const botaoReiniciar = (classe = '') => botao('Reiniciar o robô', {}, { rota: '
 // Cada pedido de melhoria vira um galho: desenvolvimento → publicação → no ar.
 // Os estados vêm de d.melhorias (estado) e de /api/publicacoes (situacao), sem inventar dado novo.
 const ESTADO_MELHORIA_REAL={debate:'Em análise',fazendo:'Em execução',pronta:'Aguardando sua decisão',publicando:'Entrando no ar',falhou:'Falhou',aplicada:'Aplicada',descartada:'Descartada'};
+/** Corta no fim de uma palavra e põe reticências; texto curto volta inteiro. */
+function cortarFrase(texto, max) {
+  const t = String(texto || '').trim();
+  if (t.length <= max) return t;
+  const parte = t.slice(0, max - 1), fim = parte.search(/\s\S*$/);
+  return (fim > max / 2 ? parte.slice(0, fim) : parte).replace(/[\s,;:.·–—-]+$/, '') + '…';
+}
+const situacaoMelhoria = (m) => m.faltaReiniciar?'Aguardando reinício':m.estado==='falhou'?'Falhou':m.esperaVoce?'Aguardando sua decisão':ESTADO_MELHORIA_REAL[m.estado]||m.estado||'Sem estado';
 function galhoArvore(m) {
-  const situacao=m.faltaReiniciar?'Aguardando reinício':m.estado==='falhou'?'Falhou':m.esperaVoce?'Aguardando sua decisão':ESTADO_MELHORIA_REAL[m.estado]||m.estado||'Sem estado';
+  const situacao=situacaoMelhoria(m);
   return el('article',{class:'arvore-galho'},el('div',{class:'arvore-cabeca'},el('span',{class:'arvore-id'},'#'+m.id),
-    el('span',{class:'arvore-assunto'},String(m.titulo||m.texto||'Pedido '+m.id).slice(0,140)),etiqueta(situacao,m.estado==='falhou'||m.faltaReiniciar?'aviso':'neutro')),
-    m.resumo?el('p',{class:'suave arvore-detalhe'},fraseInicial(String(m.resumo).slice(0,240))):null);
+    el('span',{class:'arvore-assunto'},cortarFrase(m.titulo||m.texto||'Pedido '+m.id,140)),etiqueta(situacao,m.estado==='falhou'||m.faltaReiniciar?'aviso':'neutro')),
+    m.resumo?el('p',{class:'suave arvore-detalhe'},cortarFrase(fraseInicial(String(m.resumo)),240)):null);
 }
 // ---------- publicações ao vivo (T-0046): a fila única e as edições do Chat na mesma lista ----------
 const pubVivo = { dados: null, falha: 0, lendo: false, acao: '' };
@@ -178,15 +186,15 @@ function desempenhoIA(ia) {
 function desempenhoRobo(d){
   const m=d.metricasWhatsApp, a=d.entregaAvisos;
   const tempo=v=>Number.isFinite(v)?(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})+' s':'Sem amostra';
-  const medida=(titulo,x)=>el('div',{class:'cartao indicador'},el('dt',{},titulo),el('dd',{},tempo(x?.ms)),el('dd',{class:'suave'},'Quase todos levam até isso · '+(x?.amostra||0)+' pedidos medidos'));
+  const medida=(titulo,x)=>el('div',{class:'cartao indicador'},el('dt',{},titulo),el('dd',{},tempo(x?.ms)),el('dd',{class:'suave'},x?.amostra?'Quase todos levam até isso · '+quantidade(x.amostra,'pedido medido','pedidos medidos'):'nenhum pedido medido'));
   return [secao('desempenho','Pedidos do WhatsApp',m?el('dl',{class:'indicadores'},medida('Primeira resposta',m.primeiraResposta),medida('Espera na fila',m.espera),medida('Duração da execução',m.duracao)):vazio('Métricas ainda indisponíveis.'),
-    m?el('p',{class:'suave'},m.fila+' na fila · '+m.rodando+' processando · '+m.falhas+' falhas · '+m.interrompidos+' interrompidos. Amostra: '+m.total+' registros recentes. Primeira resposta inclui aviso de andamento; não comprova leitura pelo destinatário.'):null,
+    m?el('p',{class:'suave'},m.fila+' na fila · '+m.rodando+' processando · '+quantidade(m.falhas,'falha','falhas')+' · '+quantidade(m.interrompidos,'interrompido','interrompidos')+'. Amostra: '+quantidade(m.total,'registro recente','registros recentes')+'. Primeira resposta inclui aviso de andamento; não comprova leitura pelo destinatário.'):null,
     m?.desde != null ? el('p',{class:'suave'},'Registros recebidos de '+quandoLeitura(m.desde)+' até '+quandoLeitura(m.ate)+'.') : null,
     m?.canais?.length ? el('div',{class:'resumo-areas'},m.canais.map(c=>el('article',{class:'cartao'},
       el('h3',{},c.canal), el('p',{class:'suave'},quantidade(c.total,'pedido registrado','pedidos registrados')),
       el('dl',{class:'indicadores'},medida('Primeira resposta',c.primeiraResposta),medida('Espera na fila',c.espera)),
       el('p',{class:'suave'},c.ate3s.amostra ? c.ate3s.quantidade+' de '+c.ate3s.amostra+' primeiras respostas medidas em até 3 s.' : 'Ainda sem primeiras respostas medidas.'),
-      el('p',{class:'suave'},c.semPrimeiraResposta+' sem primeira resposta medida · '+c.falhas+' falhas · '+c.contagem.parcial+' parciais · '+c.contagem.cancelado+' cancelados.')))) : null,
+      el('p',{class:'suave'},c.semPrimeiraResposta+' sem primeira resposta medida · '+quantidade(c.falhas,'falha','falhas')+' · '+quantidade(c.contagem.parcial,'parcial','parciais')+' · '+quantidade(c.contagem.cancelado,'cancelado','cancelados')+'.')))) : null,
     el('p',{class:'suave'},'Os tempos juntam pedidos rápidos e demorados.'),
     atalho('hoje/tarefas','Ver tarefas')),
     secao('entregas','Notificações',a?el('div',{class:'resumo-areas'},
@@ -219,7 +227,7 @@ function centralNotificacoes(d) {
       termo: [tipo, situacao, i.situacao, nome, i.privado ? 'privado' : 'comum'].join(' '), tipo: i.caixa || 'nova', tipos: i.tipos?.length ? i.tipos : ['outros'],
       no: el('article', { class: 'item aviso-historico' },
         el('div', { class: 'linha' }, el('strong', { class: 'nome' }, tipo), etiqueta(nome, i.caixa === 'nova' ? 'info' : 'neutro')),
-        (i.textos?.length || i.texto) ? (i.textos?.length ? i.textos : [i.texto]).map((t) => el('p', { class: 'texto-aviso' }, t)) : el('p', { class: 'suave' }, 'O texto deste aviso não foi guardado (registro antigo).'),
+        (i.textos?.length || i.texto) ? (i.textos?.length ? i.textos : [i.texto]).map((t) => el('div', { class: 'texto-aviso' }, textoWhatsApp(t))) : el('p', { class: 'suave' }, 'O texto deste aviso não foi guardado (registro antigo).'),
         el('p', { class: 'suave' }, [situacao, i.repeticoes > 1 ? quantidade(i.repeticoes, 'evento igual', 'eventos iguais') + ' de ' + quandoLeitura(i.primeiraEm) + ' a ' + quandoLeitura(i.ultimaEm) : quandoLeitura(i.em), i.privado ? 'Privada' : 'Comum', quantidade(i.quantidade || 1, 'mensagem', 'mensagens')].filter(Boolean).join(' · ')),
         i.adiadoAte ? el('p', { class: 'suave' }, 'Volta à caixa em ' + quandoLeitura(i.adiadoAte)) : null,
         i.ids?.length && i.ids.every(Boolean) ? el('div', { class: 'botoes' },
@@ -241,40 +249,37 @@ function centralNotificacoes(d) {
     a?.testes?.length ? dobra('avisos-teste', 'Mensagens de teste (' + a.testes.length + ')', el('p', { class: 'suave' }, 'Envios feitos para testar o número de avisos. Ficam guardados aqui, mas não contam como avisos reais nem entram no Resumo do dia.'),
       lista(a.testes.map((i) => el('div', { class: 'item' }, el('p', { class: 'texto-aviso' }, i.texto), el('p', { class: 'suave' }, quandoLeitura(i.em)))))) : null)];
 }
-const ROTA_LEGIVEL = { '/api/login': 'Entrada no painel', '/api/sair': 'Saída do painel', '/api/reautenticar': 'Confirmação de senha', '/api/acao': 'Ação no painel', '/api/conversas': 'Atendimento', '/api/notificacoes': 'Notificações', '/api/integracoes/testar': 'Teste de integração', '/api/senha': 'Troca de senha', '/api/chat': 'Chat', '/api/acesso-remoto/desligar': 'Desligar acesso de fora' };
+/** Nome da ação: vem pronto do servidor (auditoria-nomes.js); o que não deu certo nunca é escrito como se tivesse sido feito. */
+const nomeDaAcao = (i) => (i.resultado >= 400 ? 'Tentativa: ' + (i.nome || 'ação no painel').replace(/^(?!Aspirador)./, (c) => c.toLowerCase()) : i.nome || 'Ação no painel');
+/** Linha de apoio da ação: de que área é, se o registro não guardou o detalhe e por que não deu certo. */
+const apoioDaAcao = (i) => ['Pelo painel', i.area, i.semDetalhe ? 'o registro não guardou qual foi' : '', i.resultado >= 400 ? resultadoLegivel(i.resultado) : ''].filter(Boolean).join(' · ');
+const seloDaAcao = (i) => (i.resultado < 400 ? seloRobo('Feito', 'ok') : seloRobo('Não feito', 'bad'));
 const resultadoLegivel = (n) => (n < 400 ? 'deu certo' : n === 401 ? 'senha recusada' : n === 403 ? 'sem permissão' : n === 429 ? 'muitas tentativas' : n < 500 ? 'recusado' : 'erro');
 function abaAuditoria(d) {
   const linhas = (d.auditoria || []).map((i) => ({
-    termo: [i.rota, i.id, i.resultado, i.pedido].join(' '), tipo: i.resultado >= 400 ? 'falhas' : 'sucesso',
-    no: el('article', { class: 'item' },
-      el('div', { class: 'linha' }, el('strong', { class: 'nome' }, ROTA_LEGIVEL[i.rota] || i.rota), etiqueta(resultadoLegivel(i.resultado), i.resultado >= 400 ? 'aviso' : 'neutro')),
-      el('p', { class: 'suave' }, quandoLeitura(i.em)),
-      i.pedido ? atalho('hoje/tarefas/' + i.pedido, 'Abrir ' + i.pedido) : null),
+    termo: [nomeDaAcao(i), i.area, i.rota, i.id, i.resultado, i.pedido].join(' '), tipo: i.resultado >= 400 ? 'falhas' : 'sucesso',
+    no: linhaRobo({ nome: nomeDaAcao(i), meta: quandoLeitura(i.em) + ' · ' + apoioDaAcao(i), selo: seloDaAcao(i), extra: i.pedido ? atalho('hoje/tarefas/' + i.pedido, 'Abrir ' + i.pedido, 'link') : null }),
   }));
   return secao('auditoria', 'Registro do painel', filtravel('auditoria', 'Buscar no registro', [['', 'Todos'], ['sucesso', 'Sucesso'], ['falhas', 'Falhas']],
-    linhas, 'lista', 'Nenhuma operação recente registrada.', 'Nenhuma operação corresponde aos filtros.'));
+    linhas, 'robo-lista', 'Nenhuma operação recente registrada.', 'Nenhuma operação corresponde aos filtros.'));
 }
 function abaAutorizacoes(d) {
   const rotulos = { apagar: 'Apagar item do cofre', apagar_perfil: 'Apagar perfil', entregar: 'Entregar item do cofre',
     parar: 'Encerrar atendimento', agendada: 'Agendar mensagem', compra: 'Revisar compra' };
   const situacoes = { pendente: 'Aguarda confirmação', expirada: 'Vencida', consumida: 'Confirmação utilizada',
     atendida: 'Operação processada', recusada: 'Revisão recusada', indeterminada: 'Resultado desconhecido', cancelada: 'Cancelada' };
-  const linhas = (d.autorizacoes || []).map((i) => ({
+  const linhas = (d.autorizacoes || []).slice().sort((x, y) => emMs(y.em) - emMs(x.em)).map((i) => ({
     termo: [rotulos[i.tipo], i.canal, situacoes[i.situacao]].join(' '), tipo: i.situacao,
-    no: el('article', { class: 'item' }, el('div', { class: 'linha' },
-      el('strong', { class: 'nome' }, rotulos[i.tipo] || 'Operação'), etiqueta(situacoes[i.situacao] || i.situacao, 'neutro')),
-      el('p', { class: 'suave' }, [i.canal, quandoLeitura(i.em), i.situacao === 'pendente' ? 'Vence ' + quandoLeitura(i.ate) : ''].filter(Boolean).join(' · ')),
-      i.destino ? atalho(i.destino, 'Abrir revisão') : i.situacao === 'pendente' ? vazio('Confirme na conversa que solicitou a operação.') : null),
+    no: linhaRobo({ nome: rotulos[i.tipo] || 'Operação', selo: seloRobo(situacoes[i.situacao] || i.situacao, i.situacao === 'pendente' ? 'warn' : 'neutral'),
+      meta: [quandoLeitura(i.em), i.canal, i.situacao === 'pendente' ? 'vence ' + quandoLeitura(i.ate) : '', i.situacao === 'pendente' && !i.destino ? 'confirme na conversa que pediu a operação' : ''].filter(Boolean).join(' · '),
+      extra: i.destino ? atalho(i.destino, 'Abrir revisão', 'link') : null }),
   }));
-  return secao('autorizacoes', 'Autorizações', el('p', {}, 'Registro do que você autorizou o robô a fazer. Vazio quer dizer que nada foi registrado ainda.'), el('div', { class: 'botoes' }, atalho('arvore', 'Publicações'), atalho('robo/auditoria', 'Registro do painel')),
-    filtravel('autorizacoes', 'Buscar operação ou canal', [['', 'Todas as situações'], ...Object.entries(situacoes)], linhas, 'lista',
+  return secao('autorizacoes', 'Autorizações', el('p', { class: 'suave' }, 'O que você autorizou ou recusou, com data e canal.'),
+    filtravel('autorizacoes', 'Buscar operação ou canal', [['', 'Todas as situações'], ...Object.entries(situacoes)], linhas, 'robo-lista',
       'Nenhuma autorização registrada.', 'Nenhuma autorização corresponde aos filtros.'));
 }
 
 // ----- Atividade -----
-const ROTA_LEGIVEL_PAINEL = { ...ROTA_LEGIVEL, '/api/agenda': 'Agenda', '/api/compras': 'Compras', '/api/memoria': 'O que o robô lembra', '/api/avisos': 'Avisos ligados ou desligados', '/api/opcoes': 'Mensagens no chat',
-  '/api/ia': 'Modelo do assistente', '/api/reiniciar': 'Reinício do robô', '/api/agentes/reiniciar': 'Reinício de um processo', '/api/tarefas/cancelar': 'Cancelamento de pedido', '/api/melhorias': 'Pedido de melhoria',
-  '/api/chat/publicacoes': 'Publicação', '/api/chat/limpar': 'Conversa do chat apagada', '/api/compras/frete': 'Compras', '/api/compras/pedido-loja': 'Compras', '/api/compras/conexao': 'Conexão com a loja' };
 const semMarcas = (t) => String(t || '').replace(/\*([^*\n]+)\*/g, '$1').replace(/(^|\s)_([^_\n]+)_(?=\s|$|[.,!?])/g, '$1$2').replace(/~([^~\n]+)~/g, '$1');
 /** Texto do WhatsApp com negrito, itálico e riscado aplicados (nós de DOM; nunca innerHTML). */
 function textoWhatsApp(texto) {
@@ -294,14 +299,22 @@ function fraseDoDono(p) {
   let t = tituloLimpo(p.titulo).replace(/^(?:junta|merge)\s*:\s*/i, '').replace(/^f\d{1,2}(?:-\d+)?\s*:\s*/i, '').replace(/^[A-Z]-\d+\s*[:—–-]\s*/, '')
     .replace(/\b[\w.-]+\.(?:js|json|css|html|md)\b/g, 'o robô').replace(/\s+/g, ' ').trim();
   t = fraseInicial(t) || 'Mudança no robô';
-  return t.length > 110 ? t.slice(0, 107).trimEnd() + '…' : t;
+  return cortarFrase(t, 110);
 }
-const precisaDoDono = (p) => tipoPub(p) === 'aguardando' || (!p.chat && (p.acoes || []).some((a) => /^confirmar/.test(a)));
+// na fila e já autorizada (só resta "confirmar instalação") ela anda sozinha: não está esperando ninguém
+const precisaDoDono = (p) => tipoPub(p) === 'aguardando' || (!p.chat && (p.acoes || []).some((a) => a === 'confirmar-ok' || (a === 'confirmar-instalacao' && p.situacao !== 'fila')));
+/** Por que a publicação espera o dono, sem dizer que os testes passaram quando não passaram. */
+function motivoDaEspera(p) {
+  const em = p.horas?.[p.fase] ? ' às ' + horaCurta(p.horas[p.fase]) : '';
+  if (tipoPub(p) === 'aguardando') return em ? 'testes passaram' + em : 'testes passaram';
+  if (tipoPub(p) === 'problemas') return 'não subiu; dá para tentar de novo';
+  return 'ainda na fila; você pode confirmar antes dos testes';
+}
 function seloDaPublicacao(p) {
   const t = tipoPub(p);
   if (t === 'publicadas') return ['No ar', 'ok'];
-  if (t === 'aguardando' || precisaDoDono(p)) return ['Seu ok', 'warn'];
   if (t === 'problemas') return ['Não subiu', 'bad'];
+  if (t === 'aguardando' || precisaDoDono(p)) return ['Seu ok', 'warn'];
   if (t === 'pausadas') return ['Retirada', 'warn'];
   if (t === 'retiradas') return ['Retirada', 'neutral'];
   return [{ fila: 'Na fila', integrando: 'Juntando', testando: 'Testando', publicando: 'Instalando' }[p.situacao] || 'Em andamento', 'warn'];
@@ -346,8 +359,9 @@ const SELO_AVISO = { avisos: ['Enviado', 'neutral'], grupo: ['Enviado', 'neutral
   expirado: ['Vencido', 'bad'], mudo: ['Silenciado', 'neutral'], descartado: ['Descartado', 'neutral'], desconhecido: ['Sem resposta', 'neutral'] };
 const textosDoAviso = (i) => (i.textos?.length ? i.textos : i.texto ? [i.texto] : []);
 const tituloDoAviso = (i, categorias) => {
-  const linha = textosDoAviso(i).flatMap((t) => String(t).split('\n')).map((t) => semMarcas(t).trim()).find(Boolean);
-  return linha ? (linha.length > 90 ? linha.slice(0, 87).trimEnd() + '…' : linha) : (i.tipos || []).map((k) => maiuscula(categorias.get(k) || k)).join(' · ') || 'Aviso';
+  // os emojis do começo ficam no texto inteiro do aviso; na lista quem diz o tipo é o ícone da linha
+  const linha = textosDoAviso(i).flatMap((t) => String(t).split('\n')).map((t) => semMarcas(semMarcas(t).replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, '')).trim()).find(Boolean);
+  return linha ? cortarFrase(linha, 90) : (i.tipos || []).map((k) => maiuscula(categorias.get(k) || k)).join(' · ') || 'Aviso';
 };
 function janelaAviso(chave) {
   abrirJanelaRobo(() => {
@@ -366,53 +380,115 @@ function janelaAviso(chave) {
           menuMaisRobo('Mais ações', aberto ? mudar('adiada', 'Adiar 1 hora', 'menu-item') : null, aberto ? mudar('resolvida', 'Marcar como resolvido', 'menu-item') : null, i.caixa !== 'arquivada' ? mudar('arquivada', 'Arquivar', 'menu-item') : null)) : null] };
   });
 }
+/** Vários eventos numa linha só: a mesma grade das outras linhas, com uma seta única à direita que abre a lista. */
+function grupoRobo({ chave, hora, icone: simbolo, nome, meta, selo, linhas }) {
+  return el('details', { class: 'robo-grupo', 'data-dobra': chave, open: abertos.has(chave) },
+    el('summary', { class: 'row', 'data-foco': 'dobra-' + chave }, el('span', { class: 'time' }, hora), el('span', { class: 'ic ic-' + simbolo, 'aria-hidden': 'true' }),
+      el('div', { class: 'l' }, el('div', { class: 'name' }, nome), el('div', { class: 'meta' }, meta)), selo || null, el('span', { class: 'more', 'aria-hidden': 'true' }, '›')),
+    el('div', { class: 'robo-lista' }, linhas));
+}
+/** Pedidos que entraram na mesma versão instalada viram um grupo. Sem a versão no registro, cada um fica na sua linha. */
+function gruposDePublicacoes(pubs) {
+  const grupos = [], porVersao = new Map();
+  for (const p of pubs) {
+    const chave = p.situacao === 'publicada' ? p.versao : null, g = chave && porVersao.get(chave);
+    if (g) { g.push(p); continue; }
+    const novo = [p];
+    if (chave) porVersao.set(chave, novo);
+    grupos.push(novo);
+  }
+  // quem levou mais mudanças dá o nome ao grupo
+  return grupos.map((g) => g.slice().sort((a, b) => (b.levou?.length || 0) - (a.levou?.length || 0) || b.em - a.em));
+}
+function linhaPublicacao(p) {
+  const [rotulo, tom] = seloDaPublicacao(p), n = p.levou?.length || 0;
+  const detalhe = p.situacao === 'publicada' ? (n > 1 ? n + ' mudanças' : 'feita por ' + quemPub(p.quem)) : p.situacao === 'falhou' && precisaDoDono(p) ? 'dá para tentar de novo' : rotulo === 'Seu ok' ? motivoDaEspera(p) : rotuloPub(p) === rotulo ? 'feita por ' + quemPub(p.quem) : rotuloPub(p).toLowerCase();
+  return linhaRobo({ hora: horaCurta(p.em), icone: 'pub', nome: fraseDoDono(p), meta: 'Publicação · ' + detalhe, selo: seloRobo(rotulo, tom), abre: () => janelaPublicacao(p.id), foco: 'atividade-pub-' + p.id });
+}
+/** "respondido em 5 s": só quando o pedido guardou a hora da primeira resposta. */
+function tempoDeResposta(t) {
+  const s = Math.round((emMs(t.primeiraRespostaEm) - emMs(t.em)) / 1000);
+  return t.primeiraRespostaEm && s >= 0 ? 'respondido em ' + (s < 60 ? Math.max(1, s) + ' s' : Math.round(s / 60) + ' min') : '';
+}
 function eventosDaAtividade(d) {
   const ev = [], categorias = new Map((d.avisos || []).map((x) => [x.chave, x.nome]));
-  for (const p of publicacoesAtuais(d)) {
-    const [rotulo, tom] = seloDaPublicacao(p), nome = fraseDoDono(p);
-    ev.push({ chave: 'pub-' + p.id, em: p.em, tipos: ['publicacoes', ...(precisaDoDono(p) ? ['precisa'] : [])], termo: [nome, rotulo, quemPub(p.quem)].join(' '),
-      no: () => linhaRobo({ hora: horaCurta(p.em), icone: '🌳', nome, meta: 'Publicação · ' + (p.situacao === 'publicada' ? (p.levou?.length > 1 ? p.levou.length + ' mudanças' : 'no ar') : rotuloPub(p).toLowerCase()), selo: seloRobo(rotulo, tom), abre: () => janelaPublicacao(p.id), foco: 'atividade-pub-' + p.id }) });
+  for (const g of gruposDePublicacoes(publicacoesAtuais(d))) {
+    const p = g[0], [rotulo, tom] = seloDaPublicacao(p), em = Math.max(...g.map((x) => x.em)), chave = 'atividade-pubs-' + p.versao;
+    ev.push({ chave: 'pub-' + p.id, em, tipos: ['publicacoes', ...(g.some(precisaDoDono) ? ['precisa'] : [])], termo: g.flatMap((x) => [fraseDoDono(x), quemPub(x.quem)]).concat(rotulo).join(' '),
+      no: g.length === 1 ? () => linhaPublicacao(p) : () => grupoRobo({ chave, hora: horaCurta(em), icone: 'pub', nome: fraseDoDono(p), selo: seloRobo(rotulo, tom),
+        meta: ['Publicação', p.levou?.length > 1 ? p.levou.length + ' mudanças' : '', g.length + ' pedidos entraram juntos'].filter(Boolean).join(' · '), linhas: g.map(linhaPublicacao) }) });
   }
   for (const i of gruposDeAvisos(d)) {
     const nome = tituloDoAviso(i, categorias), em = i.ultimaEm || i.em, [rotulo, tom] = i.caixa === 'resolvida' || i.caixa === 'arquivada' ? [i.caixa === 'resolvida' ? 'Resolvido' : 'Arquivado', 'neutral'] : (i.repeticoes > 1 ? i.confirmadas === i.repeticoes : i.entregueEm) ? ['Entregue', 'neutral'] : SELO_AVISO[i.situacao] || ['Enviado', 'neutral'];
     const chave = i.ids?.[0] ?? i.id;
     ev.push({ chave: 'aviso-' + chave, em, tipos: ['avisos'], termo: [nome, rotulo, 'aviso'].join(' '),
-      no: () => linhaRobo({ hora: horaCurta(em), icone: '🔔', nome, meta: 'Aviso no WhatsApp ' + (i.privado ? 'privado' : 'comum') + (i.repeticoes > 1 ? ' · ' + i.repeticoes + ' avisos parecidos' : ''), selo: seloRobo(rotulo, tom), abre: () => janelaAviso(chave), foco: 'atividade-aviso-' + chave }) });
+      no: () => linhaRobo({ hora: horaCurta(em), icone: 'aviso', nome, meta: 'Aviso no WhatsApp ' + (i.privado ? 'privado' : 'comum') + (i.repeticoes > 1 ? ' · ' + i.repeticoes + ' avisos parecidos' : ''), selo: seloRobo(rotulo, tom), abre: () => janelaAviso(chave), foco: 'atividade-aviso-' + chave }) });
   }
   for (const t of d.tarefas || []) {
     if (!t.em) continue;
-    const nome = String(t.titulo || 'Pedido').replace(/\b(?=[A-Z0-9]*\d)[A-Z0-9]{10,}\b/g, '').replace(/\b[WP]\d+\b/g, '').replace(/\b[a-f0-9]{10,}\b/g, '').replace(/\s*·\s*(?:·\s*)*$/, '').replace(/\s{2,}/g, ' ').replace(/^[\s·]+/, '').trim() || 'Pedido';
+    const limpo = String(t.titulo || 'Pedido').replace(/\b(?=[A-Z0-9]*\d)[A-Z0-9]{10,}\b/g, '').replace(/\b[WP]\d+\b/g, '').replace(/\b[a-f0-9]{10,}\b/g, '').replace(/\s*·\s*(?:·\s*)*$/, '').replace(/\s{2,}/g, ' ').replace(/^[\s·]+/, '').trim() || 'Pedido';
+    const doWhatsApp = t.origem === 'WhatsApp', nome = limpo === 'Pedido' && doWhatsApp ? 'Pedido pelo WhatsApp' : limpo, situacao = ROTULO_TAREFA[t.situacao];
     const ruim = ['falhou', 'interrompido', 'cancelado', 'nao_executado', 'expirado'].includes(t.situacao);
-    ev.push({ chave: 'pedido-' + t.id, em: emMs(t.em), tipos: ['pedidos'], termo: [nome, t.origem, ROTULO_TAREFA[t.situacao]].join(' '),
-      no: () => linhaRobo({ hora: horaCurta(emMs(t.em)), icone: '💬', nome, meta: ['Pedido', t.origem && t.origem !== 'Pedido' ? 'pelo ' + t.origem : '', t.ativo ? '' : ROTULO_TAREFA[t.situacao]?.toLowerCase()].filter(Boolean).join(' · '),
-        selo: seloRobo(t.ativo ? (ROTULO_TAREFA[t.situacao] || 'Em andamento') : ruim ? 'Não feito' : (ROTULO_TAREFA[t.situacao] || 'Encerrado'), t.ativo ? 'warn' : ruim ? 'bad' : 'ok'), href: t.destino || 'hoje/tarefas/' + t.id }) });
+    const selo = t.ativo ? (situacao || 'Em andamento') : ruim ? 'Não feito' : (situacao || 'Encerrado');
+    const origem = nome === 'Pedido pelo WhatsApp' ? '' : doWhatsApp ? 'Pedido pelo WhatsApp' : t.origem && t.origem !== 'Pedido' ? 'Pedido · ' + t.origem : nome === 'Pedido' ? '' : 'Pedido';
+    ev.push({ chave: 'pedido-' + t.id, em: emMs(t.em), tipos: ['pedidos'], termo: [nome, t.origem, situacao].join(' '),
+      no: () => linhaRobo({ hora: horaCurta(emMs(t.em)), icone: 'pedido', nome, meta: [origem, tempoDeResposta(t), situacao && situacao !== selo ? situacao.toLowerCase() : ''].filter(Boolean).join(' · ') || 'Toque para ver as etapas',
+        selo: seloRobo(selo, t.ativo ? 'warn' : ruim ? 'bad' : 'ok'), href: t.destino || 'hoje/tarefas/' + t.id }) });
   }
   for (const a of d.autorizacoes || []) {
     if (!a.em) continue;
     const pendente = a.situacao === 'pendente', rotulos = { apagar: 'Apagar item do cofre', apagar_perfil: 'Apagar perfil', entregar: 'Entregar item do cofre', parar: 'Encerrar atendimento', agendada: 'Agendar mensagem', compra: 'Revisar compra' };
     ev.push({ chave: 'auto-' + (a.id || a.em), em: emMs(a.em), tipos: ['pedidos', ...(pendente ? ['precisa'] : [])], termo: [rotulos[a.tipo], a.canal, 'autorização'].join(' '),
-      no: () => linhaRobo({ hora: horaCurta(emMs(a.em)), icone: '🔑', nome: 'Autorização: ' + (rotulos[a.tipo] || 'operação').toLowerCase(), meta: [a.canal, pendente ? 'vence ' + quandoLeitura(a.ate) : ''].filter(Boolean).join(' · '),
+      no: () => linhaRobo({ hora: horaCurta(emMs(a.em)), icone: 'chave', nome: rotulos[a.tipo] || 'Operação', meta: ['Autorização', a.canal, pendente ? 'vence ' + quandoLeitura(a.ate) : ''].filter(Boolean).join(' · '),
         selo: seloRobo(pendente ? 'Seu ok' : a.situacao === 'expirada' ? 'Vencida' : ['atendida', 'consumida'].includes(a.situacao) ? 'Feita' : a.situacao === 'recusada' ? 'Recusada' : 'Encerrada', pendente ? 'warn' : ['atendida', 'consumida'].includes(a.situacao) ? 'ok' : 'neutral'),
         href: a.destino || null }) });
   }
-  // ações do painel: repetidas, uma depois da outra e de perto, viram uma linha só
+  // ações do painel feitas de perto (até 10 minutos uma da outra, no mesmo dia) viram uma linha só; abrindo, cada uma tem o seu nome
   const painel = (d.auditoria || []).slice().sort((a, b) => a.em - b.em), grupos = [];
   for (const i of painel) {
-    const nome = ROTA_LEGIVEL_PAINEL[i.rota] || 'Ação no painel', u = grupos.at(-1);
-    if (u && u.nome === nome && i.em - u.itens.at(-1).em < 600000) u.itens.push(i); else grupos.push({ nome, itens: [i] });
+    const u = grupos.at(-1)?.at(-1);
+    if (u && i.em - u.em < 600000 && rotuloDia(i.em) === rotuloDia(u.em)) grupos.at(-1).push(i); else grupos.push([i]);
   }
+  const linhaAcao = (i) => linhaRobo({ hora: horaCurta(i.em), icone: 'painel', nome: nomeDaAcao(i), meta: apoioDaAcao(i), selo: seloDaAcao(i), href: i.pedido ? 'hoje/tarefas/' + i.pedido : null });
   for (const g of grupos) {
-    const primeiro = g.itens[0], ultimo = g.itens.at(-1), falhou = g.itens.filter((x) => x.resultado >= 400).length, uma = (x) => horaCurta(x.em) + ' · ' + resultadoLegivel(x.resultado);
-    const linha = g.itens.length === 1 ? () => linhaRobo({ hora: horaCurta(ultimo.em), icone: '🖱', nome: g.nome, meta: 'Ação no painel', selo: seloRobo(ultimo.resultado < 400 ? 'Feito' : 'Não feito', ultimo.resultado < 400 ? 'ok' : 'bad'),
-      href: ultimo.pedido ? 'hoje/tarefas/' + ultimo.pedido : null })
-      : () => el('details', { class: 'robo-grupo', 'data-dobra': 'atividade-grupo-' + primeiro.id, open: abertos.has('atividade-grupo-' + primeiro.id) },
-        el('summary', { class: 'row' }, el('span', { class: 'time' }, horaCurta(ultimo.em)), el('span', { class: 'ic', 'aria-hidden': 'true' }, '🖱'),
-          el('div', { class: 'l' }, el('div', { class: 'name' }, g.itens.length + ' ações no painel entre ' + horaCurta(primeiro.em) + ' e ' + horaCurta(ultimo.em)), el('div', { class: 'meta' }, g.nome + (falhou ? ' · ' + quantidade(falhou, 'não feita', 'não feitas') : '') + ' · toque para ver cada uma')),
-          el('span', { class: 'more', 'aria-hidden': 'true' }, '›')),
-        el('div', { class: 'robo-lista' }, g.itens.slice().reverse().map((x) => el('div', { class: 'row sub' }, el('span', { class: 'time' }, horaCurta(x.em)), el('div', { class: 'l' }, el('div', { class: 'name' }, uma(x)))))));
-    ev.push({ chave: 'painel-' + primeiro.id, em: ultimo.em, tipos: ['painel'], termo: g.nome + ' painel', no: linha });
+    const primeiro = g[0], ultimo = g.at(-1), falhas = g.filter((x) => x.resultado >= 400).length;
+    const nomes = [...new Set(g.slice().reverse().filter((x) => x.resultado < 400 && !x.semDetalhe).map(nomeDaAcao))];
+    const resumo = nomes.length ? nomes.slice(0, 2).join(', ') + (nomes.length > 2 ? ' e mais ' + (nomes.length - 2) : '') : 'toque para ver cada uma';
+    ev.push({ chave: 'painel-' + primeiro.id, em: ultimo.em, tipos: ['painel'], termo: g.flatMap((x) => [nomeDaAcao(x), x.area]).join(' ') + ' painel',
+      no: g.length === 1 ? () => linhaAcao(ultimo) : () => grupoRobo({ chave: 'atividade-grupo-' + primeiro.id, hora: horaCurta(ultimo.em), icone: 'painel',
+        nome: g.length + ' ações no painel entre ' + horaCurta(primeiro.em) + ' e ' + horaCurta(ultimo.em), meta: resumo, selo: falhas ? seloRobo(quantidade(falhas, 'não feita', 'não feitas'), 'bad') : null, linhas: g.slice().reverse().map(linhaAcao) }) });
   }
   return ev.filter((x) => Number.isFinite(x.em)).sort((a, b) => b.em - a.em);
+}
+// ----- pedidos de mudança: os abertos primeiro, em lista compacta; o texto inteiro abre na janela -----
+const melhoriaAberta = (m) => !!m.faltaReiniciar || !['aplicada', 'descartada'].includes(m.estado);
+const melhoriasEmOrdem = (d) => (d.melhorias || []).slice().sort((x, y) => melhoriaAberta(y) - melhoriaAberta(x) || !!y.esperaVoce - !!x.esperaVoce || y.id - x.id);
+function janelaMelhoria(id) {
+  abrirJanelaRobo(() => {
+    const m = (D?.melhorias || []).find((x) => x.id === id);
+    if (!m) return { titulo: 'Pedido de mudança', corpo: vazio('Este pedido saiu da lista.') };
+    const pedido = String(m.texto || '').trim(), resumo = String(m.resumo || '').trim();
+    return { titulo: fraseInicial(m.titulo || cortarFrase(pedido, 90) || 'Pedido ' + m.id), sub: 'Pedido de mudança #' + m.id + (m.criado ? ' · ' + quandoLeitura(emMs(m.criado)) : ''),
+      corpo: [el('div', {}, seloRobo(situacaoMelhoria(m), tomMelhoria(m))),
+        resumo ? el('div', { class: 'msg quebra' }, fraseInicial(resumo)) : el('p', { class: 'suave' }, 'Nenhuma explicação foi guardada.'),
+        pedido && pedido !== m.titulo ? el('div', {}, el('div', { class: 'cap' }, 'O que você pediu'), el('p', { class: 'quebra' }, pedido)) : null,
+        m.esperaVoce ? el('p', { class: 'note' }, 'Para decidir, responda no grupo Meu, no WhatsApp.') : null] };
+  });
+}
+const tomMelhoria = (m) => (m.estado === 'falhou' ? 'bad' : melhoriaAberta(m) ? 'warn' : m.estado === 'aplicada' ? 'ok' : 'neutral');
+function blocoMelhorias(d) {
+  const todas = melhoriasEmOrdem(d), abertas = todas.filter(melhoriaAberta).length;
+  if (!todas.length) return null;
+  const linha = (m) => linhaRobo({ classe: 'compacta', nome: el('span', {}, el('span', { class: 'num' }, '#' + m.id), ' ' + fraseInicial(m.titulo || cortarFrase(m.texto, 90) || 'Pedido de mudança')),
+    meta: m.resumo ? fraseInicial(String(m.resumo).replace(/\s+/g, ' ')) : 'Sem explicação guardada', selo: seloRobo(m.esperaVoce ? 'Espera você' : situacaoMelhoria(m), tomMelhoria(m)), abre: () => janelaMelhoria(m.id), foco: 'melhoria-' + m.id });
+  const lugar = el('div', { class: 'robo-lista' }), inicio = Math.max(abertas, 10);
+  const pintar = () => {
+    const n = Math.min(todas.length, Number(rascunhos.get('atividade-melhorias')) || inicio);
+    lugar.replaceChildren(...todas.slice(0, n).map(linha), ...(n < todas.length ? [el('div', { class: 'collapsed' }, el('span', {}, 'Mostrando ' + n + ' de ' + todas.length),
+      el('button', { type: 'button', class: 'link', 'data-foco': 'melhorias-mais', onclick: () => { rascunhos.set('atividade-melhorias', String(n + 20)); pintar(); } }, 'Ver mais ›'))] : []));
+  };
+  pintar();
+  return dobraRobo('robo-pedidos-melhoria', tituloDobra('Pedidos de mudança', (abertas ? quantidade(abertas, 'aberto', 'abertos') : 'nenhum aberto') + ' · ' + quantidade(todas.length - abertas, 'encerrado', 'encerrados')), lugar);
 }
 const FILTROS_ATIVIDADE = [['tudo', 'Tudo'], ['precisa', 'Precisa de você'], ['publicacoes', 'Publicações'], ['avisos', 'Avisos'], ['pedidos', 'Pedidos'], ['painel', 'Ações no painel']];
 function registrosTecnicos(d) {
@@ -437,6 +513,7 @@ function desenharRoboAtividade(d, apelido = '') {
   for (const k of ['auditoria','autorizacoes','notificacoes','desempenho']) abrirBlocoPeloApelido('robo-' + k, [k], apelido);
   const a = pubVivo.dados || d.acompanhamento, pubs = publicacoesAtuais(d);
   const esperando = pubs.filter(precisaDoDono), pendentes = (d.autorizacoes || []).filter((x) => x.situacao === 'pendente');
+  const decisoes = (d.melhorias || []).filter((m) => m.esperaVoce), nEspera = esperando.length + pendentes.length + decisoes.length;
   const eventos = eventosDaAtividade(d);
   const filtroSalvo = rascunhos.get('atividade-filtro');
   let filtro = FILTROS_ATIVIDADE.some(([k]) => k === filtroSalvo) ? filtroSalvo : 'tudo', limite = Number(rascunhos.get('atividade-limite')) || 30;
@@ -446,6 +523,7 @@ function desenharRoboAtividade(d, apelido = '') {
   for (const it of itens) { const rot = rotuloDia(it.e.em); if (dias.at(-1)?.rot !== rot) { dias.push({ rot, no: el('div', { class: 'daylab' }, rot), itens: [] }); } dias.at(-1).itens.push(it); }
   linhaTempo.append(...dias.flatMap((g) => [g.no, ...g.itens.map((x) => x.no)]));
   const chips = el('div', { class: 'chips', role: 'group', 'aria-label': 'Filtrar a atividade' });
+  const quadro = blocoRobo(null, linhaTempo, eventos.length ? rodape : el('div', { class: 'empty' }, el('span', {}, 'Nenhum evento registrado ainda.')));
   const aplicar = () => {
     const termo = normalizarBusca(busca.value).replace(/^#/, '');
     let mostrados = 0, total = 0;
@@ -460,38 +538,42 @@ function desenharRoboAtividade(d, apelido = '') {
       }
       g.no.hidden = !algum;
     }
+    // sem nada esperando, a faixa do topo já diz isso: não repete embaixo
+    quadro.hidden = filtro === 'precisa' && !total && !termo;
     for (const b of chips.children) b.setAttribute('aria-pressed', String(b.dataset.filtro === filtro));
-    rodape.replaceChildren(el('span', {}, total ? 'Mostrando ' + mostrados + ' de ' + quantidade(total, 'evento', 'eventos') : 'Nenhum evento corresponde ao filtro.'),
+    rodape.replaceChildren(el('span', {}, total ? 'Mostrando ' + mostrados + ' de ' + quantidade(total, 'evento', 'eventos') : termo ? 'Nada encontrado para essa busca.' : 'Nada deste tipo por enquanto.'),
       total > mostrados ? el('button', { type: 'button', class: 'link', onclick: () => { limite += 30; rascunhos.set('atividade-limite', String(limite)); aplicar(); } }, 'Ver mais ›') : '');
   };
   chips.append(...FILTROS_ATIVIDADE.map(([k, nome]) => el('button', { type: 'button', 'data-filtro': k, 'data-foco': 'atividade-filtro-' + k, onclick: () => { filtro = k; rascunhos.set('atividade-filtro', k); limite = 30; rascunhos.delete('atividade-limite'); aplicar(); } },
-    nome, k === 'precisa' && esperando.length + pendentes.length ? el('small', {}, ' ' + (esperando.length + pendentes.length)) : null)));
+    nome, k === 'precisa' && nEspera ? el('small', {}, ' ' + nEspera) : null)));
   busca.addEventListener('input', () => { limite = 30; aplicar(); });
   aplicar();
-  const pubsRejeitadas = a?.rejeitadas || [], melhorias = (d.melhorias || []).slice().sort((x, y) => y.id - x.id);
+  const pubsRejeitadas = a?.rejeitadas || [];
   return el('div', { class: 'robo-tela robo-atividade' },
     pubVivo.falha >= 2 ? el('p', { class: 'info', role: 'status' }, 'A ponte não está respondendo agora. O que aparece é a última leitura.') : null,
     a && a.publicador === false ? el('p', { class: 'info', role: 'status' }, 'O publicador está parado: nada vai ser testado nem publicado até ele voltar.') : null,
-    esperando.length || pendentes.length ? el('div', { class: 'actbox' }, el('h3', {}, 'Esperando seu ok · ' + (esperando.length + pendentes.length)),
-      esperando.map((p) => el('div', { class: 'espera' }, el('p', {}, fraseDoDono(p) + (p.horas?.[p.fase] ? ' · testes passaram às ' + horaCurta(p.horas[p.fase]) : '')),
-        el('div', { class: 'btns' }, el('button', { type: 'button', class: 'btn p sm', 'data-foco': 'ver-confirmar-' + p.id, onclick: () => janelaPublicacao(p.id) }, 'Ver e confirmar')))),
-      pendentes.map((x) => el('div', { class: 'espera' }, el('p', {}, 'Autorização pendente: ' + ({ apagar: 'apagar item do cofre', apagar_perfil: 'apagar perfil', entregar: 'entregar item do cofre', parar: 'encerrar atendimento', agendada: 'agendar mensagem', compra: 'revisar compra' }[x.tipo] || 'operação') + ' · vence ' + quandoLeitura(x.ate)),
-        x.destino ? el('div', { class: 'btns' }, atalho(x.destino, 'Abrir revisão', 'btn sm')) : el('p', { class: 'note' }, 'Confirme na conversa que pediu a operação.'))))
-      : blocoRobo(null, vazioRobo('✓', 'Nada esperando você. Quando uma publicação ou autorização precisar do seu ok, ela aparece aqui e em Hoje.')),
+    nEspera ? el('div', { class: 'actbox' }, el('h3', {}, 'Esperando seu ok · ' + nEspera),
+      esperando.map((p) => el('div', { class: 'espera' }, el('p', {}, el('b', {}, fraseDoDono(p)), ' · ' + motivoDaEspera(p)),
+        el('div', { class: 'btns' }, el('button', { type: 'button', class: 'btn p sm', 'data-foco': 'ver-confirmar-' + p.id, onclick: () => janelaPublicacao(p.id) }, tipoPub(p) === 'problemas' ? 'Ver e tentar de novo' : 'Ver e confirmar')))),
+      pendentes.map((x) => el('div', { class: 'espera' }, el('p', {}, el('b', {}, 'Autorização'), ' · ' + ({ apagar: 'apagar item do cofre', apagar_perfil: 'apagar perfil', entregar: 'entregar item do cofre', parar: 'encerrar atendimento', agendada: 'agendar mensagem', compra: 'revisar compra' }[x.tipo] || 'operação') + ' · vence ' + quandoLeitura(x.ate)),
+        x.destino ? el('div', { class: 'btns' }, atalho(x.destino, 'Abrir revisão', 'btn sm')) : el('p', { class: 'note' }, 'Confirme na conversa que pediu a operação.'))),
+      decisoes.map((m) => el('div', { class: 'espera' }, el('p', {}, el('b', {}, fraseInicial(m.titulo || cortarFrase(m.texto, 90))), ' · pedido de mudança; responda no grupo Meu'),
+        el('div', { class: 'btns' }, el('button', { type: 'button', class: 'btn sm', 'data-foco': 'ver-melhoria-' + m.id, onclick: () => janelaMelhoria(m.id) }, 'Ver pedido')))))
+      : blocoRobo(null, el('div', { class: 'empty' }, el('span', { class: 'chip ok', 'aria-hidden': 'true' }, '✓'), el('span', {}, el('b', {}, 'Nada esperando você.'), el('span', { class: 'so-pc' }, ' Quando uma publicação ou autorização precisar do seu ok, ela aparece aqui e em Hoje.')))),
     el('div', { class: 'robo-filtros' }, chips, busca),
     !a ? el('p', { class: 'suave', role: 'status' }, 'Lendo a fila de publicação…') : null,
-    blocoRobo(null, linhaTempo, eventos.length ? rodape : el('div', { class: 'empty' }, el('span', {}, 'Nenhum evento registrado ainda.'))),
-    el('p', { class: 'note' }, atalho('robo/auditoria','Registro do painel'), ' · ', atalho('robo/autorizacoes','Autorizações'), ' · ', 'Outras tarefas (agenda, contas e atendimentos): ', atalho('hoje/tarefas', 'ver todas as tarefas', 'link')),
-    pubsRejeitadas.length ? dobra('pub-rejeitadas', 'Publicações rejeitadas e substituídas (' + pubsRejeitadas.length + ')', listaRejeitadas(pubsRejeitadas)) : null,
-    melhorias.length ? dobra('robo-pedidos-melhoria', 'Pedidos de mudança (' + melhorias.length + ')', el('div', { class: 'robo-lista' }, melhorias.slice(0, 12).map(galhoArvore))) : null,
-    apelido === 'auditoria' ? dobraRobo('robo-auditoria', 'Registro do painel', abaAuditoria(d)) : null,
-    apelido === 'autorizacoes' ? dobraRobo('robo-autorizacoes', 'Autorizações', abaAutorizacoes(d)) : null,
-    apelido === 'notificacoes' ? dobraRobo('robo-notificacoes', 'Avisos enviados', centralNotificacoes(d)) : null,
+    quadro,
+    blocoRobo('Mais registros', blocoMelhorias(d),
+    pubsRejeitadas.length ? dobraRobo('pub-rejeitadas', tituloDobra('Publicações rejeitadas e substituídas', String(pubsRejeitadas.length)), listaRejeitadas(pubsRejeitadas)) : null,
+    apelido === 'auditoria' ? dobraRobo('robo-auditoria', 'Registro do painel', abaAuditoria(d)) : linhaRobo({ nome: 'Registro do painel', meta: 'cada ação feita aqui, com data e resultado', href: 'robo/auditoria' }),
+    apelido === 'autorizacoes' ? dobraRobo('robo-autorizacoes', 'Autorizações', abaAutorizacoes(d)) : linhaRobo({ nome: 'Autorizações', meta: 'o que você autorizou ou recusou', href: 'robo/autorizacoes' }),
+    apelido === 'notificacoes' ? dobraRobo('robo-notificacoes', 'Avisos enviados', centralNotificacoes(d)) : linhaRobo({ nome: 'Avisos enviados', meta: 'central de notificações: ler, adiar, resolver e arquivar', href: 'robo/notificacoes' }),
+    linhaRobo({ nome: 'Todas as tarefas', meta: 'agenda, contas e atendimentos', href: 'hoje/tarefas' }),
     dobraRobo('robo-desempenho', 'Desempenho e registros técnicos', ...desempenhoRobo(d), registrosTecnicos(d),
       d.entregaAvisos?.testes?.length ? dobra('avisos-teste', 'Mensagens de teste (' + d.entregaAvisos.testes.length + ')', el('p', { class: 'suave' }, 'Envios feitos para testar o número de avisos. Não contam como avisos reais.'),
-        lista(d.entregaAvisos.testes.map((i) => el('div', { class: 'item' }, el('p', { class: 'texto-aviso' }, i.texto), el('p', { class: 'suave' }, quandoLeitura(i.em)))))) : null));
+        lista(d.entregaAvisos.testes.map((i) => el('div', { class: 'item' }, el('p', { class: 'texto-aviso' }, i.texto), el('p', { class: 'suave' }, quandoLeitura(i.em)))))) : null)));
 }
-const listaRejeitadas = (rejeitadas) => lista(rejeitadas.map((p) => el('article', { class: 'item' }, el('strong', {}, p.titulo), el('p', { class: 'suave quebra' }, [quemPub(p.quem), p.commit, p.texto].filter(Boolean).join(' · ')))));
+const listaRejeitadas = (rejeitadas) => el('div', { class: 'robo-lista' }, rejeitadas.map((p) => linhaRobo({ nome: fraseDoDono(p), meta: [quemPub(p.quem), p.commit, p.texto].filter(Boolean).join(' · ') })));
 
 function respostaAtendimento(m, registro) {
   const chave = 'resposta-' + m.apelido, texto = campo(chave, 'textarea', { rows: 3, maxlength: 1000, 'aria-label': 'Sua resposta para ' + m.apelido, placeholder: 'Diga o que a ponte deve fazer' });
