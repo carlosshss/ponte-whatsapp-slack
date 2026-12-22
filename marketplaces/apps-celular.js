@@ -804,7 +804,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     await voltarTopo();
     // uma tela com menos itens que a anterior não é fim de lista (em geral é um produto aberto sem querer; ver abaixo)
     const achados = new Map();
-    let maior = 0, pedacos = 0, desvios = 0, total = null, paradas = 0, parou = 'teto';
+    let maior = 0, pedacos = 0, desvios = 0, semPreco = 0, total = null, paradas = 0, parou = 'teto';
     const lidas = () => Math.max(maior, achados.size);
     for (let t = 0; t < maxLeituras; t++) {
       let v;
@@ -823,17 +823,20 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       const agoraLidos = L.lerOfertas('catarinao', v.nos, { agora: agora() });
       const antes = achados.size;
       for (const p of agoraLidos) { const k = p.produto.toLowerCase() + '|' + p.preco; if (!achados.has(k)) achados.set(k, p); }
+      // "pack virtual": o app mostra o produto com "Saiba Mais" no lugar do preço (46 dos 808 em 22/12/2026); conta como visto
+      const packs = v.nos.filter((n) => /^Saiba Mais$/i.test(String(n.texto || '').trim())).length, maisPacks = packs > semPreco;
+      semPreco = Math.max(semPreco, packs);
       const pedaco = agoraLidos.length < maior;
       if (pedaco && pedacos < 20) pedacos++;
-      else paradas = agoraLidos.length > maior || achados.size > antes ? 0 : paradas + 1;
+      else paradas = agoraLidos.length > maior || achados.size > antes || maisPacks ? 0 : paradas + 1;
       maior = Math.max(maior, agoraLidos.length);
-      if (total !== null && lidas() >= total) { parou = 'fim'; break; }
-      if (paradas >= paciencia) { parou = total === null || lidas() >= total * 0.95 ? 'fim' : 'parouDeCarregar'; break; }
+      if (total !== null && lidas() + semPreco >= total) { parou = 'fim'; break; }
+      if (paradas >= paciencia) { parou = total === null || lidas() + semPreco >= total * 0.95 ? 'fim' : 'parouDeCarregar'; break; }
       for (let i = 0; i < rolagens; i++) { await sh('input swipe 540 1800 540 700 300'); await esperar(600); }
       await esperar(900);
     }
-    log(`apps: catarinao: ${lidas()} de ${total === null ? 'total desconhecido' : total} promoções, parou: ${parou}`);
-    return { produtos: [...achados.values()], lista: { lidas: lidas(), total, parou } };
+    log(`apps: catarinao: ${lidas()} de ${total === null ? 'total desconhecido' : total} promoções${semPreco ? ` (${semPreco} o app mostra sem preço)` : ''}, parou: ${parou}`);
+    return { produtos: [...achados.values()], lista: { lidas: lidas(), total, parou, ...(semPreco ? { semPreco } : {}) } };
   }
   /**
    * Espera a página do encarte parar de mudar: a mesma imagem duas vezes seguidas, sem a barra do relógio. A conta é

@@ -71,7 +71,7 @@ function medirMercado(r, { esperandoIa = 0 } = {}) {
   const { parou, codigo } = motivoDoMercado(r, encartes);
   const lidas = r.lista ? r.lista.lidas : (r.produtos || []).length;
   return { parou, codigo, motivo: r.motivo || null, evidencia: r.evidencia || null,
-    promocoes: { lidas, total: r.lista ? num(r.lista.total) : null, ...(r.lista?.partes ? { partes: r.lista.partes } : {}) }, encartes, itens: null };
+    promocoes: { lidas, total: r.lista ? num(r.lista.total) : null, ...(r.lista?.partes ? { partes: r.lista.partes } : {}), ...(r.lista?.semPreco ? { semPreco: r.lista.semPreco } : {}) }, encartes, itens: null };
 }
 const leuAlgo = (m) => !!((m.promocoes && m.promocoes.lidas) || (m.encartes && m.encartes.paginas.vistas) || (m.itens && m.itens.procurados));
 const situacaoDe = (m) => (m.parou === 'terminou' ? 'completa' : m.parou !== 'semOfertas' && leuAlgo(m) ? 'parcial' : 'falhou');
@@ -160,7 +160,7 @@ function detalhes(r) {
   const saida = [];
   const p = r.promocoes, e = r.encartes, i = r.itens;
   if (i) saida.push(`procurados ${i.procurados} de ${n(i.total, 'item', 'itens')} da lista`);
-  if (p && (!i || p.lidas)) saida.push(p.total !== null && p.total !== undefined ? `lidas ${p.lidas} de ${n(p.total, 'promoção', 'promoções')}` : `${n(p.lidas, 'promoção lida', 'promoções lidas')} (o app não diz o total)`);
+  if (p && (!i || p.lidas)) saida.push(p.total !== null && p.total !== undefined ? `lidas ${p.lidas} de ${n(p.total, 'promoção', 'promoções')}${p.semPreco ? ` (${p.semPreco} sem preço no app)` : ''}` : `${n(p.lidas, 'promoção lida', 'promoções lidas')} (o app não diz o total)`);
   if (e && e.vistos) {
     saida.push(`lidos ${e.lidos} de ${n(e.vistos, 'encarte', 'encartes')}`);
     saida.push(e.paginas.total !== null ? `lidas ${e.paginas.lidas} de ${n(e.paginas.total, 'página', 'páginas')} de encarte` : `${n(e.paginas.lidas, 'página de encarte lida', 'páginas de encarte lidas')} (o app não diz o total)`);
