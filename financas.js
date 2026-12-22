@@ -109,6 +109,8 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meu
     const de = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10), ate = dia();
     const out = [];
     for (const c of await contas(sinal)) out.push(...await transacoesDe(c, de, ate, sinal));
+    const ditas = (estado.banco || {}).recarga || {}; // o que o dono respondeu em "é o VR ou saque do cartão?"
+    for (const t of out) { const r = (ditas[String(t.id || '').slice(0, 40)] || {}).e; if (r) t.recargaDono = r; }
     return out.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }
   async function transacoesDe(c, de, ate, sinal) {

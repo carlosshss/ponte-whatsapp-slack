@@ -240,16 +240,21 @@ function cartaoPlanoAspirador(p) {
   const [rotulo, tom] = ASP_SITUACAO[p.situacao] || [p.situacao, 'neutro'];
   const ativo = planoAtivo(p), feitos = p.itens.filter((i) => i.situacao === 'concluido').length;
   const rodando = p.situacao === 'rodando', atual = rodando && p.atual != null ? p.itens[p.atual] : null;
+  const faltam = !ativo && Array.isArray(p.faltam) ? p.faltam : [], falha = !!aspiradorPainel.dados?.estado?.falha;
+  const lista = faltam.map((i) => i.comodo + ' ' + i.passadas + '×').join(' → ');
   return el('section', { class: 'cartao asp-cartao aspirador-plano asp-plano', 'aria-labelledby': 'asp-plano-t' },
     el('div', { class: 'linha' }, el('h2', { id: 'asp-plano-t' }, ativo ? 'Plano em andamento' : 'Último plano'), etiqueta(rotulo, tom)),
     el('p', {}, feitos + ' de ' + p.itens.length + (p.itens.length === 1 ? ' cômodo pronto' : ' cômodos prontos') + (p.opcoes.panoACada ? ' · troca de pano a cada ' + p.opcoes.panoACada : '')),
     el('meter', { min: 0, max: p.itens.length, value: feitos, 'aria-label': 'Cômodos prontos' }),
     atual ? el('p', { class: 'nome aspirador-agora' }, 'Agora: ' + atual.comodo + ' · passada ' + Math.min(atual.feitas + 1, atual.passadas) + ' de ' + atual.passadas) : null,
+    faltam.length ? el('div', { class: 'asp-retomar' },
+      el('p', { class: 'suave' }, falha ? 'Resolva a falha no robô, coloque ele no chão e toque em Retomar.' : 'Segue do cômodo em que parou, com as passadas que faltam.'),
+      confirmacaoAspirador('plano') || el('div', { class: 'botoes' }, botaoAspirador('Retomar de onde parou', { acao: 'retomarPlano' }, { mexe: true, classe: 'on', onde: 'plano', detalhe: () => 'Faltam: ' + lista + (p.opcoes.terminarNaBase ? ' · volta à base no fim' : '') }))) : null,
     p.situacao === 'esperando-pano' ? el('div', { class: 'aspirador-pano', role: 'status' },
       el('p', { class: 'nome' }, 'Troque o pano do robô.'), el('p', { class: 'suave' }, 'Depois toque em "Já troquei" (ou responda "já troquei" no WhatsApp).'),
       el('div', { class: 'botoes' }, botaoAspirador('Já troquei', { acao: 'continuar' }, { classe: 'on', onde: 'plano' }))) : null,
     el('ol', { class: 'aspirador-itens' }, p.itens.map((i, n) => {
-      const [r, t] = ASP_ITEM[i.situacao] || [i.situacao, 'neutro'];
+      const [r, t] = !ativo && i.situacao === 'aguardando' ? ['Faltou', 'neutro'] : ASP_ITEM[i.situacao] || [i.situacao, 'neutro'];
       return el('li', { class: rodando && n === p.atual ? 'agora' : null }, el('span', { class: 'nome' }, (n + 1) + '. ' + i.comodo),
         el('span', { class: 'suave' }, i.feitas + '/' + i.passadas + (i.minutos ? ' · ' + i.minutos + ' min' : '')), etiqueta(r, t));
     })),

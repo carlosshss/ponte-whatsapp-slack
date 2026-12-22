@@ -8996,7 +8996,7 @@ test('canal dono: no não perturbe o recado fica guardado e sai depois, sem ir a
   ligado = false; assert.equal(await canal.enviar('três'), false);
 });
 
-test('grupo aposentado: não recebe pedido, avisa uma vez e volta com "reativar grupo"', async () => {
+test('grupo aposentado: não recebe pedido, não responde nada e volta com "reativar grupo"', async () => {
   const grupo = [], fila = [], estado = { grupoAposentado: 1000 };
   const ag = require('./agente').criarAgente({ cfg: { grupoComando: 'Meu' }, estado, salvarEstado() {}, log() {}, enfileirar: (k, f) => fila.push(k),
     wa: { getChats: async () => [{ isGroup: true, name: 'Meu', id: { _serialized: 'g@g.us' } }], sendMessage: async (a, t) => { grupo.push(t); return { id: { _serialized: 'm' + grupo.length } }; } } });
@@ -9005,9 +9005,42 @@ test('grupo aposentado: não recebe pedido, avisa uma vez e volta com "reativar 
   assert.equal(ag.aoMensagem(msg('quanto gastei', 100)), true);
   assert.equal(ag.aoMensagem(msg('e hoje', 101)), true);
   await new Promise((r) => setImmediate(r));
-  assert.equal(fila.length, 0); assert.equal(grupo.length, 1); assert.match(grupo[0], /número de avisos/);
+  assert.equal(fila.length, 0); assert.equal(grupo.length, 0, 'nada sai no grupo');
+  assert.equal((await ag.avisarNoGrupo('aviso', { soGrupo: true, grupoEsperado: 'g@g.us' })).entregue, false); assert.equal(await ag.enqueteNoGrupo('Pode?', ['Sim', 'Não']), false); assert.equal(grupo.length, 0);
   ag.aoMensagem(msg('Reativar grupo', 102)); await new Promise((r) => setImmediate(r));
-  assert.equal(estado.grupoAposentado, undefined); assert.match(grupo[1], /voltou a receber/);
+  assert.equal(estado.grupoAposentado, undefined); assert.match(grupo[0], /voltou a receber/);
+});
+
+test('grupo Meu desativado: aviso comum com o número fora do ar fica em espera, não vai para o grupo', async () => {
+  const idas = [], criar = (estado) => { const av = require('./avisos').criarAvisos({ base: require('os').tmpdir(), estado, salvarEstado() {}, log() {}, destino: () => '5547900000000@c.us', destinoGrupo: () => 'g@g.us', fallback: async (t) => { idas.push(t); return 'grupo'; } }); estado.avisos.ativo = true; return av; }; // liga depois de criar: o teste não abre conexão
+  assert.equal(await criar({ avisos: { ativo: false, tipos: {} } }).enviar('oferta', 'mercado', { imediato: true, privado: false }), 'grupo');
+  assert.equal(await criar({ grupoAposentado: 1, avisos: { ativo: false, tipos: {} } }).enviar('oferta', 'mercado', { imediato: true, privado: false }), 'em espera');
+  assert.equal(idas.length, 1);
+});
+
+test('RecargaPay: "Tap to Pay" no dia do VR sem a compra no cartão pergunta uma vez, e a resposta decide a renda', async () => {
+  const fluxo = require('./fluxo');
+  const RealDate = Date, agora = new RealDate(2026, 11, 2, 12).getTime();
+  global.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [agora])); } static now() { return agora; } };
+  try {
+    const tap = (id, d, v) => ({ id, date: d + 'T15:00:00Z', amount: v, type: 'CREDIT', operationType: 'OUTROS', description: 'Tap to Pay', conta: 'RecargaPay', accountId: 'rp', contaTipo: 'BANK' });
+    const compra = { id: 'c', date: '2026-12-01T14:00:00Z', amount: 309, type: 'DEBIT', description: 'RecargaPay*FULANO', conta: 'Caixa', accountId: 'cx', contaTipo: 'CREDIT' };
+    const trs = [tap('a', '2026-12-01', 900), tap('b', '2026-12-01', 450), tap('s', '2026-12-01', 300), compra, tap('f', '2026-11-20', 200)];
+    assert.deepEqual(fluxo.recargaEmDuvida(trs).map((t) => t.id), ['a', 'b'], 'com a compra no cartão, ou fora do dia, não há dúvida');
+    const estado = {}, perguntas = [], rendas = []; let sai = false;
+    const financas = { pluggyOk: () => true, transacoes: async () => trs.map((t) => ({ ...t, ...(estado.banco.recarga?.[t.id]?.e ? { recargaDono: estado.banco.recarga[t.id].e } : {}) })), nomes: () => ({}), comprovantes: () => [] };
+    const banco = require('./banco').criarBanco({ estado, salvarEstado() {}, financas, extras: { adicionarGasto: () => ({}) }, enviar: async () => {}, perguntar: async (t, o) => { if (sai) perguntas.push([t, o]); return sai; },
+      contas: { casar: () => null, atualizarRenda: (l) => rendas.push(fluxo.renda(l, '2026-12').vr.map((x) => x.valor)) } });
+    await banco.tique(); assert.deepEqual(perguntas, []); sai = true;
+    await banco.tique(); await banco.tique();
+    assert.equal(perguntas.length, 2, 'uma pergunta por entrada, sem repetir; a que não saiu volta na leitura seguinte');
+    assert.match(perguntas[1][0], /450,00 no RecargaPay em 01\/12\. É o VR ou um saque/); assert.deepEqual(perguntas[1][1], ['Recarga 2 é o VR', 'Recarga 2 é saque']);
+    assert.deepEqual(rendas.at(-1), [900, 450], 'sem resposta, conta como VR');
+    const toque = (o) => banco.comando(require('./util').normalizarOpcao(o));
+    assert.match(await toque('Recarga 2 é saque'), /450,00 é saque do cartão/); assert.deepEqual(rendas.at(-1), [900]);
+    assert.match(await toque('Recarga 1 é o VR'), /900,00 é o VR/); assert.deepEqual(rendas.at(-1), [900]);
+    assert.equal(banco.comando('recarga 9 e saque'), null);
+  } finally { global.Date = RealDate; }
 });
 
 test('número de avisos entende cartão de contato e guarda na agenda', async () => {

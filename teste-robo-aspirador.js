@@ -97,6 +97,7 @@ function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = 
   r.iniciar = () => new Promise((ok) => servidor.listen(0, '127.0.0.1', () => { r.porta = servidor.address().port; ok(r); }));
   r.fechar = () => { limparTimers(); for (const s of r.abertas) s.destroy(); return new Promise((ok) => servidor.close(() => ok())); };
   r.mudar = mudar;
+  r.falhar = () => { limparTimers(); mudar({ 5: 'fault', 18: 1, 2: false }); }; // trava: não volta à base sozinho
   return r;
 }
 
@@ -709,6 +710,63 @@ test('aspirador: falha do robô vira aviso em português e o plano para', async 
     assert.match(fim, /faltaram: Sala ×1, Quarto ×1/);
     assert.deepEqual(f.comodosLimpos, [1], 'não seguiu para o próximo cômodo');
     assert.match(robo.textoFalha(1 << 22), /código 4194304 \(desconhecido/);
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: depois da falha, o dono retoma o plano do ponto em que parou (painel), mesmo com a ponte reiniciada', async () => {
+  const f = await roboFalso().iniciar(), pasta = pastaRobo(f.porta);
+  const r1 = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
+  let p = null, r2 = null;
+  try {
+    assert.equal(r1.planoParado(), null);
+    assert.equal((await r1.retomarPlano()).motivo, 'sem-plano');
+    // o defeito acontece no segundo cômodo, com uma passada já feita
+    let falhou = false;
+    r1.aoMudar((x) => { const it = x && x.itens[1]; if (!falhou && it.situacao === 'limpando' && it.feitas === 1 && f.dps[5] !== 'fault') { falhou = true; } });
+    assert.equal((await r1.plano([{ comodo: 'Quarto' }, { comodo: 'Sala', passadas: 3 }, { comodo: 'Lavação', passadas: 2 }], { terminarNaBase: true })).ok, true);
+    assert.ok(await esperarAte(() => falhou), 'chegou à segunda passada da Sala');
+    assert.ok(await esperarAte(() => { if (r1.planoAtual().situacao === 'interrompido') return !!r1.planoAtual().fim; f.falhar(); return false; }), 'a falha interrompe o plano');
+    const feitas = r1.planoAtual().itens[1].feitas;
+    assert.ok(feitas >= 1);
+    // a ponte reinicia: o plano parado continua disponível e não anda sozinho
+    r2 = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
+    assert.equal(r2.planoSalvo(), null, 'plano interrompido não volta sozinho');
+    p = await painelAspirador(r2);
+    const falta = [{ comodo: 'Sala', passadas: Math.max(1, 3 - feitas) }, { comodo: 'Lavação', passadas: 2 }];
+    const g = (await p.ler('/api/aspirador')).corpo.plano;
+    assert.deepEqual([g.situacao, g.faltam], ['interrompido', falta]);
+    assert.equal((await p.mandar({ acao: 'retomarPlano' })).status, 400, 'mexe o robô: precisa confirmar na tela');
+    f.falhar();
+    const recusado = await p.mandar({ acao: 'retomarPlano', confirmado: true });
+    assert.equal(recusado.status, 409); assert.match(recusado.corpo.erro, /falha/);
+    assert.deepEqual(recusado.corpo.plano.faltam, falta, 'com o robô ainda em falha, o plano continua disponível');
+    f.mudar({ 5: 'standby', 18: 0, 2: false });
+    const antes = f.comodosLimpos.length, ok = await p.mandar({ acao: 'retomarPlano', confirmado: true });
+    assert.equal(ok.status, 200, JSON.stringify(ok.corpo)); assert.match(ok.corpo.texto, /retomado de onde parou/);
+    assert.deepEqual(ok.corpo.plano.faltam, [], 'andando, não oferece retomar');
+    assert.ok(await esperarAte(() => r2.planoAtual().situacao === 'concluido', 8000), JSON.stringify(r2.planoAtual()));
+    assert.deepEqual(f.comodosLimpos.slice(antes), [...Array(falta[0].passadas).fill(1), 0, 0], 'não repete o Quarto nem as passadas prontas');
+    assert.equal(r2.planoParado(), null);
+  } finally { if (p) p.fechar(); await r1.cancelar(); if (r2) await r2.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: "aspirador retomar" no WhatsApp segue o plano parado, com confirmação; em falha o pedido continua valendo', async () => {
+  const f = await roboFalso({ limpezaMs: 300 }).iniciar();
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS }), d = depsTeste(r);
+  r.definirAvisos(d.avisar);
+  try {
+    assert.equal((await r.plano([{ comodo: 'Sala' }, { comodo: 'Quarto' }])).ok, true);
+    assert.ok(await esperarAte(() => f.comodosLimpos.length === 1));
+    assert.ok(await esperarAte(() => { if (r.planoAtual().situacao === 'interrompido') return !!r.planoAtual().fim; f.falhar(); return false; }));
+    assert.ok(await esperarAte(() => d.avisos.some((x) => /aspirador retomar/.test(x))), 'o aviso da falha ensina a retomar');
+    const t = await comando('aspirador retomar', d);
+    assert.match(t, /Retomar o plano do ponto em que parou/); assert.match(t, /1\) Sala — 1 passada[\s\S]*2\) Quarto/); assert.match(t, /ainda acusa falha/);
+    const cod = _pendente(r).codigo;
+    assert.match(await confirmacaoDigitada('confirmar aspirador ' + cod, d), /Nada foi executado[\s\S]*continua valendo/);
+    f.mudar({ 5: 'standby', 18: 0 });
+    assert.match(await confirmacaoDigitada('confirmar aspirador ' + cod, d), /✅ Confirmado/);
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 8000));
+    assert.deepEqual(f.comodosLimpos, [1, 1, 3]);
   } finally { await r.cancelar(); await f.fechar(); }
 });
 

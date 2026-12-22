@@ -475,8 +475,8 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
 
   // ---------- aba Aspirador: o MESMO robô dos comandos "aspirador ..." do WhatsApp (robo-aspirador.js) ----------
   // Só usa as funções do módulo. Nada de chave, IP ou id do robô sai daqui. Uma ação de cada vez, sem repetir sozinho.
-  const ASP_ACOES = new Set(['iniciar', 'plano', 'pausar', 'retomar', 'parar', 'base', 'localizar', 'continuar', 'cancelar', 'ajustar']);
-  const ASP_MEXE = new Set(['iniciar', 'plano', 'retomar', 'base', 'localizar']); // mexem o robô: só com a confirmação da tela
+  const ASP_ACOES = new Set(['iniciar', 'plano', 'pausar', 'retomar', 'parar', 'base', 'localizar', 'continuar', 'cancelar', 'ajustar', 'retomarPlano']);
+  const ASP_MEXE = new Set(['iniciar', 'plano', 'retomar', 'retomarPlano', 'base', 'localizar']); // mexem o robô: só com a confirmação da tela
   const ASP_SUCCAO = ['baixa', 'normal', 'alta'], ASP_AGUA = ['desligada', 'baixa', 'media', 'alta'];
   const ASP_PASSADAS = 5, ASP_PANO = 20, ASP_COMODOS = 20; // os mesmos limites de robo-aspirador.js (plano)
   const semMarcas = (t) => String(t ?? '').replace(/\*/g, '').slice(0, 600);
@@ -485,10 +485,11 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     try { return aspirador.comodos().map((c) => ({ nome: String(c.nome).slice(0, 60), passadas: Math.min(ASP_PASSADAS, Math.max(1, Number(c.passadas) || 1)), incluido: c.incluido !== false })); } catch { return []; }
   }
   function aspPlano() {
-    const p = aspirador.planoAtual();
+    const parado = aspirador.planoParado ? aspirador.planoParado() : null, p = aspirador.planoAtual() || parado;
     if (!p) return null;
     const o = p.opcoes || {};
     return { situacao: p.situacao, atual: p.atual ?? null, inicio: p.inicio, fim: p.fim || null,
+      faltam: parado ? aspirador.restantes(parado).map((i) => ({ comodo: String(i.comodo), passadas: i.passadas })) : [],
       opcoes: { panoACada: o.panoACada || 0, terminarNaBase: o.terminarNaBase !== false, succao: o.succao || null, agua: o.agua || null },
       itens: p.itens.map((i) => ({ comodo: String(i.comodo), passadas: i.passadas, feitas: i.feitas, situacao: i.situacao, minutos: i.minutos ?? null })),
       mensagens: (p.mensagens || []).slice(-15).map((m) => ({ em: m.em, texto: semMarcas(m.texto) })) };
@@ -1076,7 +1077,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       if (!leve && aspOcupado) return json(res, 409, { erro: 'Ainda estou esperando a resposta da ação anterior do aspirador. Aguarde e confira o estado.', motivo: 'painel' });
       if (!leve) aspOcupado = true;
       try {
-        const r = v.acao === 'plano' ? await aspirador.plano(v.itens, v.opcoes) : v.acao === 'continuar' ? aspirador.continuar()
+        const r = v.acao === 'plano' ? await aspirador.plano(v.itens, v.opcoes) : v.acao === 'retomarPlano' ? await aspirador.retomarPlano() : v.acao === 'continuar' ? aspirador.continuar()
           : v.acao === 'cancelar' ? await aspirador.cancelar() : await aspirador.acao(v.acao, v.args);
         if (r && r.estado) aspEstado = { ok: true, ...r.estado, lidoEm: new Date().toISOString() };
         else if (r && !r.ok && ['ocupado', 'offline', 'chave', 'sem-config'].includes(r.motivo)) aspEstado = { ok: false, motivo: r.motivo, texto: r.texto, lidoEm: new Date().toISOString() };

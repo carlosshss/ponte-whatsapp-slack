@@ -230,6 +230,12 @@ function montarResumo(robo, pedido, prep, e) {
     if (e && e.ok) linhas.push(`💨 Sucção ${SUCCAO_TXT[e.ajustes.succao] || '?'} · 💧 água ${NIVEL[e.ajustes.agua] || '?'} (os ajustes atuais).`);
     linhas.push('No fim ele volta à base sozinho.');
     curto = 'limpar a casa toda';
+  } else if (pedido.acao === 'retomar-plano') {
+    linhas.push('▶️ *Retomar o plano do ponto em que parou:*');
+    prep.itens.forEach((x, i) => linhas.push(`${i + 1}) ${x.comodo} — ${x.passadas} passada${x.passadas > 1 ? 's' : ''}`));
+    linhas.push(prep.opcoes.terminarNaBase !== false ? '🏠 No fim: volta à base.' : '🏠 No fim: fica onde terminar.');
+    curto = 'retomar: ' + prep.itens.map((x) => `${x.comodo}×${x.passadas}`).join(' → ');
+    if (e && e.ok && e.estado === 'fault') avisos.push(`O robô ainda acusa falha${e.falhaTexto ? ' (' + e.falhaTexto + ')' : ''}: resolva antes de confirmar.`);
   } else if (pedido.acao === 'retomar') {
     linhas.push('▶️ *Retomar a limpeza pausada*.');
     curto = 'retomar a limpeza';
@@ -270,6 +276,7 @@ async function propor(robo, st, pedido, deps) {
     if (!prep.ok) return '🤖 ' + prep.texto;
   }
   if (andando && ['plano', 'iniciar'].includes(pedido.acao)) return `🤖 Já há um plano do aspirador em andamento (${textoPlano(p)}). Não começo outro ao mesmo tempo: diga *aspirador parar* antes.`;
+  if (pedido.acao === 'retomar-plano') { const parado = robo.planoParado(); if (!parado) return '🤖 Não há plano parado para retomar.'; prep = { itens: robo.restantes(parado), opcoes: parado.opcoes || {} }; }
   const e = await robo.estado();
   const { texto, curto } = montarResumo(robo, pedido, prep, e);
   let substituiu = '';
@@ -288,9 +295,11 @@ async function propor(robo, st, pedido, deps) {
   return `🤖 *Confirme antes de eu mexer no robô* (código ${pend.codigo})\n${texto}\n👉 Toque *${OPCAO_SIM}* na enquete (ou escreva *confirmar aspirador ${pend.codigo}*) até ${hora(pend.expiraEm)} (${min} min). Sem confirmação, nada acontece.${substituiu}`;
 }
 
+const pedidoRetoma = (pend) => pend.pedido.acao === 'retomar-plano'; // com o robô ainda em falha o pedido continua valendo até o prazo
 async function executarPedido(robo, pend) {
   const { pedido, prep } = pend;
   if (pedido.acao === 'plano') return robo.plano(prep.itens.map(({ comodo, passadas }) => ({ comodo, passadas })), { ...prep.opcoes, avisarInicio: false });
+  if (pedido.acao === 'retomar-plano') return robo.retomarPlano({ avisarInicio: false });
   if (pedido.acao === 'ajustar') return robo.acao('ajustar', pedido.args);
   return robo.acao(pedido.acao);
 }
@@ -304,13 +313,13 @@ async function confirmarPendente(robo, st, deps) {
   let r;
   try { r = await executarPedido(robo, pend); } catch { r = { ok: false, motivo: 'erro', texto: 'Não consegui falar com o robô aspirador agora.' }; }
   finally { pend.executando = false; }
-  if (!r.ok && PASSAGEIRO.has(r.motivo)) {
+  if (!r.ok && (PASSAGEIRO.has(r.motivo) || (pedidoRetoma(pend) && r.motivo === 'falha'))) {
     // robô ocupado/sem conexão: o pedido NÃO se perde; continua valendo até o prazo
     return `⚠️ Nada foi executado: ${r.texto}\nO pedido (código ${pend.codigo}) continua valendo até ${hora(pend.expiraEm)}: resolva e toque *${OPCAO_SIM}* de novo (ou escreva *confirmar aspirador ${pend.codigo}*).`;
   }
   if (st.pendente === pend) st.pendente = null;
   lembrarEnquete(st, pend.idEnquete, 'já foi respondida');
-  if (r.ok && pend.pedido.acao === 'plano' && robo.planoAtual) { const p = robo.planoAtual(); if (p) oferecerBotoes(robo, deps, 'plano', p.id); }
+  if (r.ok && ['plano', 'retomar-plano'].includes(pend.pedido.acao) && robo.planoAtual) { const p = robo.planoAtual(); if (p) oferecerBotoes(robo, deps, 'plano', p.id); }
   return r.ok ? `✅ Confirmado (${pend.codigo}). ${r.texto}` : `⚠️ Nada foi executado: ${r.texto}`;
 }
 function negarPendente(st) {
@@ -487,8 +496,10 @@ async function comando(texto, deps = {}) {
   if (pedido.acao === 'continuar') {
     if (p && p.situacao === 'esperando-pano') return '🤖 ' + robo.continuar().texto; // resposta do dono dentro do plano
     if (p && p.situacao === 'rodando') return '🤖 O plano do aspirador já está andando.';
-    return propor(robo, st, { acao: 'retomar' }, deps);
+    pedido.acao = 'retomar';
   }
+  // plano parado no meio (falha, pausa por fora, cancelado): "retomar" segue o plano, não só o cômodo
+  if (pedido.acao === 'retomar' && robo.planoParado && robo.planoParado()) return propor(robo, st, { acao: 'retomar-plano' }, deps);
   if (pedido.acao === 'ajustar' && Object.keys(pedido.args || {}).every((k) => k === 'volume')) return '🤖 ' + (await robo.acao('ajustar', pedido.args)).texto;
   return propor(robo, st, pedido, deps);
 }

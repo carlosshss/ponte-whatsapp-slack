@@ -489,6 +489,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
 
   async function entregar(texto, limite, { privado = false, alvoOriginal = destino(), grupoEsperado, recebido = () => {}, tipos = ['outros'] } = {}) {
     const alvo = destino();
+    if (estado.grupoAposentado) privado = true; // grupo Meu desativado: o que não sai agora espera o número voltar
     if (!privado && grupoEsperado !== undefined && !alvoOriginal) return entregarNoGrupo(texto, grupoEsperado);
     if ((privado || grupoEsperado !== undefined) && alvo && alvoOriginal !== alvo) { log('! avisos: destinatário privado mudou; não enviei o lote antigo'); return false; }
     // aqui se responde por toque: a dica "mande *comando*" sai do texto e vira o caminho do menu
@@ -726,12 +727,12 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     if (/^avisos? (ligar|liga|ativar|ativa)$/.test(t)) {
       A.ativo = true; salvarEstado(); iniciar();
       if (estaPronto()) retomarPendentes();
-      return estaPronto() ? '🔔 Avisos ligados.' : '🔔 Ligando o número de avisos. Abri uma página com o QR code no PC: escaneie com o WhatsApp Business do SEGUNDO número (Aparelhos conectados → Conectar aparelho). Enquanto não conectar, os avisos comuns saem no grupo; os financeiros/privados ficam em espera.';
+      return estaPronto() ? '🔔 Avisos ligados.' : '🔔 Ligando o número de avisos. Abri uma página com o QR code no PC: escaneie com o WhatsApp Business do SEGUNDO número (Aparelhos conectados → Conectar aparelho). Enquanto não conectar, ' + (estado.grupoAposentado ? 'os avisos ficam em espera.' : 'os avisos comuns saem no grupo; os financeiros/privados ficam em espera.');
     }
     if (/^avisos? (desligar|desliga|desativar|desativa)$/.test(t)) {
       A.ativo = false; salvarEstado();
       if (mb) { mb.destruir(); mb = null; cli = null; pronto = false; }
-      return `🔕 Avisos pelo segundo número desligados. Voltam a sair aqui no grupo.${pendentes.size ? ` (${pendentes.size} aviso(s) privado(s) em espera: diga *avisos ligar* para entregá-los no número de avisos.)` : ''} A sessão continua guardada.`;
+      return `🔕 Avisos pelo segundo número desligados. ${estado.grupoAposentado ? 'Eles ficam em espera por até 24 h.' : 'Voltam a sair aqui no grupo.'}${pendentes.size ? ` (${pendentes.size} aviso(s) privado(s) em espera: diga *avisos ligar* para entregá-los no número de avisos.)` : ''} A sessão continua guardada.`;
     }
     if (/^avisos?( status)?$/.test(t)) {
       const conectada = estaPronto();
@@ -745,7 +746,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
         } else for(const p of vencidos) pendentes.set(p.id,p);
       }
       const espera = pendentesBloqueados ? ' Fila privada cifrada indisponível; dados preservados, sem sobrescrever. Confira o armazenamento.' : pendentes.size ? ` ${pendentes.size} aviso(s) privado(s) em espera de reenvio; não mudei de destino.` : '';
-      return `🔔 Avisos pelo segundo número: ${A.ativo ? 'ligado' : 'desligado'}; sessão ${conectada ? `conectada (${numero})` : 'não conectada'}. ${A.ativo && !conectada ? 'Os avisos comuns saem no grupo até conectar; os privados ficam em espera.' : ''}${espera}`;
+      return `🔔 Avisos pelo segundo número: ${A.ativo ? 'ligado' : 'desligado'}; sessão ${conectada ? `conectada (${numero})` : 'não conectada'}. ${A.ativo && !conectada ? (estado.grupoAposentado ? 'Os avisos ficam em espera até conectar.' : 'Os avisos comuns saem no grupo até conectar; os privados ficam em espera.') : ''}${espera}`;
     }
     if (/^avisos? teste$/.test(t)) {
       const via = await enviar('Teste de aviso da ponte. Se o celular tocou, está tudo certo.', null, { imediato: true, privado: false });

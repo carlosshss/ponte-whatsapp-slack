@@ -1285,8 +1285,12 @@ html h2 { font-size: var(--t-secao); font-weight: 600; letter-spacing: 0; }
 /* barra de cima, igual em todas as telas: busca, estado do WhatsApp, "Atualizado às HH:MM", atualizar e menu ⋯ */
 .topo { background: var(--pn-page); }
 .topo-interno { min-height: 56px; max-width: none; padding: 0 24px; gap: 12px; justify-content: flex-start; flex-wrap: nowrap; }
-.busca-topo { flex: 1 1 auto; max-width: 460px; min-height: 40px; padding: 0 12px; gap: 8px; border: 1px solid var(--linha); border-radius: 8px; background: var(--cartao); color: var(--suave); font-size: var(--t-apoio); font-weight: 500; justify-content: flex-start; }
-.busca-topo .simbolo { width: 20px; height: 20px; font-size: 1rem; }
+.busca-topo { flex: 1 1 auto; max-width: 460px; min-height: 40px; padding: 0 12px; gap: 8px; border: 1px solid var(--linha); border-radius: 8px; background: var(--cartao); color: var(--suave); font-size: var(--t-apoio); font-weight: 400; justify-content: flex-start; text-decoration: none; }
+.busca-topo:hover, .busca-topo:focus-visible { border-color: var(--pn-mint); color: var(--tinta); }
+/* a lupa é desenhada: o caractere saía torto em algumas fontes */
+.busca-topo .simbolo { position: relative; flex: 0 0 auto; width: 18px; height: 18px; font-size: 0; }
+.busca-topo .simbolo::before { content: ''; position: absolute; left: 1px; top: 1px; width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 50%; box-sizing: content-box; }
+.busca-topo .simbolo::after { content: ''; position: absolute; left: 12px; top: 14px; width: 6px; height: 2px; border-radius: 1px; background: currentColor; transform: rotate(45deg); }
 .busca-topo > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acoes-topo { margin-left: auto; flex-wrap: nowrap; gap: 12px; }
 .conexao { padding: 0; background: none; font-size: var(--t-min); font-weight: 500; }
@@ -1450,8 +1454,14 @@ body.sem-conexao [data-acao] { opacity: .45; pointer-events: none; }
   .asp-coluna { display: grid; gap: 15px; align-content: start; }
 }
 .asp-comandos .on { min-width: 0; }
-.asp-ultima { margin-top: 10px; }
-.asp-falha { margin: 10px 0 0; padding: 9px 12px; border-radius: 10px; background: var(--fundoruim); color: var(--ruim); }
+.asp-ultima { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--linha); }
+.asp-plano > .linha:first-child, .asp-comodos > .linha:first-child { align-items: center; } .asp-plano > .linha:first-child h2, .asp-comodos > .linha:first-child h2 { margin: 0; }
+.asp-estado .aspirador-cabeca { justify-content: space-between; flex-wrap: nowrap; } .asp-estado .aspirador-cabeca h2 { margin: 0; }
+.asp-retomar { margin: 12px 0; } .asp-retomar .botoes { margin-top: 8px; }
+.asp-plano meter { appearance: none; border: 0; border-radius: 999px; overflow: hidden; background: var(--linha); }
+.asp-plano meter::-webkit-meter-inner-element { display: block; } .asp-plano meter::-webkit-meter-bar { height: 100%; border: 0; border-radius: 999px; background: var(--linha); }
+.asp-plano meter::-webkit-meter-optimum-value { background: var(--ok); } .asp-plano meter::-moz-meter-bar { background: var(--ok); }
+.asp-falha { margin: 10px 0 0; padding: 9px 12px; border-radius: 10px; background: var(--fundoruim); color: var(--ruim); font-weight: 600; } .asp-falha::first-letter { text-transform: uppercase; }
 .asp-nota { margin: 12px 0 0; font-size: .8rem; color: var(--suave); }
 .asp-leitura { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
 .asp-lista { margin: 8px 0 0; }

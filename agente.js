@@ -189,6 +189,7 @@ function criarAgente(d) {
     if (d.enviarArquivoGrupo) return d.enviarArquivoGrupo(caminho, nome, legenda);
     const numero = canalDoDono();
     if (numero && await numero.arquivo(caminho, nome, legenda)) return;
+    if (estado.grupoAposentado) throw new Error('o número de avisos está fora do ar e o grupo Meu está desativado');
     if (!grupoId) throw new Error('o grupo do WhatsApp não está conectado agora');
     const { MessageMedia } = require('whatsapp-web.js');
     const media = MessageMedia.fromFilePath(caminho);
@@ -273,8 +274,8 @@ function criarAgente(d) {
       return null;
     }
     grupoId = achados[0].id._serialized;
-    log(`agente: ouvindo pedidos no grupo "${achados[0].name}".`);
-    if (d.console) log('agente: modo console — só comandos de admin passam pela cadeia; o resto vai para a IA.');
+    log(estado.grupoAposentado ? `agente: grupo "${achados[0].name}" desativado; não respondo lá.` : `agente: ouvindo pedidos no grupo "${achados[0].name}".`);
+    if (d.console && !estado.grupoAposentado) log('agente: modo console — só comandos de admin passam pela cadeia; o resto vai para a IA.');
     try { const inv = pesquisas(); if (inv) inv.retomarTudo(); } catch (e) { log(`! pesquisas: ${e.message}`); }
     // pedido feito enquanto a ponte estava desligada (até 30 min atrás)
     d.enfileirar('agente-grupo', () => processarGrupo({ atrasado: true }));

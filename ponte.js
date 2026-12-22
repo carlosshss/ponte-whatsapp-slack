@@ -1623,6 +1623,7 @@ async function iniciarSlack() {
         const op = u.normalizarOpcao(o); let m;
         if ((m = op.match(/^saida (\d+) (.+)$/))) return `explico ${m[1]} ${m[2].replace('comida fora', 'comida').replace('estudo trabalho', 'estudo')}`;
         if ((m = op.match(/^gasto (\d+) (.+)$/))) return `categoria ${m[1]} ${m[2]}`;
+        if (/^recarga \d+ e (o vr|saque)$/.test(op)) return op;
         if ((m = op.match(/^vigiar item (\d)$/))) return `vigiar ${m[1]}`;
         try { const c = require('./email').comandoDoToque(o) || require('./empresas').comandoDoToque(o); if (c) return c; } catch { /* só informativo */ }
         return { 'tomei': 'tomei', 'nao tomei': 'nao tomei', 'bebi 250 ml': 'bebi 250', 'bebi 500 ml': 'bebi 500', 'cancelar corte': 'corte cancelar' }[op] || null;
@@ -1636,6 +1637,7 @@ async function iniciarSlack() {
       if (lb) return lb.mudar ? (menu ? menu.mudarLembrete(lb.mudar) : 'O robô ainda está ligando. Toque de novo em um minuto.') : lb;
       const op = u.normalizarOpcao(opcao), sx = op.match(/^saida (\d+) (mercado|combustivel|comida fora|lazer|estudo trabalho|carro|saude|casa|gatos|construcao|roupas|lojas|outros|ignorar)$/), gx = op.match(/^gasto (\d+) (mercado|combustivel|comida fora|lazer|estudo trabalho|carro|saude|casa|gatos|construcao|roupas|lojas|outros)$/), vg = op.match(/^vigiar item (\d)$/);
       if (sx) return comandoGrupoTeste(`explico ${sx[1]} ${sx[2].replace('comida fora', 'comida').replace('estudo trabalho', 'estudo')}`); // saída do banco sem explicação
+      if (/^recarga \d+ e (o vr|saque)$/.test(op)) return comandoGrupoTeste(op); // "é o VR ou um saque do cartão?"
       if (gx) return comandoGrupoTeste(`categoria ${gx[1]} ${gx[2]}`); // compra sem categoria
       if (vg) return comandoGrupoTeste(`vigiar ${vg[1]}`); // item da nota para vigiar preço
       if (op === 'nao vigiar') return '👍 Ok, não vou vigiar.';

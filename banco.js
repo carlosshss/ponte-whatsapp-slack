@@ -3,7 +3,7 @@
 const { brl } = require('./formato-moeda');
 const dia = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-const { identificada, classificar, saquesDoCartao, saqueRecarga } = require('./fluxo');
+const { identificada, classificar, saquesDoCartao, saqueRecarga, recargaEmDuvida } = require('./fluxo');
 
 const janelaDeLeitura = (d = new Date()) => d.getHours() >= 8 && d.getHours() < 22;
 
@@ -256,6 +256,28 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     }
   }
 
+  /** "Tap to Pay" no dia do VR sem a compra no cartão: pode ser o VR ou um saque. Pergunta uma vez, no número de avisos. */
+  async function perguntarRecarga(todos) {
+    const R = (B.recarga = B.recarga || {});
+    for (const t of recargaEmDuvida(todos).filter((x) => Date.now() - new Date(x.date).getTime() < 7 * 86400000).slice(0, 4)) {
+      const id = idDe(t); if (!id || R[id]) continue;
+      const n = Math.max(0, ...Object.values(R).map((x) => x.n || 0)) + 1, valor = Math.abs(Number(t.amount) || 0), dia = diaDe(t);
+      if (!(await perguntar(`Caíram ${brl(valor)} no RecargaPay em ${dia.split('-').reverse().slice(0, 2).join('/')}. É o VR ou um saque do cartão? Até você responder, conto como VR.`, [`Recarga ${n} é o VR`, `Recarga ${n} é saque`]))) return; // não saiu: tenta na próxima leitura
+      R[id] = { n, valor, dia, em: Date.now() }; salvarEstado();
+    }
+  }
+  /** Resposta do dono: guarda e refaz a renda do mês com o extrato. */
+  async function responderRecarga(n, e) {
+    const item = Object.values(B.recarga || {}).find((x) => x.n === n); if (!item) return null;
+    item.e = e; salvarEstado();
+    const feito = e === 'vr' ? `✅ Anotado: ${brl(item.valor)} é o VR.` : `✅ Anotado: ${brl(item.valor)} é saque do cartão. Não conta como renda.`;
+    if (contas && contas.atualizarRenda && financas) {
+      try { const nomes = financas.nomes ? financas.nomes() : {}; contas.atualizarRenda(await financas.transacoes(new Date().getDate() + 5), { meus: nomesProprios, nossos: nomes.nossos || [] }); }
+      catch (err) { log(`! renda depois da resposta: ${err.message}`); return feito + ' O total do mês muda na próxima leitura do banco.'; }
+    }
+    return feito;
+  }
+
   async function tique() {
     if (!financas || !financas.pluggyOk()) return;
     if (!janelaDeLeitura()) return;
@@ -278,6 +300,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     const txt = processar(trs, { primeira });
     try { acertar(todos); } catch (e) { log(`! acertar gastos: ${e.message}`); }
     if (txt) await enviar(txt);
+    try { await perguntarRecarga(todos); } catch (e) { log(`! pergunta do RecargaPay: ${e.message}`); }
     if (!primeira) {
       for (const p of B.pend.filter((x) => x.n > seqAntes).slice(0, 3)) await perguntar(`Saída de ${brl(p.valor)} (${p.desc}${quemFoi(p) ? '; ' + quemFoi(p) : ''}): o que foi?`.slice(0, 240), [...CATS_TOQUE.filter((c) => c !== 'Lojas').map((c) => `Saída ${p.n}: ${c}`), `Saída ${p.n}: Ignorar`]).catch(() => false);
       for (const c of semCategoriaUltimas.slice(0, 3)) await perguntar(`${brl(c.gasto.valor)} em ${c.gasto.estab || c.gasto.desc}${quemFoi(c.gasto) ? ` (${quemFoi(c.gasto)})` : ''}: que categoria?`.slice(0, 240), CATS_TOQUE.map((k) => `Gasto ${c.gasto.id}: ${k}`)).catch(() => false);
@@ -317,6 +340,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
 
   function comando(t) {
     let m;
+    if ((m = t.match(/^recarga (\d+) (?:e )?(?:o )?(vr|saque)$/))) return (B.recarga && Object.values(B.recarga).some((x) => x.n === Number(m[1]))) ? responderRecarga(Number(m[1]), m[2]) : null;
     if ((m = t.match(/^explico\s+(\d+)\s+(\S+)(?:\s+(.*))?$/))) {
       const p = B.pend.find((x) => x.n === Number(m[1]));
       if (!p) return null;

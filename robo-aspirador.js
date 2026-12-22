@@ -32,6 +32,8 @@
  *   robo.prepararPlano(itens, op) → {ok:true, itens:[{comodo,id,passadas}], opcoes} | {ok:false, texto}  (só confere, não toca o robô)
  *   robo.planoSalvo()            → plano que estava andando quando a ponte caiu (de ~/ponte-work/robo/plano.json) ou null
  *   robo.restantes(plano)        → [{comodo, passadas}] que faltam desse plano (o cômodo da vez com as passadas que faltam)
+ *   robo.planoParado()           → último plano interrompido ou cancelado que ainda dá para seguir (até 24 h) ou null
+ *   await robo.retomarPlano()    → {ok, texto}   segue o plano parado do ponto em que ficou
  *   robo.descartarPlanoSalvo(t)  → marca o plano salvo como interrompido (não mexe no robô)
  *   robo.aguaDosComodos()        → {Sala:'alta', ...} água que o robô usou em cada cômodo da última vez (vista durante a limpeza)
  * CONFIRMAÇÃO: este módulo executa o que pedem. A confirmação do dono (enquete "Sim, executar") fica em robo-comandos.js,
@@ -356,10 +358,11 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
   const problemaConfig = () => { try { lerConfig(); return null; } catch (e) { return e instanceof ErroRobo ? e.message : TEXTOS['config-invalida']; } };
 
   // ---------------- plano gravado em disco (sem chave) para sobreviver a um reinício da ponte
-  let planoGuardado = null;
+  let planoGuardado = null, paradoGuardado = null, semRetomada = false; // parado: o último plano interrompido ou cancelado, que o dono pode retomar
   try {
     const salvo = lerJson(arquivoPlano);
     if (salvo && salvo.plano && ['rodando', 'esperando-pano'].includes(salvo.plano.situacao) && Array.isArray(salvo.plano.itens)) planoGuardado = salvo.plano;
+    else if (salvo && salvo.plano && Array.isArray(salvo.plano.itens)) paradoGuardado = salvo.plano;
   } catch { /* sem plano salvo */ }
   function gravarPlano(f) {
     try { gravarJson(arquivoPlano, { versao: 1, salvoEm: new Date().toISOString(), plano: f }); } catch (e) { registrar('! robô aspirador: não gravei o andamento do plano (' + (e.code || 'erro') + ')'); }
@@ -470,7 +473,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     async iniciar() {
       if (rodando() || iniciando) return { ok: false, motivo: 'plano', texto: 'Há um plano do aspirador em andamento. Diga *aspirador parar* antes.' };
       iniciando = true;
-      try { return await iniciarGeral(); } finally { iniciando = false; }
+      try { const r = await iniciarGeral(); if (r.ok) semRetomada = true; return r; } finally { iniciando = false; } // limpou outra coisa: o plano velho não volta
     },
     async pausar() {
       return comRobo(async (s) => {
@@ -948,7 +951,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
 
   async function rodarPlano(job) {
     const n = job.itens.length;
-    let feitos = 0, talvezLimpando = !!job.retomada, ultimo = job.ultimo, nota = ''; // retomada: o robô pode estar limpando desde a ponte velha
+    let feitos = 0, talvezLimpando = !!job.retomada, ultimo = job.ultimo, nota = '', retomavel = false; // retomada: o robô pode estar limpando desde a ponte velha
     try {
       for (let i = 0; i < n; i++) {
         const it = job.itens[i];
@@ -999,6 +1002,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
       const it = job.itens[job.atual];
       if (it && it.situacao !== 'concluido') it.situacao = 'interrompido';
       const faltam = job.itens.filter((x) => x.situacao !== 'concluido').map((x) => `${x.comodo} ×${Math.max(1, x.passadas - (x.feitas || 0))}`).join(', ');
+      retomavel = !!faltam;
       nota = `${job.cancelado ? '⏹️' : '⚠️'} ${motivo} Concluídos: ${feitos} de ${n}${feitos ? ` (${resumoItens(job, true)})` : ''}${faltam ? `; faltaram: ${faltam}` : ''} · ${duracao(job)}.`;
       if (talvezLimpando && job.pararRobo !== false) {
         const parou = await pararDepoisDeInterromper().catch(() => false);
@@ -1008,6 +1012,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
           : segurou === 'voltando' ? ' O robô está voltando à base: não consegui segurar.' : ' O robô parou.';
       }
     }
+    if (retomavel && !job.cancelado) nota += ' Depois de resolver, diga *aspirador retomar* (ou toque em Retomar no painel) para seguir do ponto em que parou.';
     job.fim = new Date().toISOString(); job.atual = null;
     await informar(job, nota, 'importante');
   }
@@ -1049,11 +1054,11 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     try { d = await ler(); } catch (e) { return falhou(e); }
     if (rodando()) return { ok: false, motivo: 'plano', texto: 'Já há um plano do aspirador em andamento. Diga *aspirador parar* para cancelar antes.' };
     const st = d[DP.estado];
-    if (st === 'fault') return { ok: false, motivo: 'falha', texto: `O robô informou uma falha${textoFalha(d[DP.falha]) ? ': ' + textoFalha(d[DP.falha]) : ''}. Resolva antes de começar.` };
+    if (st === 'fault') return { ok: false, motivo: 'falha', texto: `O robô informou uma falha${textoFalha(d[DP.falha]) ? ': ' + textoFalha(d[DP.falha]) : ''}. ${op.continuacao ? 'Resolva no robô (ele precisa estar no chão e sair da falha; se não sair, aperte o botão dele) e peça para retomar de novo.' : 'Resolva antes de começar.'}` };
     // retomada (plano que a ponte interrompeu ao reiniciar): o robô pode estar pausado entre passadas, voltando à base ou
     // terminando o cômodo; o plano pega daí (espera o fim, pausa a volta e segue), sem mandá-lo antes à base
     const retomada = op.retomada === true;
-    const aceitos = retomada ? new Set([...PODE_INICIAR, ...VOLTANDO, ...COMODO, ...BORDAS]) : new Set([...ENTRE_COMODOS, ...PAUSADO]); // pausado fora da base: sobra de um cancelamento (o robô fica onde estava)
+    const aceitos = retomada ? new Set([...PODE_INICIAR, ...VOLTANDO, ...COMODO, ...BORDAS]) : new Set([...ENTRE_COMODOS, ...PAUSADO, ...(op.continuacao ? VOLTANDO : [])]); // pausado fora da base: sobra de um cancelamento (o robô fica onde estava)
     if (!aceitos.has(st)) return { ok: false, motivo: 'estado', texto: `O robô precisa estar na base ou parado para começar o plano (agora: ${textoEstado(d).toLowerCase()}).` };
     if (!retomada && bateria(d) < BATERIA_MINIMA) return { ok: false, motivo: 'bateria', texto: `Bateria em ${bateria(d)}%: carregue o robô até pelo menos ${BATERIA_MINIMA}% antes do plano.` };
     pararAcompanhamento();
@@ -1063,13 +1068,14 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
       opcoes: { ...prep.opcoes }, retomada,
       cancelado: false, motivoCancelar: 'Plano cancelado.', despertar: new Set(), continuado: false, aguaAvisada: new Set(), aguaVista: new Set(), ultimo: d };
     plano = job;
+    paradoGuardado = null; semRetomada = false;
     if (planoGuardado) planoGuardado = null; // o plano novo substitui o que ficou do reinício
     const ordem = lista.map((x, i) => `${i + 1}) ${x.comodo} ×${x.passadas}`).join(' → ');
-    const texto = `🧹 Plano do aspirador começou (bateria ${bateria(d)}%): ${ordem}.`
+    const texto = `${op.continuacao ? '▶️ Plano do aspirador retomado de onde parou' : '🧹 Plano do aspirador começou'} (bateria ${bateria(d)}%): ${ordem}.`
       + (panoACada ? ` Troca de pano a cada ${panoACada} cômodo${panoACada > 1 ? 's' : ''}: aviso aqui e espero você dizer *já troquei*.` : '')
       + (job.opcoes.succao ? ` Sucção ${job.opcoes.succao}.` : '') + (job.opcoes.agua ? ` Água ${job.opcoes.agua} (o robô usa a gravada em cada cômodo).` : '')
       + (job.opcoes.terminarNaBase ? ' No fim volta à base.' : '') + ' Para cancelar, toque *Parar o plano*.';
-    informar(job, 'Plano começou: ' + ordem, op.avisarInicio === false ? false : true);
+    informar(job, (op.continuacao ? 'Plano retomado: ' : 'Plano começou: ') + ordem, op.avisarInicio === false ? false : true);
     job.promessa = rodarPlano(job).catch((e) => registrar('! robô aspirador: plano ' + (e && e.message)));
     return { ok: true, texto };
   }
@@ -1083,9 +1089,26 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     if (!planoGuardado) return false;
     const f = { ...planoGuardado, situacao: 'interrompido', fim: new Date().toISOString(), atual: null,
       mensagens: [...(planoGuardado.mensagens || []), { em: new Date().toISOString(), texto: redigir(motivo) }].slice(-30) };
-    planoGuardado = null;
+    planoGuardado = null; paradoGuardado = f;
     if (!plano) gravarPlano(f);
     return true;
+  }
+
+  // ---------------- plano que parou no meio (falha do robô, pausa, cancelamento): só volta quando o dono pede
+  const RETOMAVEL_POR = 24 * 3600000;
+  /** O último plano parado, ou null se não há o que retomar: já anda outro, passou de um dia ou houve limpeza geral depois. */
+  function planoParado() {
+    if (rodando() || iniciando || planoGuardado || semRetomada) return null;
+    const p = plano ? fotografia(plano) : paradoGuardado;
+    if (!p || !['interrompido', 'cancelado'].includes(p.situacao) || !(Date.now() - Date.parse(p.fim) < RETOMAVEL_POR)) return null;
+    return restantes(p).length ? JSON.parse(JSON.stringify(p)) : null;
+  }
+  /** Segue o plano parado: o cômodo da vez com as passadas que faltam e depois os outros, com as mesmas opções. */
+  async function retomarPlano({ avisarInicio = true } = {}) {
+    if (rodando() || iniciando) return { ok: false, motivo: 'plano', texto: 'O plano do aspirador já está em andamento.' };
+    const p = planoParado();
+    if (!p) return { ok: false, motivo: 'sem-plano', texto: 'Não há plano parado para retomar. Monte uma limpeza nova.' };
+    return iniciarPlano(restantes(p), { ...(p.opcoes || {}), avisarInicio, continuacao: true });
   }
 
   // ---------------- acompanhamento das ações avulsas (limpar tudo, retomar, base): avisa o fim, falhas e bateria
@@ -1152,7 +1175,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
 
   return {
     estado, acao, comodos, mapa, plano: iniciarPlano, continuar, cancelar, planoAtual, aoMudar, configurado,
-    problemaConfig, prepararPlano, planoSalvo, restantes, descartarPlanoSalvo, aguaDosComodos, acompanhando: () => !!acompanhamento, pararAcompanhamento,
+    problemaConfig, prepararPlano, planoSalvo, restantes, descartarPlanoSalvo, planoParado, retomarPlano, aguaDosComodos, acompanhando: () => !!acompanhamento, pararAcompanhamento,
     definirAvisos(av, lg) { if (typeof av === 'function') opcoes.avisar = av; if (typeof lg === 'function') opcoes.log = lg; },
     definirBotoes(fn) { if (typeof fn === 'function') opcoes.botoes = fn; },
     _tempos: T,

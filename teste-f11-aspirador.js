@@ -37,6 +37,21 @@ test('Aspirador: dica "uma conexão por vez" só quando o robô respondeu "ocupa
   const livre = montar(ok('Na base', 'docked'), null, { ocupado: true });
   assert.match(texto(livre.ctx.cartaoControleAspirador(livre.ctx.__x)), /uma conexão por vez/);
 });
+test('Plano interrompido: "Retomar de onde parou" confirma na tela, diz o que falta e pede para resolver a falha', () => {
+  const plano = { situacao: 'interrompido', atual: null, inicio: '2026-12-22T13:09:16Z', fim: '2026-12-22T13:25:58Z', opcoes: { panoACada: 0, terminarNaBase: true }, mensagens: [],
+    itens: [{ comodo: 'Quarto', passadas: 2, feitas: 1, situacao: 'interrompido' }, { comodo: 'Sala', passadas: 3, feitas: 0, situacao: 'aguardando' }], faltam: [{ comodo: 'Quarto', passadas: 1 }, { comodo: 'Sala', passadas: 3 }] };
+  const app = montar(ok('Falha no robô', 'fault', { falha: 1, falhaTexto: 'roda esquerda suspensa' }), plano);
+  let c = app.ctx.cartaoPlanoAspirador(plano);
+  assert.match(texto(c), /Resolva a falha no robô/); assert.match(texto(c), /Faltou/); assert.doesNotMatch(texto(c), /Na fila/);
+  app.definir('globalThis.envios = []; enviarAspirador = c => envios.push(c)');
+  clicar(doTipo(c, 'button').find((b) => b.textContent === 'Retomar de onde parou'));
+  assert.equal(app.ctx.envios.length, 0, 'primeiro confirma');
+  c = app.ctx.cartaoPlanoAspirador(plano);
+  assert.match(texto(c), /Faltam: Quarto 1× → Sala 3× · volta à base no fim/);
+  clicar(doTipo(c, 'button').find((b) => b.attrs['data-foco'] === 'asp-confirmar'));
+  assert.equal(JSON.stringify(app.ctx.envios), '[{"acao":"retomarPlano","confirmado":true}]');
+  assert.ok(!rotulos(app.ctx.cartaoPlanoAspirador({ ...plano, faltam: [] })).includes('Retomar de onde parou'));
+});
 test('Limpar cômodos: um cômodo por linha com caixa, nome, passadas e alça; sucção e água só em "Mudar para esta limpeza"', () => {
   const app = montar(ok('Na base', 'docked'));
   const c = app.ctx.cartaoMontarAspirador(app.ctx.__x);

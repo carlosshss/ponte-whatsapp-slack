@@ -150,7 +150,8 @@ function criarDecisoes(ctx) {
       entregue = true; canal = 'avisos';
       if (rapida) estado.perguntaRapida = { ...rapida, em: Date.now(), canal: 'avisos' };
       lembrarDito(texto); d.salvarEstado();
-    } else if (raiz.grupoId) {
+    } else if (raiz.grupoId && estado.grupoAposentado) motivo = 'o grupo Meu está desativado'; // ordem do dono (22/12): nada sai lá
+    else if (raiz.grupoId) {
       try {
         const m = await wa.sendMessage(raiz.grupoId, `${P} ${texto}`, citar ? { quotedMessageId: citar } : {});
         if (m && m.id) minhas.add(m.id._serialized);
@@ -174,7 +175,7 @@ function criarDecisoes(ctx) {
   async function enqueteNoGrupo(titulo, opcoes) {
     const numero = canalDoDono();
     if (numero && await numero.enquete(titulo, opcoes)) { lembrarDito(`${titulo} [opções: ${opcoes.join(' | ')}]`); d.salvarEstado(); return true; }
-    if (!raiz.grupoId || typeof wa.enviarEnquete !== 'function') return false;
+    if (!raiz.grupoId || estado.grupoAposentado || typeof wa.enviarEnquete !== 'function') return false;
     try {
       const m = await wa.enviarEnquete(raiz.grupoId, `${P} ${titulo}`.slice(0, 250), opcoes);
       if (m.id) minhas.add(m.id);
@@ -265,7 +266,7 @@ function criarDecisoes(ctx) {
     const guardado = `📇 Guardei na agenda: ${lista}${r.contatos.length > 5 ? ` e mais ${r.contatos.length - 5}` : ''}${s.total ? ` (agora são ${s.total})` : ''}.`; if (d.enqueteSelecao && r.contatos.length <= 3 && await contatoLojas().oferecerCartao(r.contatos, guardado).catch(() => false)) return { jaRespondido: true }; return guardado + (r.contatos.length <= 3 ? `\nPara pôr na lista de lojas: *lojas add ${r.contatos[0].nome}*.` : ''); // pedido do dono 15/12: primeiro só pôr na lista (toque Sim/Não), nunca perguntar o que fazer com a loja
   }
 
-  /** Depois do primeiro pedido atendido no número de avisos, o grupo deixa de receber pedidos (dá para reativar por lá). */
+  /** Grupo desativado: a ponte não responde nada lá (ordem do dono, 22/12). Só "reativar grupo" tem efeito. */
   function grupoFechado(msg) {
     if ((msg.timestamp || 0) * 1000 <= estado.grupoAposentado) return;
     estado.grupoVistoAte = Math.max(estado.grupoVistoAte || 0, msg.timestamp || 0);
@@ -273,10 +274,6 @@ function criarDecisoes(ctx) {
       delete estado.grupoAposentado; d.salvarEstado();
       noGrupo('✅ O grupo voltou a receber pedidos.', { soGrupo: true, grupoEsperado: raiz.grupoId }).catch(() => {});
       return;
-    }
-    if (Date.now() - (estado.grupoFechadoAvisou || 0) > 3600000) {
-      estado.grupoFechadoAvisou = Date.now();
-      noGrupo('📍 Os pedidos agora são no número de avisos. Para voltar a usar este grupo, escreva *reativar grupo*.', { soGrupo: true, grupoEsperado: raiz.grupoId }).catch(() => {});
     }
     d.salvarEstado();
   }

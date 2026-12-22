@@ -134,9 +134,16 @@ function entradaPropria(x, saques) {
   if (ISPB.ailos.includes(banco) || /\b(ailos|viacredi)\b/.test(texto)) return 'salario';
   const saque = saques.some((s) => Math.abs(s.em - x.em) <= 2 * 86400000 && s.v >= x.v - 0.01 && s.v <= x.v * 1.08);
   const nela = tapRecarga(t);
+  if (nela && t.recargaDono) return t.recargaDono === 'vr' ? 'vr' : null; // o dono já disse
   if (!nela && saques.recargaLigada) return null;
   if ((nela || ISPB.recargapay.includes(banco) || /recarga ?pay/.test(texto)) && (/\bvr\b/.test(msg + ' ' + norm(t.description)) || (!msg && (diaLocal(t.date).endsWith('-01') || mesSeguinteSeVespera(diaLocal(t.date))) && !saque))) return 'vr';
   return null;
+}
+/** "Tap to Pay" que conta como VR só pelo dia: pode ser saque de um cartão que não mandou a compra (InfinitePay). Vale perguntar ao dono. */
+function recargaEmDuvida(trs) {
+  const saques = saquesDoCartao(trs);
+  return trs.filter((t) => tapRecarga(t) && !t.recargaDono && !/\bvr\b/.test(norm((t.paymentData || {}).reason) + ' ' + norm(t.description))
+    && entradaPropria({ t, em: new Date(t.date).getTime(), v: Math.abs(Number(t.amount) || 0) }, saques) === 'vr');
 }
 const doProprio = (x, nomes) => { const pd = x.t.paymentData || {}, d = norm(x.t.description + ' ' + (x.entra ? (pd.payer || {}).name || '' : (pd.receiver || {}).name || '')); return nomes.some((n) => d.includes(n)); };
 
@@ -246,4 +253,4 @@ function assinaturas(trs) {
     .map((l) => { const u = l.sort((a, b) => b.d.localeCompare(a.d))[0]; return { nome: bonito(u.nome), valor: cent(u.v), ultima: u.d }; }).sort((a, b) => b.valor - a.valor);
 }
 
-module.exports = { classificar, porMes, entradaPropria, saquesDoCartao, saqueRecarga, unicosPorId, renda, saldosPorMes, identificada, duvidas, assinaturas, tipoPorTexto, mesLocal, quem };
+module.exports = { classificar, porMes, entradaPropria, saquesDoCartao, saqueRecarga, recargaEmDuvida, unicosPorId, renda, saldosPorMes, identificada, duvidas, assinaturas, tipoPorTexto, mesLocal, quem };
