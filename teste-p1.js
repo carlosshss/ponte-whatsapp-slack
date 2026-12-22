@@ -244,8 +244,11 @@ test('painel: o tema é aplicado por arquivo próprio, porque a política de seg
 });
 
 test('painel: o resumo de Hoje não mostra ✓ quando os dados estão indisponíveis', () => {
-  const app = require('./painel-web-fonte').lerAppWeb();
-  assert.match(app, /n \? '☼' : d\.dia \? '✓' : '!'/);
+  // f11-4: o quadro com ☼/✓ saiu; sem dados, "Precisa de você" diz que estão indisponíveis e não mostra ✓
+  const { carregarApp, texto } = require('./painel-dom-fixture');
+  const tela = texto(carregarApp('#hoje').ctx.abaHoje({ hoje: [] }, '', ''));
+  assert.match(tela, /Dados indisponíveis no momento/);
+  assert.doesNotMatch(tela, /✓|Nada precisa de você/);
 });
 
 test('painel: /api/financeiro exige sessão e devolve centavos, fontes, filtros e o caminho até os lançamentos', async () => {

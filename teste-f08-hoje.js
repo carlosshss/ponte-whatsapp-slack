@@ -3,23 +3,26 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { carregarApp, texto, doTipo } = require('./painel-dom-fixture');
 
-test('Hoje liga à lista completa e distingue checagem parcial, divergência e ausência', t => {
+// f11-4 (Decisão-do-dono: "Siga o protótipo sempre", 21/12/2026): a linha "N de M fontes com pendência · checagem parcial" saiu de Hoje.
+// Hoje mostra só um selo curto ao lado do título, que leva a Robô › Estado; o detalhe da checagem fica no Robô.
+test('Hoje mostra um selo curto quando há leitura atrasada e leva ao Robô', t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T12:00:00-03:00') });
   const app = carregarApp('#hoje');
-  const tela = dados => app.ctx.abaHoje({ hoje: [], ...dados });
-  assert.match(texto(tela({})), /Fontes sem informação.*Sem checagem registrada/is);
+  const tela = dados => app.ctx.abaHoje({ hoje: [], ...dados }, '', '');
+  assert.doesNotMatch(texto(tela({})), /desatualizado/);
   const vigiaFontes = [{ estado: 'atrasada' }, { estado: 'sem_leitura' }, { estado: 'atualizada' }];
   const parcial = tela({ vigiaFontes, coerencia: { dia: '2026-12-20', ok: true, naoConferidos: ['extrato'] } });
-  assert.match(texto(parcial), /2 de 3 fontes.*20\/12\/2026.*parcial/is);
-  assert.ok(doTipo(parcial, 'a').some(n => n.attrs.href === '#robo/fontes'));
-  assert.match(texto(tela({ vigiaFontes, coerencia: { dia: '2026-12-21', ok: false } })), /Divergências em 21\/12\/2026/);
+  assert.match(texto(parcial), /2 dados desatualizados/);
+  assert.doesNotMatch(texto(parcial), /checagem parcial|fontes com pendência/i);
+  assert.ok(doTipo(parcial, 'a').some(n => n.attrs.href === '#robo/estado'));
 });
 
-test('Hoje separa indicadores sem dado do saldo zero', () => {
+// f11-4 (mesma decisão): "Disponível agora"/"Contas em aberto" viraram os 3 números de dados.totais; saldo zero continua diferente de sem dado.
+test('Hoje separa números sem dado de zero', () => {
   const app = carregarApp('#hoje');
-  const indicadores = app.ctx.indicadoresHoje({ dia: { livre: { conta: 0 } } });
-  const valores = doTipo(indicadores, 'strong');
+  const valores = doTipo(app.ctx.indicadoresHoje({ totais: { podeGastar: { valor: 0, saldo: 0 } } }), 'strong');
   assert.match(valores[0].textContent, /0,00/);
-  assert.ok(!valores[0].classList.contains('indicador-texto'));
-  assert.ok(valores[1].classList.contains('indicador-texto'));
+  assert.doesNotMatch(valores[0].textContent, /Não disponível/);
+  assert.match(valores[1].textContent, /Não disponível/);
+  assert.match(valores[2].textContent, /Não disponível/);
 });

@@ -1383,3 +1383,59 @@ body.janela-aberta { overflow: hidden; }
   .janela-fundo { align-items: flex-end; justify-content: center; }
   .janela-detalhe { height: auto; max-height: 90dvh; border-left: 0; border-top: 1px solid var(--linha); border-radius: 18px 18px 0 0; box-shadow: 0 -12px 32px #0006; }
 }
+
+/* f11-hoje: Hoje, Agenda, Documentos e Tarefas pelo protótipo. Usa as peças e os tokens da casca (item-linha, selo, cartao-resumo, btn-*, janela-detalhe, --pn-*); aqui só o que é de Hoje. */
+.hoje-f11 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 0 0 18px; }
+.hoje-f11 .head .titulo-pagina { margin: 0; }
+.hoje-f11 .block { background: var(--pn-card); border: 1px solid var(--pn-line); border-radius: 12px; margin: 0 0 16px; }
+.hoje-f11 .bhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px 4px; min-height: 48px; }
+.hoje-f11 .bhead h3 { font-size: var(--t-secao); font-weight: 600; margin: 0; }
+.hoje-f11 .bhead .count { color: var(--pn-faint); font-weight: 400; margin-left: 6px; }
+.hoje-f11 .block > .item-linha:first-child, .hoje-f11 .block > .daylab:first-child { border-top: 0; }
+.hoje-f11 .block > details > summary { color: var(--pn-mint); font-size: var(--t-apoio); font-weight: 600; padding: 14px 16px; min-height: 44px; box-sizing: border-box; cursor: pointer; border-top: 1px solid var(--pn-line); }
+.hoje-f11 .selo-link, .selo-link { text-decoration: none; }
+.hoje-f11 .cartao-resumo-link { display: block; min-width: 0; color: inherit; text-decoration: none; }
+.hoje-f11 .cartao-resumo-link .cartao-resumo { height: 100%; box-sizing: border-box; }
+.hoje-f11 .cartao-hero .cartao-resumo { background: var(--pn-mint-soft); border-color: transparent; }
+.hoje-f11 .cartao-resumo-link.sem-dado .cartao-resumo-valor { font-size: var(--t-item); font-weight: 500; color: var(--suave); }
+.hoje-f11 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.hoje-f11 .cols.c37 { grid-template-columns: 3fr 2fr; }
+.hoje-f11 .cols > * { min-width: 0; }
+.hoje-f11 .empty { padding: 18px 16px; margin: 0; color: var(--pn-muted); }
+.hoje-f11 .foot { font-size: var(--t-apoio); color: var(--pn-faint); padding: 4px 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.hoje-f11 .daylab { font-size: var(--t-min); color: var(--pn-faint); text-transform: uppercase; letter-spacing: .06em; padding: 12px 16px 4px; border-top: 1px solid var(--pn-line); }
+.hoje-f11 .info { font-size: var(--t-apoio); background: var(--pn-card2); border-radius: 8px; padding: 9px 11px; color: var(--pn-muted); margin: 0 0 14px; }
+.hoje-f11 .g { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 4px; background: var(--pn-card2); border: 1px solid var(--pn-line); font-size: 10px; font-weight: 700; margin-right: 4px; vertical-align: -2px; }
+.hoje-f11 .seg { display: inline-flex; border: 1px solid var(--pn-line); border-radius: 8px; overflow: hidden; margin: 0 0 14px; }
+.hoje-f11 .seg button { min-height: 44px; border: 0; border-left: 1px solid var(--pn-line); border-radius: 0; background: transparent; color: var(--pn-muted); font-size: var(--t-apoio); font-weight: 400; padding: 0 14px; }
+.hoje-f11 .seg button:first-child { border-left: 0; }
+.hoje-f11 .seg button.on { background: var(--pn-mint-soft); color: var(--pn-text); font-weight: 600; }
+.hoje-f11 .busca-doc { flex: 0 1 300px; }
+.hoje-f11 .busca-doc input { margin: 0; }
+.hoje-f11 .track { display: block; position: relative; height: 8px; background: var(--pn-line); border-radius: 4px; margin: 6px 0 2px; }
+.hoje-f11 .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--pn-mint); border-radius: 4px; display: block; }
+.hoje-f11 .kv { display: flex; justify-content: space-between; gap: 12px; font-size: var(--t-item); padding: 6px 0; border-top: 1px solid var(--pn-line); }
+.hoje-f11 .kv span:first-child { color: var(--pn-muted); }
+.hoje-f11 .cat { padding: 4px 0; }
+.hoje-f11 .cat .t { display: flex; justify-content: space-between; gap: 8px; font-size: var(--t-item); }
+.hoje-f11 .cat .v small { color: var(--pn-faint); font-size: var(--t-min); margin-left: 6px; }
+.hoje-f11 .cap { font-size: var(--t-min); color: var(--pn-faint); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 4px; }
+.hoje-f11 .msg { background: var(--pn-card2); border-radius: 10px; padding: 12px 14px; font-size: var(--t-item); line-height: 1.5; }
+.hoje-f11 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.hoje-f11 .acoes-janela { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0; padding: 0 16px 12px; }
+.hoje-f11.corpo-hoje .acoes-janela { padding: 0; }
+.hoje-f11 .atendimento { padding: 10px 0; border-top: 1px solid var(--pn-line); }
+.hoje-f11 .atendimento.destaque { border-top-color: var(--pn-mint); }
+.hoje-f11 details.mais, .janela-acoes details.mais { position: relative; flex: 0 0 auto; }
+.hoje-f11 details.mais > summary, .janela-acoes details.mais > summary { list-style: none; cursor: pointer; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 8px; color: var(--pn-faint); font-size: 18px; }
+.hoje-f11 details.mais > summary::-webkit-details-marker, .janela-acoes details.mais > summary::-webkit-details-marker { display: none; }
+.hoje-f11 details.mais .menu, .janela-acoes details.mais .menu { position: absolute; right: 0; top: 44px; z-index: 5; min-width: 200px; border: 1px solid var(--pn-line); border-radius: 10px; background: var(--pn-card2); box-shadow: 0 8px 24px rgba(0, 0, 0, .3); overflow: hidden; }
+.hoje-f11 .menu .item-menu, .janela-acoes .menu .item-menu { display: flex; width: 100%; justify-content: flex-start; align-items: center; min-height: 44px; border: 0; border-top: 1px solid var(--pn-line); border-radius: 0; background: transparent; color: var(--pn-text); font: inherit; font-size: var(--t-item); font-weight: 400; padding: 10px 12px; text-decoration: none; box-sizing: border-box; }
+.hoje-f11 .menu .item-menu:first-child, .janela-acoes .menu .item-menu:first-child { border-top: 0; }
+.hoje-f11 .menu .item-menu.red, .janela-acoes .menu .item-menu.red { color: var(--pn-bad); }
+@media (max-width: 760px) {
+  .hoje-f11 .cols, .hoje-f11 .cols.c37 { grid-template-columns: 1fr; }
+  .hoje-f11 .head { flex-wrap: wrap; }
+  .hoje-f11 .busca-doc { flex: 1 1 100%; }
+}
+@media (max-width: 590px) { .hoje-f11 .cartao-hero { grid-column: 1 / -1; } }

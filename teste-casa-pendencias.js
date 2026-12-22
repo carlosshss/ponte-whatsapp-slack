@@ -153,7 +153,8 @@ test('Casa: painel não diz "em dia" para equipamento e explica a Economia zerad
 });
 test('Casa: números do painel contam o que está listado embaixo', () => {
   const app = require('./painel-web-fonte').lerAppWeb();
-  assert.match(app, /el\('h3', \{\}, titulo, el\('span', \{ class: 'suave' \}, itens\.length\)\)/);
+  // f11-4 (Decisão-do-dono: "Siga o protótipo sempre", 21/12/2026): um bloco só, com a contagem das linhas listadas
+  assert.match(app, /'Precisa de você', linhas\.length \? el\('span', \{ class: 'count' \}, linhas\.length\) : null/);
 });
 test('Casa: duas notas da mesma loja no mesmo dia são duas compras; nota estornada não conta', () => {
   const quando = Date.parse('2026-12-16T12:00:00-03:00'), loja = 'Mercado X';

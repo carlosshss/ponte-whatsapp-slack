@@ -362,27 +362,73 @@ function resumoArea(destino, titulo, valor, detalhe, acento = '') {
     el('strong', { class: 'indicador-valor ' + acento + (['Não disponível', 'Sem dado'].includes(valor) ? ' indicador-texto' : '') }, valor), el('span', { class: 'suave' }, detalhe),
     el('span', { class: 'indicador-seta', 'aria-hidden': 'true' }, '›')], 'resumo-area');
 }
+
+// ---------- f11-4: Hoje, Agenda e Documentos pelo protótipo (peças da casca: linhaItem, selo, cartaoResumo, abrirJanelaDetalhe) ----------
+/** Menu "⋯" de uma linha: o que apaga ou cancela fica aqui, em vermelho (classe "red"), e pede confirmação. Sem itens, não desenha nada. (O menu ⋯ da barra de cima é o `menuMais` da casca.) */
+function menuMaisLinha(rotulo, ...itens) {
+  const nos = itens.flat(Infinity).filter(Boolean);
+  if (!nos.length) return null;
+  return el('details', { class: 'mais' }, el('summary', { 'aria-label': rotulo, title: rotulo }, '⋯'), el('div', { class: 'menu' }, nos));
+}
+/** Corpo de uma janela de detalhe de Hoje: leva a classe que carrega os estilos da seção f11-hoje do app.css. */
+const corpoHoje = (...nos) => el('div', { class: 'hoje-f11 corpo-hoje' }, nos);
+let janelaRota = null;
+/**
+ * Janela de detalhe aberta pelo ENDEREÇO (#hoje/agenda/<id>, #hoje/documentos/<id>...). Redesenhar a tela não a reabre (mesma `chave`);
+ * fechar volta para `voltar` e mudar o endereço (botão voltar do navegador) fecha a janela sem navegar.
+ */
+function janelaDaRota(chave, voltar, opcoes) {
+  if (janelaRota && janelaRota.chave === chave && janelaDetalhe && janelaDetalhe === janelaRota.janela) return janelaRota.janela;
+  const hash = location.hash;
+  const aoMudar = () => { if (location.hash !== hash) janela.fechar(); };
+  const janela = abrirJanelaDetalhe({ ...opcoes, aoFechar: () => {
+    removeEventListener('hashchange', aoMudar);
+    if (janelaRota?.janela === janela) janelaRota = null;
+    if (location.hash === hash) location.hash = '#' + voltar;
+    if (opcoes.aoFechar) opcoes.aoFechar();
+  } });
+  addEventListener('hashchange', aoMudar);
+  janelaRota = { chave, janela };
+  return janela;
+}
+const fecharJanelaAberta = () => { if (janelaDetalhe) janelaDetalhe.fechar(); };
+
+const diaMesDeIso = (iso) => /^\d{4}-\d{2}-\d{2}/.test(String(iso || '')) ? String(iso).slice(8, 10) + '/' + String(iso).slice(5, 7) : '';
+/** Os três números de Hoje. Vêm só de `dados.totais` (f11-0: um cálculo no servidor, igual em Dinheiro e Casa); sem ele ficam "Não disponível". */
+function totaisDeHoje(d) {
+  const t = d.totais || {}, num = (v) => numeroDisponivel(v) ? v : null;
+  return { pode: num(t.podeGastar?.valor), saldo: num(t.podeGastar?.saldo), falta: num(t.faltaPagar?.total), qtd: numeroDisponivel(t.faltaPagar?.quantidade) ? t.faltaPagar.quantidade : null,
+    periodo: t.faltaPagar?.rotulo || 'próximos 30 dias', mesNome: t.mes?.rotulo ? String(t.mes.rotulo).split(' de ')[0] : '', saiu: num(t.mes?.saiu), sobra: num(t.mes?.sobra) };
+}
+/** Os 3 cartões de números: Pode gastar agora (destaque), Falta pagar e Saiu no mês. Valor ausente mostra "Não disponível", nunca zero. */
 function indicadoresHoje(d) {
-  const c = d.dia?.contas, estoque = d.dia?.estoque;
-  const emAberto = c?.aPagar;
-  const aberto = c?.totais?.contasProximos30?.valor ?? null, saldo = d.dia?.livre?.conta; // total pronto do backend (próximos 30 dias)
-  const livre = numeroDisponivel(saldo) ? saldo : null; // saldo negativo aparece com sinal; não vira zero
-  const repor = d.dia?.contagens?.emFalta ? d.dia.contagens.emFalta.total : null; // UX56: número pronto do backend
-  const ag = Array.isArray(d.compromissos) ? d.compromissos.length : null;
-  return el('div', { class: 'resumo-areas', 'aria-label': 'Visão das áreas' },
-    resumoArea('dinheiro/banco', 'Disponível agora', numeroDisponivel(livre) ? reais(livre) : 'Não disponível',
-      'Saldo em conta corrente · sem reservas, cartão ou previsões'),
-    resumoArea('dinheiro/contas', 'Contas em aberto · ' + (c?.totais?.contasProximos30?.rotulo || 'próximos 30 dias'), aberto === null ? 'Sem dado' : reais(aberto), Array.isArray(c?.aPagar) ? quantidade(emAberto.length, 'conta', 'contas') + (c.atrasadas?.length ? ' · ' + c.atrasadas.length + ' antigas sem marcação' : '') : 'Sem leitura das contas'),
-    resumoArea('casa/lista', 'Lista de reposição', repor === null ? 'Não disponível' : quantidade(repor, 'item', 'itens'), 'Produtos acabando ou em falta'),
-    resumoArea('hoje/agenda', 'Agenda', ag === null ? 'Não disponível' : quantidade(ag, 'registro', 'registros'), 'Próximos 8 dias'));
+  const n = totaisDeHoje(d);
+  const cartao = (destino, rotulo, v, apoio, hero = false) => atalho(destino, cartaoResumo({ rotulo, valor: v === null ? 'Não disponível' : reais(v), apoio, destaque: v !== null }),
+    'cartao-resumo-link' + (hero ? ' cartao-hero' : '') + (v === null ? ' sem-dado' : ''));
+  return el('div', { class: 'cartoes-resumo', 'aria-label': 'Números de hoje' },
+    cartao('dinheiro/mes', 'Pode gastar agora', n.pode, n.pode !== null ? 'saldo em conta menos o que falta pagar' : 'precisa do saldo e das contas', true),
+    cartao('dinheiro/contas', 'Falta pagar · ' + n.periodo, n.falta, n.qtd === null ? 'sem leitura das contas' : quantidade(n.qtd, 'conta', 'contas')),
+    cartao('dinheiro/mes', n.mesNome ? 'Saiu em ' + n.mesNome : 'Saiu no mês', n.saiu, n.sobra === null ? '' : (n.sobra >= 0 ? 'sobra prevista: ' : 'falta prevista: ') + reais(Math.abs(n.sobra))));
+}
+
+const ORDEM_PRECISA = ['Prioridade', 'Dinheiro', 'Casa', 'Pedidos', 'Outros avisos'];
+const MAX_PRECISA = 5;
+const mostraMl = (v) => v.toLocaleString('pt-BR');
+/** Janela "Água e refeições": o que foi registrado hoje pelo WhatsApp. */
+function opcoesJanelaAgua(b) {
+  const tem = numeroDisponivel(b?.aguaMl), meta = numeroDisponivel(b?.metaAguaMl) && b.metaAguaMl > 0 ? b.metaAguaMl : 0;
+  return { titulo: 'Água e refeições', apoio: 'o que você registrou pelo WhatsApp', corpo: corpoHoje(!b ? el('p', { class: 'empty' }, 'O registro de água e refeições não respondeu agora.') : [
+    el('div', { class: 'cat' }, el('div', { class: 't' }, el('span', {}, 'Água hoje'), el('span', { class: 'v num' }, tem ? mostraMl(b.aguaMl) : 'Não disponível', meta ? el('small', {}, 'de ' + mostraMl(meta) + ' ml') : null)),
+      tem && meta ? el('div', { class: 'track' }, el('div', { class: 'fill', style: 'width:' + Math.min(100, Math.round(b.aguaMl / meta * 100)) + '%' })) : null),
+    el('div', {}, el('div', { class: 'kv' }, el('span', {}, 'Refeições hoje'), el('span', {}, numeroDisponivel(b.refeicoes) ? (b.refeicoes ? quantidade(b.refeicoes, 'registrada', 'registradas') : 'nenhuma registrada') : 'Não disponível')),
+      el('div', { class: 'kv' }, el('span', {}, 'Calorias (estimativa)'), el('span', { class: 'num' }, numeroDisponivel(b.kcal) ? mostraMl(b.kcal) + ' kcal' + (b.metaKcal > 0 ? ' · meta ' + mostraMl(b.metaKcal) : '') : 'Não disponível'))),
+    el('p', { class: 'info' }, 'Para registrar, mande no WhatsApp: "bebi 300 ml" ou "almocei arroz, feijão e salada". Mostra só o que você registrou com o assistente; não é uma medição completa.')]) };
 }
 function abaHoje(d, parte, id) {
   if (parte === 'agenda') return abaAgenda(id);
-  if (parte === 'conversas') return abaConversas(d, id);
   if (parte === 'tarefas') return abaTarefas(d, id);
   if (parte === 'documentos') return abaDocumentos(d, id);
-  if (parte === 'bem-estar') return [cabecalho('Hoje', 'Água e refeições'), painelBemEstar(d)];
-  const n = d.hoje.length;
+  // Pendências, Atendimentos e Bem-estar não são mais telas: os endereços antigos abrem Hoje (e a janela, quando é o caso).
   const agora = new Date();
   const data = maiuscula(agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
   const destino = (a) => {
@@ -392,62 +438,64 @@ function abaHoje(d, parte, id) {
     if (a.aba === 'melhorias') return 'arvore';
     return a.aba;
   };
-  const acaoDe = (a, i) => {
-    const classe = i ? 'bt' : 'bt on';
-    if (a.link) return linkExterno(a.link, a.rotulo, classe) || atalho('casa/precos', 'Ver preços');
+  const acaoDe = (a, classe) => {
+    if (a.link) return linkExterno(a.link, a.rotulo, classe) || atalho('casa/precos', 'Ver preços', classe);
     if (a.aba) return atalho(a.destino || destino(a), a.rotulo, classe);
-    return botao(a.rotulo, a.corpo, { classe: i ? '' : 'on', depois: a.depois === 'casa' ? 'casa/precos' : a.depois });
+    return botao(a.rotulo, a.corpo, { classe, depois: a.depois === 'casa' ? 'casa/precos' : a.depois });
   };
-  const grupos = new Map(['Prioridade', 'Dinheiro', 'Casa', 'Pedidos', 'Outros avisos'].map((titulo) => [titulo, []]));
-  for (const p of d.hoje) grupos.get(grupoPendencia(p)).push(p);
-  const pendencias = secao('pendencias', 'Precisa de você', n ? [...grupos].filter(([, itens]) => itens.length).map(([titulo, itens]) =>
-    el('div', { class: 'grupo-hoje' }, // A4: o número do grupo é o de avisos listados embaixo; a quantidade de cada um fica no próprio título
-    el('h3', {}, titulo, el('span', { class: 'suave' }, itens.length)),
-      lista(itens.map((p) => el('article', { class: 'item pend' }, el('span', { class: 'ic', 'aria-hidden': 'true' }, p.icone),
-        el('div', { class: 'corpo' }, el('h4', { class: 'nome' }, acentuar(p.titulo)), p.texto ? el('p', { class: 'suave' }, acentuar(p.texto)) : null,
-          p.acoes.length ? el('div', { class: 'botoes' }, p.acoes.map(acaoDe)) : null)))))) : el('p', { class: 'estado-vazio' }, 'Nenhuma pendência agora.'));
-  const atalhos = [
-    ['dinheiro/contas', 'R$', 'Contas do mês'],
-    ['casa/estoque', '⌂', 'Estoque da casa'], ['hoje/bem-estar', '♡', 'Água e refeições'],
-    ['casa/precos', '↘', 'Ver preços'],
-    ['hoje/tarefas', '≡', 'Acompanhar tarefas'],
-    ['hoje/conversas', '☎', 'Atendimentos'],
-    ['hoje/documentos', '▤', 'Documentos'],
-  ];
-  const inicioDia = new Date(agora), limite = new Date(agora);
-  inicioDia.setHours(0, 0, 0, 0);
+  const linha = ({ titulo, texto, principal, mais, aviso }) => linhaItem({ nome: acentuar(titulo), apoio: texto ? acentuar(texto) : '',
+    selo: aviso ? selo('Atenção', 'aviso') : null, acao: [principal || null, mais || null] });
+  // ---- Precisa de você: só o que pede ação, uma linha e um botão (o resto das ações vai para o "⋯") ----
+  const avisos = [...(d.hoje || [])].sort((a, b) => ORDEM_PRECISA.indexOf(grupoPendencia(a)) - ORDEM_PRECISA.indexOf(grupoPendencia(b)));
+  const linhas = avisos.map((p) => linha({ titulo: p.titulo, texto: p.texto, aviso: !p.acoes.length,
+    principal: p.acoes[0] ? acaoDe(p.acoes[0], 'btn-secundario') : null, mais: menuMaisLinha('Mais ações de ' + acentuar(p.titulo), p.acoes.slice(1).map((a) => acaoDe(a, 'item-menu'))) }));
+  const abrirAtendimentos = (alvo = '') => ({ titulo: 'Atendimentos', apoio: 'conversas autorizadas que a ponte está conduzindo', corpo: corpoHoje(conteudoAtendimentos(d, alvo)) });
+  const emConversa = (d.conversas || []).filter((c) => c.situacao !== 'decisao');
+  // Atendimento só aparece aqui quando existe (os que esperam decisão já vêm como aviso, com o botão "Decidir")
+  if (emConversa.length) linhas.push(linha({ titulo: quantidade(emConversa.length, 'atendimento em andamento', 'atendimentos em andamento'),
+    texto: 'Conversas autorizadas que a ponte está conduzindo', principal: el('button', { type: 'button', class: 'btn-secundario', 'data-foco': 'hoje-atendimentos', onclick: () => abrirJanelaDetalhe(abrirAtendimentos()) }, 'Ver') }));
+  const aguardando = (d.autorizacoes || []).filter((a) => a.situacao === 'pendente').length;
+  if (aguardando) linhas.push(linha({ titulo: quantidade(aguardando, 'pedido esperando seu ok', 'pedidos esperando seu ok'),
+    texto: 'Confira antes de expirar', principal: atalho('robo/autorizacoes', 'Ver', 'btn-secundario') }));
+  const visiveis = linhas.slice(0, MAX_PRECISA), resto = linhas.slice(MAX_PRECISA);
+  const precisa = el('div', { class: 'block', id: 'pendencias' },
+    el('div', { class: 'bhead' }, el('h3', { id: 'pendencias-titulo', tabindex: '-1' }, 'Precisa de você', linhas.length ? el('span', { class: 'count' }, linhas.length) : null)),
+    linhas.length ? [visiveis, resto.length ? dobra('hoje-precisa-resto', 'Ver todas (' + linhas.length + ') ›', resto) : null]
+      : el('p', { class: 'empty' }, d.dia ? 'Nada precisa de você agora.' : 'Dados indisponíveis no momento.'));
+  // ---- Agenda curta: só compromissos dos próximos 7 dias (as contas ficam em "Falta pagar") ----
+  const limite = new Date(agora);
   limite.setHours(0, 0, 0, 0);
-  limite.setDate(limite.getDate() + 8);
-  const prox = [...(d.compromissos || []).map((c) => ({ q: new Date(c.quando), t: c.texto, l: c.local, id: c.id, h: true, temHora: c.temHora !== false })),
-    ...((d.dia && d.dia.contas && d.dia.contas.aPagar) || []).map((c) => ({ q: new Date(c.data + 'T12:00:00'), t: c.nome, valor: c.valor }))]
-    .filter((x) => x.q >= (x.h ? agora.getTime() - 3600000 : inicioDia.getTime()) && x.q < limite).sort((a, b) => a.q - b.q);
-  const dias = new Map();
-  for (const x of prox) {
-    const dia = x.q.toDateString();
-    if (!dias.has(dia)) dias.set(dia, []);
-    dias.get(dia).push(x);
-  }
-  const agenda = prox.length ? el('div', { class: 'lista hoje-agenda' }, [...dias.values()].map((itens) => {
-    const q = itens[0].q;
-    const dia = q.toDateString() === agora.toDateString() ? 'Hoje' : maiuscula(q.toLocaleDateString('pt-BR', { weekday: 'long' }));
-    return el('div', { class: 'item' }, el('h3', {}, dia, el('time', { class: 'suave', datetime: q.toISOString() },
-      q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }))),
-    el('ul', {}, itens.map((x) => el('li', {}, x.h ? atalho('hoje/agenda' + (x.id ? '/' + x.id : ''), [el('span', { class: 'nome' }, x.t), el('span', { class: 'suave' },
-      [x.temHora ? x.q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'Sem horário', x.l].filter(Boolean).join(' · '))], 'agenda-conta')
-      : atalho('dinheiro/contas', [el('span', { class: 'nome' }, x.t), el('span', { class: 'suave' }, 'Vencimento · ' + reais(x.valor))], 'agenda-conta')))));
-  })) : el('p', { class: 'estado-vazio' }, 'Nenhum compromisso ou conta a vencer no período.');
-  const resumo = el('div', { class: 'resumo-hoje' }, el('div', {}, el('p', { class: 'chamada' }, n ? quantidade(n, 'pendência', 'pendências') : d.dia ? 'Nenhuma pendência registrada' : 'Dados indisponíveis'),
-    el('div', { class: 'resumo-hoje-acoes' }, n ? atalho('hoje/pendencias', 'Para resolver ↓', 'atalho-resumo-hoje') : null,
-      atalho('hoje/agenda', 'Ver agenda ↓', 'atalho-resumo-hoje'))), el('span', { class: 'resumo-icone' + (d.dia ? '' : ' indisponivel'), 'aria-hidden': 'true' }, n ? '☼' : d.dia ? '✓' : '!'));
-  const fontes = Array.isArray(d.vigiaFontes) ? d.vigiaFontes : [];
-  const pendentes = fontes.filter(f => f?.estado !== 'atualizada').length;
-  const statusFontes = !fontes.length ? 'Fontes sem informação' : pendentes
-    ? pendentes + ' de ' + quantidade(fontes.length, 'fonte', 'fontes') + ' com pendência'
-    : quantidade(fontes.length, 'fonte em dia', 'fontes em dia');
-  const vigia = atalho('robo/fontes', statusFontes + ' · ' + resumoChecagem(d.coerencia), 'hoje-fontes');
-  return [cabecalho('Hoje', data), resumo, vigia, indicadoresHoje(d),
-    secao('atalhos', 'Acesso rápido', el('div', { class: 'lista atalhos hoje-atalhos' }, atalhos.map(([href, marca, titulo]) =>
-      atalho(href, [icone(marca), el('span', {}, titulo), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')))),
-    el('div', { class: 'grade-hoje' }, pendencias, secao('agenda', 'Agenda dos próximos dias', agenda, atalho('hoje/agenda', 'Abrir agenda')))];
+  limite.setDate(limite.getDate() + 7);
+  const prox = (d.compromissos || []).map((c) => ({ q: new Date(c.quando), t: c.texto, id: c.id, temHora: c.temHora !== false }))
+    .filter((x) => Number.isFinite(x.q.getTime()) && x.q.getTime() >= agora.getTime() - 3600000 && x.q < limite).sort((a, b) => a.q - b.q);
+  const quandoCurto = (x) => (x.q.toDateString() === agora.toDateString() ? 'Hoje' : maiuscula(x.q.toLocaleDateString('pt-BR', { weekday: 'long' }))) + ', ' + x.q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) +
+    ' · ' + (x.temHora ? x.q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'sem horário');
+  const agenda = el('div', { class: 'block', id: 'agenda' },
+    el('div', { class: 'bhead' }, el('h3', {}, 'Agenda · próximos 7 dias'), atalho('hoje/agenda', 'Abrir agenda ›', 'btn-link')),
+    prox.length ? prox.slice(0, 3).map((x) => linhaItem({ nome: x.t, apoio: quandoCurto(x), href: 'hoje/agenda' + (x.id ? '/' + x.id : '') }))
+      : el('p', { class: 'empty' }, 'Nada marcado nos próximos 7 dias.'));
+  // ---- Água e refeições: duas linhas que abrem a janela ----
+  const b = d.bemEstar, tem = numeroDisponivel(b?.aguaMl), meta = numeroDisponivel(b?.metaAguaMl) && b.metaAguaMl > 0 ? b.metaAguaMl : 0;
+  const abrirAgua = () => abrirJanelaDetalhe(opcoesJanelaAgua(b));
+  const barra = tem && meta ? el('span', { class: 'track', 'aria-hidden': 'true' }, el('span', { class: 'fill', style: 'width:' + Math.min(100, Math.round(b.aguaMl / meta * 100)) + '%' })) : '';
+  const agua = el('div', { class: 'block', id: 'agua' },
+    el('div', { class: 'bhead' }, el('h3', {}, 'Água e refeições'), el('button', { type: 'button', class: 'btn-link', 'data-foco': 'hoje-agua', onclick: abrirAgua }, 'Histórico ›')),
+    linhaItem({ nome: 'Água', apoio: barra, valor: tem ? mostraMl(b.aguaMl) + (meta ? ' de ' + mostraMl(meta) + ' ml' : ' ml') : 'Não disponível', aoAbrir: abrirAgua }),
+    linhaItem({ nome: 'Refeições', apoio: 'Registre pelo WhatsApp: "bebi 300 ml", "almocei…"', valor: numeroDisponivel(b?.refeicoes) ? b.refeicoes + ' hoje' : 'Não disponível', aoAbrir: abrirAgua }));
+  const nDocs = d.documentos?.itens?.length;
+  const rodape = el('div', { class: 'foot' }, 'Também em Hoje: ', atalho('hoje/documentos', 'Documentos' + (nDocs ? ' (' + nDocs + ')' : '') + ' ›', 'btn-link'),
+    atalho('hoje/tarefas', 'Tarefas em andamento ›', 'btn-link'), atalho('hoje/agenda', 'Agenda completa ›', 'btn-link'));
+  // Leituras atrasadas: um selo curto ao lado do título (o detalhe fica em Robô › Estado)
+  const fontes = Array.isArray(d.vigiaFontes) ? d.vigiaFontes : [], pendentes = fontes.filter((f) => f?.estado !== 'atualizada').length;
+  const aviso = pendentes ? atalho('robo/estado', selo(quantidade(pendentes, 'dado desatualizado', 'dados desatualizados'), 'aviso'), 'selo-link') : null;
+  // endereços antigos que abrem a janela: #hoje/conversas[/<id>] e #hoje/bem-estar
+  if (parte === 'conversas') janelaDaRota('conversas/' + id, 'hoje', abrirAtendimentos(id));
+  else if (parte === 'bem-estar') janelaDaRota('bem-estar', 'hoje', opcoesJanelaAgua(b));
+  return el('div', { class: 'hoje-f11' }, el('div', { class: 'head' }, cabecalho('Hoje', data), aviso), precisa, indicadoresHoje(d),
+    el('div', { class: 'cols c37' }, agenda, agua), rodape);
 }
-
+// Funções de Hoje para o roteador (f11-1): cada uma desenha uma tela inteira.
+const desenharHoje = (d, parte = '', id = '') => abaHoje(d, parte === 'agenda' || parte === 'tarefas' || parte === 'documentos' ? '' : parte, id);
+const desenharAgenda = (_d, id = '') => abaAgenda(id);
+const desenharTarefas = (d, id = '') => abaTarefas(d, id);
+const desenharDocumentos = (d, id = '') => abaDocumentos(d, id);

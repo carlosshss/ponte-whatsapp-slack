@@ -543,16 +543,16 @@ function visaoCalendario(itens, exibir) {
   const rotulo = modo === 'mes' ? inicio.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }) :
     inicio.toLocaleDateString('pt-BR') + ' a ' + ultimo.toLocaleDateString('pt-BR');
   return [el('nav', { class: 'botoes', 'aria-label': 'Período da agenda' },
-    el('button', { type: 'button', onclick: () => mudar(-1) }, 'Anterior'),
+    el('button', { type: 'button', class: 'btn-secundario', onclick: () => mudar(-1) }, 'Anterior'),
     el('strong', { role: 'status' }, maiuscula(rotulo)),
-    el('button', { type: 'button', onclick: () => mudar(1) }, 'Próximo'),
-    el('button', { type: 'button', onclick: () => { calendarioAgenda.data = null; desenhar(); } }, 'Hoje')),
+    el('button', { type: 'button', class: 'btn-secundario', onclick: () => mudar(1) }, 'Próximo'),
+    el('button', { type: 'button', class: 'btn-secundario', onclick: () => { calendarioAgenda.data = null; desenhar(); } }, 'Hoje')),
   porDia.size ? [...porDia].map(([dia, registros]) => el('section', {},
     el('h3', {}, maiuscula(new Date(dia + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }))),
-    lista(registros.map(exibir)))) : vazio('Nenhum compromisso no período.')];
+    el('div', { class: 'block' }, registros.map(exibir)))) : vazio('Nenhum compromisso no período.')];
 }
 
-function camposLembrete(item) {
+function camposLembrete(item, aoSalvar = null) {
   const chave = 'agenda-' + (item?.id || 'novo');
   const hoje = new Date();
   const diaInicial = `${hoje.getFullYear()}-${doisDigitos(hoje.getMonth() + 1)}-${doisDigitos(hoje.getDate())}`;
@@ -570,14 +570,16 @@ function camposLembrete(item) {
     return item ? { acao: 'agendaMudar', id: item.id, revisao: item.revisao, dia: dia.value, hora: hora.value, repete: repete.value } :
       { acao: 'agendaCriar', texto: texto.value, dia: dia.value, hora: hora.value, repete: repete.value };
   };
-  return [
-    texto ? el('label', {}, 'Lembrar de', texto) : null,
-    el('div', { class: 'campos' }, el('label', {}, 'Dia', dia), el('label', {}, 'Horário (opcional)', hora), el('label', {}, 'Repetição', repete)),
-    botao(item ? 'Salvar lembrete' : 'Criar lembrete', enviar, {
-      classe: 'on', chave: chave + '-salvar', rota: '/api/agenda',
-      aoDar: () => limparCampos(...[texto, dia, hora, repete].filter(Boolean)),
+  return {
+    campos: [
+      texto ? el('label', {}, 'Lembrar de', texto) : null,
+      el('div', { class: 'grid2' }, el('label', {}, 'Dia', dia), el('label', {}, 'Horário (opcional)', hora)),
+      el('label', {}, 'Repetição', repete)],
+    salvar: botao(item ? 'Salvar' : 'Criar lembrete', enviar, {
+      classe: 'btn-principal', chave: chave + '-salvar', rota: '/api/agenda',
+      aoDar: () => { limparCampos(...[texto, dia, hora, repete].filter(Boolean)); if (aoSalvar) aoSalvar(); },
     }),
-  ];
+  };
 }
 
 function configurarSilencio(horario, erro) {
@@ -602,50 +604,84 @@ function configurarSilencio(horario, erro) {
         aoDar: () => limparCampos(inicio, fim) }) : null));
 }
 
+const ROTULOS_AGENDA = { lembrete: 'Lembrete', agendada: 'Mensagem agendada', aniversario: 'Aniversário', prazo: 'Prazo', manutencao: 'Manutenção' };
+const ESTADOS_ENVIO_AGENDA = { 'envio iniciado': 'Resultado do envio desconhecido', 'destinatário alterado': 'Destinatário alterado',
+  'destinatário não confirmado': 'Destinatário precisa de confirmação', enviando: 'Envio em andamento' };
+/** A tela volta a desenhar mesmo quando os dados não mudaram (a vista da agenda é estado só do painel). */
+const redesenharAgenda = () => { telaAtual = ''; desenhar(); };
+const diaCurtoAgenda = (dia) => { const d = new Date(dia + 'T12:00:00'); return Number.isFinite(d.getTime()) ? maiuscula(d.toLocaleDateString('pt-BR', { weekday: 'long' })) + ', ' + d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : 'Sem data'; };
+
+/** "Feito" (pequeno, à direita) e as ações que cancelam (vão para o "⋯", em vermelho, com confirmação). `naJanela`: fecha a janela depois de dar certo. */
+function acoesAgenda(i, erro, naJanela = false) {
+  const acao = { id: i.id, revisao: i.revisao }, aoDar = naJanela ? fecharJanelaAberta : null;
+  if (i.previsao) return { feito: null, cancelar: null };
+  if (i.tipo === 'lembrete') return {
+    feito: botao('Feito', { acao: 'agendaFeito', ...acao }, { rota: '/api/agenda', classe: 'btn-secundario', aoDar, rotuloLongo: 'Marcar “' + i.texto + '” como feito' }),
+    cancelar: botao('Cancelar lembrete', { acao: 'agendaCancelar', ...acao }, { rota: '/api/agenda', classe: 'item-menu red', aoDar, pergunta: 'Cancelar o lembrete “' + i.texto + '”?' }) };
+  if (i.tipo === 'agendada' && i.situacao !== 'enviando') return { feito: null,
+    cancelar: botao(i.situacao ? 'Encerrar acompanhamento' : 'Cancelar agendamento', { acao: 'agendaRetirarEnvio', ...acao }, { rota: '/api/agenda', classe: 'item-menu red', aoDar, extra: { disabled: erro },
+      pergunta: i.situacao ? 'Encerrar o acompanhamento desta mensagem?' : 'Cancelar este agendamento de envio?' }) };
+  return { feito: null, cancelar: null };
+}
+const GOOGLE_AGENDA = () => el('span', { class: 'g', title: 'Também está no Google Agenda', 'aria-label': 'Também está no Google Agenda' }, 'G');
+
+function linhaAgenda(i, erro, { comData = false } = {}) {
+  const hora = i.tipo === 'lembrete' || i.tipo === 'agendada' ? i.hora || '' : '';
+  const meta = [hora, ROTULOS_AGENDA[i.tipo] || 'Compromisso', comData && i.dia ? i.dia.split('-').reverse().join('/') : '', i.local, i.repete ? REPETICOES[i.repete] || 'Repete' : ''].filter(Boolean).join(' · ');
+  const { feito, cancelar } = acoesAgenda(i, erro);
+  return linhaItem({ nome: i.texto, apoio: [i.google ? GOOGLE_AGENDA() : null, meta], href: 'hoje/agenda/' + i.id,
+    selo: i.situacao ? selo(ESTADOS_ENVIO_AGENDA[i.situacao] || i.situacao, 'aviso') : null, acao: [feito, menuMaisLinha('Mais ações de ' + i.texto, cancelar)] });
+}
+
+/** Janela do compromisso (abre pelo endereço #hoje/agenda/<id>): dia, horário e repetição; "Feito" e o "⋯" com Cancelar. */
+function janelaCompromisso(i, erro) {
+  const { feito, cancelar } = acoesAgenda(i, erro, true);
+  const sub = [ROTULOS_AGENDA[i.tipo] || 'Compromisso', i.google ? 'também no Google Agenda' : ''].filter(Boolean).join(' · ');
+  const quando = [i.dia ? i.dia.split('-').reverse().join('/') : 'Data indisponível', i.hora, i.local, i.repete ? REPETICOES[i.repete] : ''].filter(Boolean).join(' · ');
+  const campos = i.tipo === 'lembrete' && !i.previsao ? camposLembrete(i, fecharJanelaAberta) : null;
+  return janelaDaRota('agenda/' + i.id, 'hoje/agenda', { titulo: i.texto, apoio: sub,
+    corpo: corpoHoje(campos ? campos.campos : el('p', { class: 'info' }, quando + (i.previsao ? ' · lembrete recorrente: edite pelo registro original.' : ''))),
+    acoes: [campos?.salvar, feito, menuMaisLinha('Mais ações', cancelar)].filter(Boolean) });
+}
+
 function abaAgenda(id) {
   const { itens, erro } = agendaPainel;
-  const rotulos = { lembrete: 'Lembrete', agendada: 'Mensagem agendada', aniversario: 'Aniversário', prazo: 'Prazo', manutencao: 'Manutenção' };
-  const cab = [cabecalho('Agenda', 'Compromissos e lembretes registrados na ponte.'),
-    el('div', { class: 'botoes' }, atalho('hoje', 'Voltar para Hoje'), id ? atalho('hoje/agenda', 'Ver todos') : null)];
-  const retry = el('button', { type: 'button', onclick: () => carregarAgenda() }, 'Tentar novamente');
-  if (!itens) return [...cab, erro ? el('div', { class: 'cartao' }, vazio('Não consegui carregar a agenda.'), retry) :
-    el('p', { class: 'suave', role: 'status' }, 'Carregando agenda…')];
-  const exibir = (i) => {
-    const data = i.dia ? i.dia.split('-').reverse().join('/') : 'Data indisponível';
-    const hora = i.tipo === 'lembrete' || i.tipo === 'agendada' ? i.hora || 'Sem horário' : '';
-    const metadados = [data, hora, i.local, i.repete ? REPETICOES[i.repete] || 'Repete ' + i.repete : '', i.google ? 'Possui evento no Google Agenda' : ''].filter(Boolean);
-    const acao = { id: i.id, revisao: i.revisao };
-    const estadosDeEnvio = { 'envio iniciado': 'Resultado do envio desconhecido', 'destinatário alterado': 'Destinatário alterado',
-      'destinatário não confirmado': 'Destinatário precisa de confirmação', enviando: 'Envio em andamento' };
-    return el('article', { class: 'item agenda-registro', id: i.previsao ? null : 'agenda-registro-' + i.id, tabindex: '-1' },
-      el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.texto), etiqueta(rotulos[i.tipo] || 'Compromisso', 'neutro')),
-      el('p', { class: 'suave' }, metadados.join(' · ')),
-      i.situacao ? etiqueta(estadosDeEnvio[i.situacao] || i.situacao, 'aviso') : null,
-      i.previsao ? atalho('hoje/agenda/' + i.id, 'Abrir lembrete recorrente') :
-      i.tipo === 'lembrete' ? el('div', {}, el('div', { class: 'botoes' },
-        botao('Marcar como feito', { acao: 'agendaFeito', ...acao }, { rota: '/api/agenda' }),
-        botao('Cancelar lembrete', { acao: 'agendaCancelar', ...acao }, { rota: '/api/agenda', pergunta: 'Cancelar o lembrete “' + i.texto + '”?' })),
-      dobra('agenda-editar-' + i.id, 'Editar lembrete', camposLembrete(i))) :
-      i.tipo === 'agendada' && i.situacao !== 'enviando' ? botao(i.situacao ? 'Encerrar acompanhamento' : 'Cancelar agendamento',
-        { acao: 'agendaRetirarEnvio', ...acao }, { rota: '/api/agenda', extra: { disabled: erro },
-          pergunta: i.situacao ? 'Encerrar o acompanhamento desta mensagem?' : 'Cancelar este agendamento de envio?' }) : null);
+  const cabecaAgenda = (sub, acao) => el('div', { class: 'head' }, cabecalho('Agenda', sub), acao);
+  const retry = el('button', { type: 'button', class: 'btn-secundario', onclick: () => carregarAgenda() }, 'Tentar novamente');
+  if (!itens) return el('div', { class: 'hoje-f11' }, cabecaAgenda(''), erro ? el('div', { class: 'block' }, el('p', { class: 'empty' }, 'Não consegui carregar a agenda.'), el('div', { class: 'acoes-janela' }, retry)) :
+    el('p', { class: 'suave', role: 'status' }, 'Carregando agenda…'));
+  const ordenados = [...itens].sort((a, b) => String(a.dia).localeCompare(String(b.dia)) || String(a.hora || '').localeCompare(String(b.hora || '')));
+  const selecionado = id ? ordenados.find((i) => String(i.id) === id && !i.previsao) || ordenados.find((i) => String(i.id) === id) : null;
+  const aviso = erro ? el('div', { class: 'block' }, el('p', { class: 'empty' }, 'Não consegui atualizar a agenda. Os registros abaixo são da última leitura.'), el('div', { class: 'acoes-janela' }, retry)) : null;
+  const ausente = id && !selecionado ? el('p', { class: 'info' }, 'Este compromisso saiu da agenda ou já foi concluído.') : null;
+  const abrirNovo = () => {
+    const novo = camposLembrete(null, fecharJanelaAberta);
+    abrirJanelaDetalhe({ titulo: 'Novo lembrete', apoio: 'o ponto de partida é hoje; mude o dia se precisar', corpo: corpoHoje(novo.campos), acoes: [novo.salvar] });
   };
-  const aviso = erro ? el('div', { class: 'cartao' }, vazio('Não consegui atualizar a agenda. Os registros abaixo são da última leitura.'), retry) : null;
-  if (id) {
-    const item = itens.find((i) => String(i.id) === id);
-    return [...cab, aviso, item ? secao('agenda', 'Compromisso', exibir(item)) : vazio('Este compromisso saiu da agenda ou já foi concluído.')];
-  }
-  const linhas = itens.map((i) => ({
-    termo: [i.texto, i.local, i.dia, rotulos[i.tipo], String(i.id)].filter(Boolean).join(' '), tipo: i.tipo,
-    no: exibir(i),
-  }));
-  const modos = el('nav', { class: 'botoes', 'aria-label': 'Vista da agenda' },
+  const modos = el('div', { class: 'seg', role: 'group', 'aria-label': 'Vista da agenda' },
     ...[['lista', 'Lista'], ['semana', 'Semana'], ['mes', 'Mês']].map(([modo, rotulo]) => el('button', {
-      type: 'button', 'aria-pressed': String(calendarioAgenda.modo === modo),
-      onclick: () => { calendarioAgenda.modo = modo; desenhar(); },
+      type: 'button', class: calendarioAgenda.modo === modo ? 'on' : '', 'aria-pressed': String(calendarioAgenda.modo === modo),
+      onclick: () => { calendarioAgenda.modo = modo; redesenharAgenda(); },
     }, rotulo)));
-  return [...cab, aviso, configurarSilencio(agendaPainel.silencio, erro), dobra('agenda-novo', 'Novo lembrete', el('div', { class: 'cartao' }, camposLembrete(null))),
-    secao('agenda', 'Compromissos', modos, calendarioAgenda.modo !== 'lista' ? visaoCalendario(itens, exibir) : filtravel('agenda', 'Buscar por assunto, data ou local', [['', 'Todos os tipos'], ...Object.entries(rotulos)], linhas, 'lista', 'Nenhum compromisso registrado.', 'Nenhum compromisso corresponde aos filtros.', 'Filtrar por tipo'))];
+  let corpo;
+  if (calendarioAgenda.modo !== 'lista') corpo = visaoCalendario(ordenados, (i) => linhaAgenda(i, erro));
+  else if (ordenados.length > 10) { // com poucos compromissos a busca só atrapalha: ela volta quando a lista cresce
+    const linhas = ordenados.map((i) => ({ termo: [i.texto, i.local, i.dia, ROTULOS_AGENDA[i.tipo]].filter(Boolean).join(' '), tipo: i.tipo, no: linhaAgenda(i, erro, { comData: true }) }));
+    corpo = filtravel('agenda', 'Buscar por assunto, data ou local', [['', 'Todos os tipos'], ...Object.entries(ROTULOS_AGENDA)], linhas, 'block', 'Nenhum compromisso marcado.', 'Nenhum compromisso corresponde aos filtros.');
+  } else if (!ordenados.length) corpo = el('p', { class: 'empty' }, 'Nenhum compromisso marcado.');
+  else {
+    const dias = new Map();
+    for (const i of ordenados) { if (!dias.has(i.dia)) dias.set(i.dia, []); dias.get(i.dia).push(i); }
+    corpo = el('div', { class: 'block' }, [...dias].map(([dia, registros]) => [el('div', { class: 'daylab' }, diaCurtoAgenda(dia)), registros.map((i) => linhaAgenda(i, erro))]).flat(Infinity));
+  }
+  const futuros = ordenados.filter((i) => !i.previsao).length;
+  if (selecionado) janelaCompromisso(selecionado, erro);
+  return el('div', { class: 'hoje-f11' },
+    cabecaAgenda(quantidade(futuros, 'compromisso', 'compromissos'), el('button', { type: 'button', class: 'btn-principal', 'data-foco': 'agenda-novo-abrir', onclick: abrirNovo }, '+ Novo lembrete')),
+    aviso, ausente, modos, corpo,
+    el('p', { class: 'foot' }, 'Toque num compromisso para mudar o dia, o horário ou a repetição.'),
+    // o horário de silêncio é do Robô › Ajustes (f11-6 leva para lá); até lá fica aqui, recolhido, para não sumir
+    agendaPainel.silencio ? el('div', { class: 'block' }, configurarSilencio(agendaPainel.silencio, erro)) : null);
 }
 
 const dataLegivel = (v) => { const s = String(v || ''); if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return s; const dt = new Date(s.length === 10 ? s + 'T12:00:00' : s); return Number.isFinite(dt.getTime()) ? dt.toLocaleDateString('pt-BR') : s; };
@@ -658,60 +694,110 @@ function tituloDocumento(t) {
 }
 function abaDocumentos(d, id) {
   const tipos = { relatorio: 'Relatório', nota: 'Nota fiscal', leitura: 'Documento lido' };
-  const categorias = { 'nota-fiscal': 'Nota fiscal', boleto: 'Boleto', fatura: 'Fatura', comprovante: 'Comprovante', contrato: 'Contrato', relatorio: 'Relatório de pesquisa', pagamento: 'Pagamentos', saude: 'Saúde', pessoal: 'Documento pessoal', casa: 'Casa', orcamento: 'Orçamento', conversa: 'Conversa ou print', produto: 'Produto', projeto: 'Projeto', atendimento: 'Atendimento', outros: 'Outros' };
+  const categorias = { 'nota-fiscal': 'Nota fiscal', boleto: 'Boleto', fatura: 'Fatura', comprovante: 'Comprovante', contrato: 'Contrato', relatorio: 'Relatório de pesquisa', pagamento: 'Pagamentos', saude: 'Saúde', pessoal: 'Documento pessoal', casa: 'Casa' };
   const origens = { 'leitura-whatsapp': 'Lido do WhatsApp', gastos: 'Gastos e notas', pesquisa: 'Pesquisa' };
-  const itens = (d.documentos?.itens || []).filter((i) => !id || i.id === id);
-  const linhas = itens.map((i) => ({ termo: [i.titulo, i.tipo, i.categoria, categorias[i.categoria], origens[i.origem], i.formato, i.situacao, i.data].filter(Boolean).join(' '), tipo: i.tipo, categoria: i.categoria, origem: i.origem, data: String(i.data || '').slice(0, 10),
-    no: el('article', { class: 'item documento-item' },
-      el('div', { class: 'linha' }, el('strong', { title: i.titulo }, tituloDocumento(i.titulo)), etiqueta(categorias[i.categoria] || tipos[i.tipo], 'neutro')),
-      el('p', { class: 'suave' }, [origens[i.origem], dataLegivel(i.data), formatoLegivel(i.formato), ROTULO_TAREFA[i.situacao] || i.situacao, numeroDisponivel(i.total) ? reais(i.total) : ''].filter(Boolean).join(' · ')),
-      i.copias > 1 ? el('p', { class: 'suave' }, 'Este arquivo já chegou ' + quantidade(i.copias, 'vez', 'vezes') + '; mostro só o mais recente.') : null,
-      id && i.resumo ? el('p', { class: 'quebra' }, i.resumo) : null,
-      i.nota ? el('p', { class: 'suave' }, i.nota) : null,
-      el('div', { class: 'botoes' },
-        i.original ? el('a', { class: 'bt', href: '/api/documentos/original?id=' + encodeURIComponent(i.id) }, 'Abrir arquivo') : null,
-        (i.arquivos || []).map((f) => el('a', { class: 'bt', href: '/api/documentos/relatorio?n=' + encodeURIComponent(i.n) + '&formato=' + f }, 'Baixar ' + f.toUpperCase())),
-        (i.gastos || []).map((g) => atalho('dinheiro/gastos/' + g.id, 'Abrir gasto · ' + (g.categoria || g.id))),
-        i.pedido ? atalho('casa/carrinho/' + i.pedido.id, 'Abrir pedido ' + i.pedido.numero) : null,
-        id ? null : atalho('hoje/documentos/' + i.id, i.resumo ? 'Ver o que foi lido' : 'Abrir registro'))),
-  }));
-  return [cabecalho('Documentos'), id ? atalho('hoje/documentos', 'Todos os documentos') : atalho('hoje', 'Voltar para Hoje'),
-    secao('documentos', id ? 'Registro' : 'Registros disponíveis', id ? linhas[0]?.no || vazio('Este documento saiu do catálogo.') :
-      filtravel('documentos', 'Buscar documento', [['', 'Todos os tipos'], ...Object.entries(tipos)], linhas, 'lista',
-        'Nenhum documento catalogado.', 'Nenhum documento corresponde aos filtros.', 'Tipo de documento', [
-          { chave: 'categoria', rotulo: 'Categoria', opcoes: [['', 'Todas as categorias'], ...Object.entries(categorias)], combina: (l, v) => l.categoria === v },
-          { chave: 'origem', rotulo: 'Origem', opcoes: [['', 'Todas as origens'], ...Object.entries(origens)], combina: (l, v) => l.origem === v },
-          { chave: 'de', rotulo: 'Desde', tipo: 'data-de', combina: (l, v) => !!l.data && l.data >= v },
-          { chave: 'ate', rotulo: 'Até', tipo: 'data-ate', combina: (l, v) => !!l.data && l.data <= v }]))];
+  const todos = [...(d.documentos?.itens || [])].sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')));
+  // A mesma observação em vários documentos aparece uma vez, no topo; só a que difere fica na janela do documento.
+  const contagemNotas = new Map();
+  for (const i of todos) if (i.nota) contagemNotas.set(i.nota, (contagemNotas.get(i.nota) || 0) + 1);
+  const [notaComum, vezesNota] = [...contagemNotas].sort((a, b) => b[1] - a[1])[0] || ['', 0];
+  const comum = vezesNota > 1 ? notaComum : '';
+  const iconeDoc = (i) => (String(i.formato || '').startsWith('image/') ? '🖼' : '📄');
+  const metaDoc = (i) => [formatoLegivel(i.formato), categorias[i.categoria] || tipos[i.tipo], i.copias > 1 ? 'chegou ' + quantidade(i.copias, 'vez', 'vezes') : ''].filter(Boolean).join(' · ');
+  const termoDe = (i) => [i.titulo, i.tipo, i.categoria, categorias[i.categoria], origens[i.origem], i.formato, i.situacao, i.data].filter(Boolean).join(' ');
+  const linhas = todos.map((i) => ({ i, dia: String(i.data || '').slice(0, 10), termo: termoDe(i),
+    no: linhaItem({ nome: tituloDocumento(i.titulo), apoio: metaDoc(i) + (i.original ? ' · 📎' : ''), href: 'hoje/documentos/' + i.id }) }));
+  for (const l of linhas) l.no.setAttribute('data-documento', l.i.id);
+  // ---- um grupo por dia de chegada; a busca (e, com mais de 30, "Filtrar") só escondem linhas ----
+  const grupos = new Map();
+  for (const l of linhas) { if (!grupos.has(l.dia)) grupos.set(l.dia, []); grupos.get(l.dia).push(l); }
+  const rotuloDia = (dia, n) => (/^\d{4}-\d{2}-\d{2}$/.test(dia) ? diaCurtoAgenda(dia) : 'Sem data') + ' · ' + n;
+  const cabecas = new Map([...grupos].map(([dia, itens]) => [dia, el('div', { class: 'daylab' })]));
+  const busca = campo('documentos-busca', 'input', { type: 'search', placeholder: 'Buscar documento', autocomplete: 'off', 'aria-label': 'Buscar documento' });
+  const filtros = todos.length > 30 ? [
+    ['tipo', 'Tipo', [['', 'Todos os tipos'], ...Object.entries(tipos)], (i) => i.tipo],
+    ['categoria', 'Categoria', [['', 'Todas as categorias'], ...Object.entries(categorias)], (i) => i.categoria],
+    ['origem', 'Origem', [['', 'Todas as origens'], ...Object.entries(origens)], (i) => i.origem]].map(([chave, rotulo, opcoes, valorDe]) => {
+    const s = campo('documentos-' + chave, 'select', { 'aria-label': rotulo });
+    for (const [v, nome] of opcoes) s.append(el('option', { value: v }, nome));
+    s.value = opcoes.some(([v]) => v === rascunhos.get('documentos-' + chave)) ? rascunhos.get('documentos-' + chave) : '';
+    return { s, rotulo, valorDe };
+  }) : [];
+  const desde = todos.length > 30 ? campo('documentos-de', 'input', { type: 'date', 'aria-label': 'Desde' }) : null;
+  const ate = todos.length > 30 ? campo('documentos-ate', 'input', { type: 'date', 'aria-label': 'Até' }) : null;
+  const semResultado = el('p', { class: 'empty', hidden: true }, 'Nenhum documento corresponde à busca.');
+  const resultado = el('span', { class: 'suave', role: 'status' });
+  const filtrar = () => {
+    const termo = normalizarBusca(busca.value).replace(/^#/, '');
+    let achados = 0;
+    for (const [dia, itens] of grupos) {
+      const ok = itens.filter((l) => combinaBusca(l.termo, termo) && filtros.every(({ s, valorDe }) => !s.value || valorDe(l.i) === s.value) &&
+        (!desde?.value || (!!l.dia && l.dia >= desde.value)) && (!ate?.value || (!!l.dia && l.dia <= ate.value)));
+      for (const l of itens) l.no.hidden = !ok.includes(l);
+      cabecas.get(dia).hidden = !ok.length;
+      cabecas.get(dia).textContent = rotuloDia(dia, ok.length);
+      achados += ok.length;
+    }
+    semResultado.hidden = achados > 0 || !todos.length;
+    resultado.textContent = busca.value || filtros.some(({ s }) => s.value) ? quantidade(achados, 'resultado', 'resultados') : '';
+  };
+  busca.addEventListener('input', filtrar);
+  for (const c of [...filtros.map((f) => f.s), desde, ate].filter(Boolean)) c.addEventListener(c.tagName === 'SELECT' ? 'change' : 'input', filtrar);
+  filtrar();
+  const painelFiltros = todos.length > 30 ? dobra('documentos-filtrar', 'Filtrar',
+    el('div', { class: 'grid2' }, filtros.map(({ s, rotulo }) => el('label', {}, rotulo, s)), el('label', {}, 'Desde', desde), el('label', {}, 'Até', ate))) : null;
+  // ---- janela do documento (abre pelo endereço #hoje/documentos/<id>) ----
+  const aberto = id ? linhas.find((l) => l.i.id === id)?.i : null;
+  if (aberto) {
+    const i = aberto, kv = (r, v) => v ? el('div', { class: 'kv' }, el('span', {}, r), el('span', {}, v)) : null;
+    janelaDaRota('documento/' + i.id, 'hoje/documentos', { titulo: tituloDocumento(i.titulo),
+      apoio: [formatoLegivel(i.formato), i.data ? 'chegou em ' + dataLegivel(i.data) : ''].filter(Boolean).join(' · '),
+      corpo: corpoHoje(
+        i.original ? null : el('p', { class: 'info' }, 'O arquivo não foi guardado. Abaixo, o que a ponte leu.'),
+        i.nota && i.nota !== comum ? el('p', { class: 'info' }, i.nota) : null,
+        el('div', {}, kv('Tipo', categorias[i.categoria] || tipos[i.tipo]), kv('Origem', origens[i.origem]), kv('Situação', ROTULO_TAREFA[i.situacao] || i.situacao),
+          kv('Valor', numeroDisponivel(i.total) ? reais(i.total) : ''), kv('Chegou', i.copias > 1 ? quantidade(i.copias, 'vez', 'vezes') + '; mostro só o mais recente' : '')),
+        i.resumo ? el('div', {}, el('p', { class: 'cap' }, 'O que a ponte leu'), el('p', { class: 'quebra msg' }, i.resumo)) : null),
+      acoes: [
+        ...(i.gastos || []).slice(0, 1).map((g) => atalho('dinheiro/gastos/' + g.id, 'Ver o gasto', 'btn-principal')),
+        i.pedido ? atalho('casa/carrinho/' + i.pedido.id, 'Ver o pedido ' + i.pedido.numero, 'btn-principal') : null,
+        i.original ? el('a', { class: 'btn-secundario', href: '/api/documentos/original?id=' + encodeURIComponent(i.id) }, 'Abrir o arquivo') : null,
+        ...(i.arquivos || []).map((f) => el('a', { class: 'btn-secundario', href: '/api/documentos/relatorio?n=' + encodeURIComponent(i.n) + '&formato=' + f }, 'Baixar ' + f.toUpperCase())),
+        menuMaisLinha('Mais ações', (i.gastos || []).slice(1).map((g) => atalho('dinheiro/gastos/' + g.id, 'Ver o gasto · ' + (g.categoria || 'outro'), 'item-menu')))].filter(Boolean) });
+  }
+  const ultimo = todos.find((i) => /^\d{4}-\d{2}-\d{2}/.test(String(i.data || '')));
+  return el('div', { class: 'hoje-f11' },
+    el('div', { class: 'head' }, cabecalho('Documentos', todos.length ? quantidade(todos.length, 'documento', 'documentos') + (ultimo ? ' · o último chegou em ' + diaMesDeIso(ultimo.data) : '') : ''),
+      todos.length ? el('div', { class: 'busca-doc' }, busca) : null),
+    id && !aberto ? el('p', { class: 'info' }, 'Este documento saiu do catálogo.') : null,
+    comum ? el('p', { class: 'info' }, 'ⓘ ' + comum) : null, painelFiltros, resultado,
+    todos.length ? el('div', { class: 'block' }, [...grupos].map(([dia, itens]) => [cabecas.get(dia), itens.map((l) => l.no)]).flat(Infinity), semResultado) :
+      el('p', { class: 'empty' }, 'Nenhum documento catalogado.'));
 }
 function respostaAtendimento(m, registro) {
   const chave = 'resposta-' + m.apelido, texto = campo(chave, 'textarea', { rows: 3, maxlength: 1000, 'aria-label': 'Sua resposta para ' + m.apelido, placeholder: 'Diga o que a ponte deve fazer' });
   return el('div', {}, texto, el('div', { class: 'botoes' }, botao('Responder', () => ({ ...registro, acao: 'responder', texto: texto.value.trim() }), { rota: '/api/conversas', classe: 'on', chave: chave + '-enviar', pergunta: 'Enviar essa orientação sobre ' + m.apelido + '? A ponte pode mandar mensagem.' })));
 }
-function abaConversas(d, id) {
-  const itens = (d.conversas || []).filter((i) => !id || i.id === id);
+/** Conteúdo da janela "Atendimentos" de Hoje: o que cada conversa pede e as ações (aprovar, responder, pausar, encerrar). */
+function conteudoAtendimentos(d, id) {
   const situacoes = { ativa: 'Em andamento', pausada: 'Pausada', decisao: 'Aguardando decisão', limite: 'Aguardando serviço de IA' };
-  const linhas = itens.map((m) => {
+  const itens = [...(d.conversas || [])].sort((a, b) => (b.id === id) - (a.id === id));
+  if (!itens.length) return el('p', { class: 'empty' }, 'Nenhum atendimento em andamento.');
+  return itens.map((m) => {
     const registro = { apelido: m.apelido, revisao: m.revisao };
     const principal = m.situacao === 'pausada' ?
-      botao('Retomar atendimento', { ...registro, acao: 'continuar' }, { rota: '/api/conversas', classe: 'on',
+      botao('Retomar atendimento', { ...registro, acao: 'continuar' }, { rota: '/api/conversas', classe: 'btn-principal',
         pergunta: 'Retomar o atendimento com ' + m.apelido + '? A ponte pode continuar enviando mensagens nesse atendimento.' }) :
-      botao('Pausar', { ...registro, acao: 'pausar' }, { rota: '/api/conversas' });
-    return {
-      termo: [m.apelido, m.origem, situacoes[m.situacao]].join(' '), tipo: m.situacao,
-      no: el('article', { class: 'item' },
-        el('div', { class: 'linha' }, el('strong', { class: 'nome' }, m.apelido), etiqueta(situacoes[m.situacao] || 'Em andamento', 'neutro')),
-        el('p', { class: 'suave' }, [m.origem, m.ate ? 'Prazo ' + quandoLeitura(m.ate) : ''].filter(Boolean).join(' · ')),
-        m.situacao === 'decisao' ? el('div', {}, el('p', { class: 'quebra' }, m.pergunta || 'Confira o pedido de aprovação no canal do atendimento.'),
-          m.simNao ? el('div', { class: 'botoes' }, botao('Aprovar', { ...registro, acao: 'aprovar' }, { rota: '/api/conversas', classe: 'on', rotuloLongo: 'Aprovar o pedido de ' + m.apelido, pergunta: 'Aprovar o pedido de ' + m.apelido + '? A ponte segue e pode enviar a mensagem.' }),
-            botao('Recusar', { ...registro, acao: 'recusar' }, { rota: '/api/conversas', rotuloLongo: 'Recusar o pedido de ' + m.apelido, pergunta: 'Recusar o pedido de ' + m.apelido + '?' })) : respostaAtendimento(m, registro)) : null,
-        el('div', { class: 'botoes' }, principal, botao('Encerrar', { ...registro, acao: 'encerrar' }, { rota: '/api/conversas',
-          pergunta: 'Encerrar o atendimento com ' + m.apelido + '?' }))),
-    };
+      botao('Pausar', { ...registro, acao: 'pausar' }, { rota: '/api/conversas', classe: 'btn-secundario' });
+    return el('article', { class: 'atendimento' + (m.id === id ? ' destaque' : '') },
+      el('div', { class: 'linha' }, el('strong', { class: 'nome' }, m.apelido), etiqueta(situacoes[m.situacao] || 'Em andamento', 'neutro')),
+      el('p', { class: 'suave' }, [m.origem, m.ate ? 'Prazo ' + quandoLeitura(m.ate) : ''].filter(Boolean).join(' · ')),
+      m.situacao === 'decisao' ? el('div', {}, el('p', { class: 'quebra' }, m.pergunta || 'Confira o pedido de aprovação no canal do atendimento.'),
+        m.simNao ? el('div', { class: 'acoes-janela' }, botao('Aprovar', { ...registro, acao: 'aprovar' }, { rota: '/api/conversas', classe: 'btn-principal', rotuloLongo: 'Aprovar o pedido de ' + m.apelido, pergunta: 'Aprovar o pedido de ' + m.apelido + '? A ponte segue e pode enviar a mensagem.' }),
+          botao('Recusar', { ...registro, acao: 'recusar' }, { rota: '/api/conversas', classe: 'btn-secundario', rotuloLongo: 'Recusar o pedido de ' + m.apelido, pergunta: 'Recusar o pedido de ' + m.apelido + '?' })) : respostaAtendimento(m, registro)) : null,
+      el('div', { class: 'acoes-janela' }, principal, botao('Encerrar', { ...registro, acao: 'encerrar' }, { rota: '/api/conversas', classe: 'btn-perigo',
+        pergunta: 'Encerrar o atendimento com ' + m.apelido + '?' })));
   });
-  return [cabecalho('Atendimentos', 'Acompanhe as conversas autorizadas que a ponte está conduzindo.'), id ? atalho('hoje/conversas', 'Todos os atendimentos') : atalho('hoje', 'Voltar para Hoje'),
-    secao('conversas', 'Em acompanhamento', filtravel('conversas', 'Buscar contato ou canal', [['', 'Todas as situações'], ...Object.entries(situacoes)],
-      linhas, 'lista', 'Nenhum atendimento em andamento.', 'Nenhum atendimento corresponde aos filtros.'))];
 }
 const ETAPAS_PEDIDO = {
   fila: 'Recebido na fila', rodando: 'Processamento iniciado', interpretacao: 'Interpretação pela IA',
@@ -724,9 +810,9 @@ function detalheDoPedido(d, id) {
   const pedido = (d.tarefas || []).find((t) => t.id === id);
   const autorizacoes = (d.autorizacoes || []).filter((a) => a.pedido === id || a.confirmacao === id);
   const cancelar = pedido?.cancelavel ? botao('Cancelar pedido', { id }, { rota: '/api/tarefas/cancelar',
-    pergunta: 'Cancelar o pedido ' + id + '?' }) : null;
+    pergunta: 'Cancelar o pedido “' + (pedido.titulo || 'sem título') + '”?' }) : null;
   const eventos = pedido?.eventos || [];
-  return [cabecalho('Pedido ' + id), atalho('hoje/tarefas', 'Todas as tarefas'),
+  return [cabecalho(pedido?.titulo || 'Pedido'), atalho('hoje/tarefas', 'Todas as tarefas ›', 'btn-link'),
     secao('andamento-pedido', 'Andamento', pedido ? el('div', {},
       el('div', { class: 'linha item' }, el('strong', {}, pedido.titulo), etiqueta(pedido.cancelamentoPendente ? 'Cancelamento solicitado' : ROTULO_TAREFA[pedido.situacao] || pedido.situacao, 'neutro')),
       el('p', { class: 'suave' }, [pedido.canal, pedido.proximo].filter(Boolean).join(' · ')),
@@ -741,40 +827,25 @@ function detalheDoPedido(d, id) {
     autorizacoes.length ? secao('autorizacoes-pedido', 'Autorizações vinculadas', lista(autorizacoes.map((i) =>
       el('div', { class: 'item linha' }, el('strong', {}, i.tipo?.replaceAll('_', ' ') || 'Autorização'),
         el('span', { class: 'suave' }, [i.situacao, quandoLeitura(i.atualizada)].filter(Boolean).join(' · ')),
-        i.confirmacao && i.confirmacao !== id ? atalho('hoje/tarefas/' + i.confirmacao, 'Abrir confirmação ' + i.confirmacao) :
-          i.pedido && i.pedido !== id ? atalho('hoje/tarefas/' + i.pedido, 'Abrir pedido ' + i.pedido) : null)))) : null];
+        i.confirmacao && i.confirmacao !== id ? atalho('hoje/tarefas/' + i.confirmacao, 'Abrir a confirmação') :
+          i.pedido && i.pedido !== id ? atalho('hoje/tarefas/' + i.pedido, 'Abrir o pedido') : null)))) : null];
 }
 
 const RESPONSAVEIS = { dono: 'Você decide', robo: 'A Ponte cuida', ia: 'Uma IA está desenvolvendo', ninguem: '' };
-const ROTULO_ACAO = { concluir: 'Concluir', adiar: 'Adiar', cancelar: 'Cancelar' };
-/** Categoria, prioridade, prazo, responsável e as ações que a origem realmente oferece (P1/M06). */
+/** Só o que está aberto: nome do pedido, situação em português e o que vem a seguir. Nenhum código aparece (o histórico fica em Robô › Atividade). */
 const quandoTarefa = (t, v) => (t.semHora ? new Date(v).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : quandoLeitura(v));
-function marcasDaTarefa(t) {
-  if (!t.categoria) return null;
-  const marcas = [etiqueta(t.categoria, 'neutro')];
-  if (t.prioridade === 'alta' && t.ativo) marcas.push(etiqueta('Prioridade alta', 'atencao'));
-  if (RESPONSAVEIS[t.responsavel]) marcas.push(etiqueta(RESPONSAVEIS[t.responsavel], 'info'));
-  const acoes = Object.entries(t.acoes || {}).filter(([k, v]) => ROTULO_ACAO[k] && v && v.onde === 'registro').map(([k]) => ROTULO_ACAO[k]);
-  return el('div', { class: 'marcas' }, marcas, t.prazo ? el('span', { class: 'suave' }, 'Prazo ' + quandoTarefa(t, t.prazo)) : null,
-    acoes.length ? el('span', { class: 'suave' }, 'No registro: ' + acoes.join(', ').toLowerCase()) : null);
-}
 function abaTarefas(d, id) {
   if (id) return detalheDoPedido(d, id);
-  const itens = d.tarefas || [];
-  const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,t.canal,t.cancelamentoPendente?'Cancelamento solicitado':'',ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
-    no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(t.cancelamentoPendente ? 'Cancelamento solicitado' : ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
-      el('p',{class:'suave'},[t.origem,t.canal,t.id,t.em ? quandoTarefa(t, t.em):''].filter(Boolean).join(' · ')),
-      marcasDaTarefa(t),
-      t.autorizacoesPendentes ? el('p',{class:'suave'},quantidade(t.autorizacoesPendentes,'autorização pendente','autorizações pendentes')+' · vence '+quandoLeitura(t.prazoAutorizacao)) : null,
-      t.recuperavelAte != null ? el('p',{class:'suave'},'Recuperação até '+quandoLeitura(t.recuperavelAte)) : null,
-      t.proximo ? el('p',{class:'suave'},t.proximo):null,t.destino ? atalho(t.destino,'Abrir registro'):null,
-    t.cancelavel ? botao('Cancelar pedido', { id: t.id }, { rota: '/api/tarefas/cancelar',
-      pergunta: 'Cancelar o pedido ' + t.id + '?' }) : null) }));
-  return [cabecalho('Central de tarefas','Acompanhe pedidos do WhatsApp e pendências dos registros da ponte.'),
-    el('div',{class:'botoes'},atalho('hoje','Voltar para Hoje'),atalho('robo/autorizacoes','Ver autorizações')),
-    el('div',{class:'resumo-areas'},resumoArea('hoje/tarefas','Em andamento',quantidade(itens.filter(t=>t.ativo).length,'tarefa','tarefas'),'Inclui pedidos aguardando decisão'),
-      resumoArea('robo/autorizacoes','Aguardando confirmação',quantidade((d.autorizacoes||[]).filter(a=>a.situacao==='pendente').length,'operação','operações'),'Confira antes de expirar'),
-      resumoArea('hoje/tarefas','Histórico',quantidade(itens.filter(t=>!t.ativo).length,'registro','registros'),'Resultados recentes')),
-    el('p',{class:'suave'},'Lista de até 100 registros: autorizações com prazo e entregas atrasadas primeiro.'),
-    secao('tarefas','Acompanhamento',filtravel('tarefas','Buscar tarefa',[['','Todas'],['ativas','Em andamento'],['historico','Histórico']],linhas,'lista','Nenhuma tarefa registrada.','Nenhuma tarefa corresponde aos filtros.'))];
+  const abertas = (d.tarefas || []).filter((t) => t.ativo);
+  const linhas = abertas.map((t) => {
+    const situacao = t.cancelamentoPendente ? 'Cancelamento solicitado' : ROTULO_TAREFA[t.situacao] || t.situacao;
+    const meta = [t.canal, RESPONSAVEIS[t.responsavel], t.prazo ? 'Prazo ' + quandoTarefa(t, t.prazo) : '', t.autorizacoesPendentes ? quantidade(t.autorizacoesPendentes, 'autorização pendente', 'autorizações pendentes') : '', t.proximo].filter(Boolean).join(' · ');
+    const mais = menuMaisLinha('Mais ações de ' + (t.titulo || 'tarefa'), t.destino ? atalho(t.destino, 'Abrir registro', 'item-menu') : null,
+      t.cancelavel ? botao('Cancelar pedido', { id: t.id }, { rota: '/api/tarefas/cancelar', classe: 'item-menu red', pergunta: 'Cancelar o pedido “' + (t.titulo || 'sem título') + '”?' }) : null);
+    return linhaItem({ nome: t.titulo || 'Pedido', apoio: meta || (t.em ? quandoTarefa(t, t.em) : ''), href: 'hoje/tarefas/' + t.id, selo: selo(situacao, 'aviso'), acao: mais });
+  });
+  return el('div', { class: 'hoje-f11' }, el('div', { class: 'head' }, cabecalho('Tarefas em andamento', abertas.length ? quantidade(abertas.length, 'pedido aberto', 'pedidos abertos') : 'Nada em andamento agora'),
+      atalho('robo/historico', 'Histórico e tarefas encerradas ›', 'btn-link')),
+    abertas.length ? el('div', { class: 'block' }, linhas) : el('p', { class: 'empty' }, 'Nenhuma tarefa aberta.'),
+    el('p', { class: 'foot' }, atalho('robo/autorizacoes', 'Ver autorizações ›', 'btn-link')));
 }

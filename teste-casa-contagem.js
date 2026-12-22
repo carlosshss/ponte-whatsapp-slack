@@ -141,8 +141,9 @@ test('UX56 b) selo, cabeçalho e lista renderizados mostram os MESMOS números d
   assert.equal(cartaoDoEstoque(lista, 'Acabando').textContent, 'Acabando4 itensPróxima compra');
   assert.equal(cartaoDoEstoque(lista, 'Tudo').textContent, 'Tudo6 itensVer o estoque inteiro');
   // Hoje
+  // f11-4: o cartão "Lista de reposição" saiu de Hoje (a pendência vem pronta do backend em "Precisa de você")
   const hoje = texto(tela.indicadoresHoje({ dia: d.dia, compromissos: [] }));
-  assert.match(hoje, /Lista de reposição5 itensProdutos acabando ou em falta/);
+  assert.doesNotMatch(hoje, /Lista de reposição/);
   // Preços online: selo da sub-aba, título, cobertura e soma
   const precos = tela.abaCasa(d, 'precos');
   assert.equal(rotuloNav(precos, 'Preços online').textContent, 'Preços online1');
@@ -279,7 +280,8 @@ test('UX56 g) payload antigo sem contagens mostra "—" e não recontagem', (t) 
   assert.match(texto(lista), /Casa— itens em falta · — preços confirmados/);
   assert.equal(cartaoDoEstoque(lista, 'Em falta').textContent, 'Em falta—Comprar primeiro');
   assert.match(texto(tela.abaCasa(d, 'precos')), /Preços da lista de compras— de — confirmados/);
-  assert.match(texto(tela.indicadoresHoje({ dia: d.dia, compromissos: [] })), /Lista de reposiçãoNão disponível/);
+  // f11-4: Hoje não tem mais o cartão de reposição; sem totais no payload os números ficam "Não disponível", sem recontar nada
+  assert.match(texto(tela.indicadoresHoje({ dia: d.dia, compromissos: [] })), /Pode gastar agoraNão disponível/);
 });
 
 test('UX56 h) garantia do antigo teste-casa-numeros.js:22 — selo, aba e cartões leem o mesmo d.contagens.emFalta', (t) => {
@@ -287,7 +289,7 @@ test('UX56 h) garantia do antigo teste-casa-numeros.js:22 — selo, aba e cartõ
   // garantia preservada por: o app lê contagens.emFalta nos três lugares e o teste de render (b) mostra os mesmos números do payload.
   const a = fonteApp();
   assert.doesNotMatch(a, /estoque\.filter\(estoqueEmFalta\)/);
-  assert.match(a, /const repor = d\.dia\?\.contagens\?\.emFalta \? d\.dia\.contagens\.emFalta\.total : null/);
+  assert.doesNotMatch(a, /const repor = d\.dia\?\.contagens\?\.emFalta \? d\.dia\.contagens\.emFalta\.total : null/); // f11-4: Hoje não conta mais a reposição (o cartão saiu; a pendência vem de d.hoje)
   assert.match(a, /\['estoque', 'Lista e estoque', cc \? cc\.emFalta\.total : 0\]/);
   assert.match(a, /const faltam = contagens \? contagens\.emFalta\.acabou : null, acabando = contagens \? contagens\.emFalta\.acabando \+ contagens\.emFalta\.pouco : null/);
   const d = montar(t).dados();

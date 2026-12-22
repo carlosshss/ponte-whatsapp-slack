@@ -490,7 +490,7 @@ test('FIN09: contrato sem cartões continua disponível e dado ausente não vira
 test('FIN10: interface neutraliza acusações, mostra disponível/negativo e preserva navegação', () => {
   const app = require('./painel-web-fonte').lerAppWeb();
   const css = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.css'), 'utf8');
-  assert.match(app, /Disponível agora/);
+  assert.match(app, /Pode gastar agora/);
   assert.match(app, /Despesa \(conta a pagar\)[\s\S]*Receita \(dinheiro que entra\)/);
   assert.match(app, /Valor não conciliado/);
   assert.doesNotMatch(app, /Abatido pelo banco, sem detalhe/);
@@ -769,9 +769,11 @@ test('L02: totais do payload, sinal e recorte chegam a Hoje, Dinheiro e cabeçal
   t.mock.timers.enable({ apis: ['Date'], now: agora });
   const app = carregarApp('#hoje'), c = contas.doPainel(new Date(agora));
   c.totais.contasProximos30.valor = 230.50;
-  const d = { dia: { contas: c, livre: { conta: -42.30, margemAposCompromissos: -95.55 } } };
+  // f11-4: Hoje mostra "Pode gastar agora" (saldo - falta pagar), vindo de d.totais
+  const d = { dia: { contas: c, livre: { conta: -42.30, margemAposCompromissos: -95.55 } },
+    totais: { podeGastar: { valor: -272.80, saldo: -42.30 }, faltaPagar: { total: 230.50, quantidade: 1, rotulo: 'até 20/01' } } };
   const hoje = texto(app.ctx.indicadoresHoje(d));
-  assert.match(hoje, /Disponível agora.*-.*42,30/s);
+  assert.match(hoje, /Pode gastar agora.*-.*272,80/s);
   assert.match(hoje, /230,50/);
   assert.doesNotMatch(hoje, /300,00|95,55/);
   assert.match(texto(app.ctx.blocoContas(d)), /Total listado em aberto.*?230,50/s);
