@@ -37,7 +37,8 @@ test('registro do painel: guarda só o código da ação, de uma lista fixa, e d
   pedir(a, '/api/senha', { atual: 'senha-antiga-1', nova: 'senha-nova-1', acao: 'salvar' });
   pedir(a, '/api/login', { senha: 'senha-antiga-1' });
   assert.deepEqual(estado.auditoriaPainel.map((i) => i.acao), ['pagar', 'plano', 'assistenteConfig:tetoCustoDiaUsd', undefined, undefined, undefined, undefined]);
-  assert.doesNotMatch(JSON.stringify(estado), /Fulano|123|secreta|987|inventada|constructor|senha-/);
+  // id aleatório e relógio ficam de fora: às vezes trazem "123" ou "987" por acaso
+  assert.doesNotMatch(JSON.stringify(estado, (k, v) => (k === 'id' || k === 'em' ? undefined : v)), /Fulano|123|secreta|987|inventada|constructor|senha-/);
   assert.deepEqual(a.listar().map((i) => i.nome).reverse(), ['Conta marcada como paga', 'Aspirador: plano iniciado', 'Teto de gasto com IA alterado', 'Ação no painel', 'Ação no painel', 'Troca de senha', 'Entrada no painel']);
 });
 test('registro do painel: corpo estranho não derruba o pedido', () => {
