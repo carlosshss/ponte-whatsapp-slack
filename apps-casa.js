@@ -560,6 +560,8 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     return termo ? procurar([termo]) : null;
   }
 
+  // já houve leitor separado e agora é a Ponte que lê: ao religar a chave, ele copia de novo o que ela leu nesse tempo
+  if (motorDe === criarMotor) motor.tique = ((tique) => () => { if (A.leitor) A.leitor.desligadoEm = agora(); return tique(); })(motor.tique);
   const { atualizar, lerFotosPendentes, tique, retomarInterrompidas, painel, problemas, conexoes, configurar, horarios, ocioso } = motor;
   return { atualizar, lerFotosPendentes, procurar, buscarItem, comando, tique, retomarInterrompidas, painel, problemas, conexoes, configurar, horarios, itens, avaliar, avisarAchados, ocioso };
 }

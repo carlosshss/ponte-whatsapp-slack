@@ -98,6 +98,37 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
     dados.paginasLidas = dados.paginasLidas || {};
   }
   const parado = () => new Promise(() => {}); // este processo está saindo: o que restou da leitura não marca nem entrega mais nada
+  /**
+   * Cópia do que era da Ponte (horários, leituras, ciclos, páginas lidas e fotos à espera), sem mexer no original. Uma vez só;
+   * de novo apenas se a chave ficou desligada depois disso, porque aí quem leu nesse meio-tempo foi a Ponte.
+   * A marca `migrado` é gravada por último: cair no meio repete a cópia, que não duplica nada.
+   */
+  function migrar() {
+    const antigo = lerJson(path.join(base, 'estado.json'), {}).appsLojas || {}; // ilegível: não liga, em vez de começar do zero calado
+    if (dados.migrado > (antigo.leitor?.desligadoEm || 0)) return;
+    const quando = agora();
+    for (const k of ['apps', 'horarios', 'feitos', 'leituras', 'cicloLojas', 'itensParciais']) dados[k] = { ...dados[k], ...antigo[k] };
+    for (const [loja, ds] of Object.entries(antigo.paginasLidas || {})) dados.paginasLidas[loja] = { ...ds, ...dados.paginasLidas[loja] };
+    const dela = lerJson(path.join(base, 'encartes', 'fila-fotos.json'), null);
+    let fotosCopiadas = 0;
+    if (dela) {
+      const minha = { fotos: [], esperaIa: 0, paginas: {}, capas: {}, ...lerJson(em('fila-fotos.json'), {}) };
+      fs.mkdirSync(em('fotos'), { recursive: true });
+      for (const f of dela.fotos || []) {
+        const arq = path.join(em('fotos'), path.basename(f.arq));
+        if (minha.fotos.some((x) => x.arq === arq || (f.digest && x.loja === f.loja && x.digest === f.digest)) || (f.digest && minha.paginas[f.loja]?.[f.digest]?.em >= f.em)) continue;
+        try { if (!f.itens) fs.copyFileSync(f.arq, arq); } catch { continue; } // a foto já não está no disco
+        minha.fotos.push({ ...f, arq });
+        fotosCopiadas++;
+      }
+      for (const k of ['paginas', 'capas']) for (const [loja, v] of Object.entries(dela[k] || {})) minha[k][loja] = { ...v, ...minha[k][loja] };
+      minha.esperaIa = Math.max(minha.esperaIa, dela.esperaIa || 0);
+      gravarAtomico(em('fila-fotos.json'), JSON.stringify(minha));
+    }
+    dados.migrado = quando;
+    gravarAtomico(em('estado.json'), JSON.stringify(dados));
+    log(`leitor: horários, leituras e páginas copiados da Ponte (${fotosCopiadas} fotos à espera da IA)`);
+  }
   function salvar() { if (encerrado) return; gravarAtomico(em('estado.json'), JSON.stringify(dados)); mudou(); }
   const esperando = new Set();
   function mudou() { versao++; for (const acordar of [...esperando]) acordar(); }
@@ -167,6 +198,7 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
   // ---------- ligar e continuar de onde parou ----------
   function montar() {
     abrirEstado();
+    migrar();
     fila = { abertos: [], feitos: [], ...lerJson(em('fila.json'), {}) };
     lista = lerJson(em('lista.json'), null);
     resultados = criarResultados({ pasta: em('resultados'), agora, log });
