@@ -730,9 +730,9 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
    */
   async function lerListaCatarinao({ rolagens = 4, paciencia = 4, maxLeituras = 110 } = {}) {
     await voltarTopo();
-    // com a lista grande, o Android às vezes entrega só um pedaço da árvore: isso não é fim de lista
+    // uma tela com menos itens que a anterior não é fim de lista (em geral é um produto aberto sem querer; ver abaixo)
     const achados = new Map();
-    let maior = 0, pedacos = 0, total = null, paradas = 0, parou = 'teto';
+    let maior = 0, pedacos = 0, desvios = 0, total = null, paradas = 0, parou = 'teto';
     const lidas = () => Math.max(maior, achados.size);
     for (let t = 0; t < maxLeituras; t++) {
       let v;
@@ -741,6 +741,12 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       await registrarFechou('catarinao', v);
       const codigo = v.codigo || L.pedidoDaTela(v.nos);
       if (codigo) { if (!achados.size) throw Object.assign(new Error(codigo), { codigo }); parou = codigo; break; }
+      // com o app lento, a rolagem às vezes vira toque e abre um produto (22/12/2026: 3 minutos rolando dentro dele); BACK volta ao mesmo ponto da lista
+      if (v.nos.some((n) => /^Veja também$/i.test(String(n.texto || '').trim()))) {
+        if (++desvios > 15) { parou = 'erro'; break; }
+        await sh('input keyevent BACK'); await esperar(3000);
+        continue;
+      }
       for (const n of v.nos) { const m = /^(\d[\d.]*) produtos encontrados$/i.exec(String(n.texto || '').trim()); if (m) total = Number(m[1].replace(/\./g, '')); }
       const agoraLidos = L.lerOfertas('catarinao', v.nos, { agora: agora() });
       const antes = achados.size;

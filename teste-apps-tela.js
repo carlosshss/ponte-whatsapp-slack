@@ -181,3 +181,17 @@ test('Catarinão: rola até o total que o app diz ter, mesmo com 6 roladas sem n
   const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera }).lerMercado('catarinao');
   assert.deepEqual([r.produtos.length, r.lista], [100, { lidas: 100, total: 100, parou: 'fim' }]);
 });
+test('Catarinão: rolagem que vira toque abre um produto; volta para a lista e segue do mesmo ponto', async () => {
+  const pkg = LOJAS_APP.catarinao.pacote, total = 100;
+  let roladas = 0, noProduto = false, desvios = 0, voltas = 0;
+  const lista = () => arvore(no(pkg, 'Promoções', '', [143, 126, 360, 180]), no(pkg, 'Em Promoção', '', [151, 652, 424, 753]), no(pkg, total + ' produtos encontrados', '', [0, 748, 1080, 860]),
+    ...Array.from({ length: Math.min(total, 20 * (1 + Math.floor(roladas / 6))) }, (_, i) => no(pkg, 'OFERTA APP', '', [191, 1065, 402, 1108]) + no(pkg, `Produto Teste ${i} 500g`, '', [112, 1510, 377, 1604]) + no(pkg, 'R$ 5,00', '', [112, 1700, 206, 1736]) + no(pkg, 'R$ 4,00', '', [112, 1750, 206, 1786])));
+  const produto = arvore(no(pkg, 'Promoções', '', [143, 126, 360, 180]), no(pkg, 'Veja também', '', [100, 700, 500, 760]), no(pkg, 'Saiba Mais', '', [112, 900, 377, 950]));
+  const c = celular({ telas: () => (noProduto ? produto : lista()) });
+  c.aoRodar = (x) => {
+    if (noProduto) { if (/keyevent BACK/.test(x)) { noProduto = false; voltas++; } return; } // rolar dentro do produto não anda a lista
+    if (/input swipe 540 1800 540 700/.test(x) && ++roladas % 9 === 0 && desvios < 2) { noProduto = true; desvios++; }
+  };
+  const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera }).lerMercado('catarinao');
+  assert.deepEqual([r.produtos.length, r.lista, voltas], [100, { lidas: 100, total: 100, parou: 'fim' }, 2]);
+});
