@@ -12,11 +12,11 @@ function formConta(aposCriar = null) {
     el('p', { class: 'suave' }, 'Para parcelar, crie a despesa e configure a parcela atual e o total na tela da conta.'),
     el('div', { class: 'botoes' }, botao('Despesa (conta a pagar)', pegar('despesa'), { classe: 'on', aoDar: limpar }), botao('Receita (dinheiro que entra)', pegar('entrada'), { aoDar: limpar })));
 }
-/** Cada cartão com o que já tem na próxima fatura; as parceladas (e a casa) ficam à parte. */
+/** Cada cartão com o que se paga na fatura (compras + parcelas + fechada em aberto) e a conta que dá esse valor. */
 function blocoCartoes(k) {
   const dm = diaMes, mesAno = (m) => m.slice(5) + '/' + m.slice(0, 4);
   const suave = (t, cl) => el('div', { class: cl || 'suave' }, t);
-  const dinheiro = (valor) => (Number(valor) < 0 ? el('span', { class: 'valor entra' }, 'crédito de ' + reais(-Number(valor))) : mov(-(Number(valor) || 0)));
+  const dinheiro = (valor) => (valor === null ? el('span', { class: 'suave' }, 'a conferir') : Number(valor) < 0 ? el('span', { class: 'valor entra' }, 'crédito de ' + reais(-Number(valor))) : mov(-(Number(valor) || 0)));
   const linha = (nome, valor, ...sub) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', { class: 'nome' }, nome), dinheiro(valor)), ...sub);
   const compras = (c) => {
     if (!c.compras || !(c.compras.length || c.ajuste)) return null;
@@ -32,24 +32,25 @@ function blocoCartoes(k) {
       : [c.ajuste ? ln(Math.abs(c.ajuste) < 1 ? miudo : 'Valor não conciliado (sem causa comprovada)', c.ajuste) : null];
     return dobra('cartao-' + c.nome, c.compras.length ? 'Ver ' + (c.compras.length === 1 ? 'a compra' : 'as ' + c.compras.length + ' compras') : 'Ver de onde vem',
       ...c.compras.map((x) => ln(x.nome, x.valor, dm(x.data) + (x.cat ? ' · ' + x.cat : '') + (x.valor < 0 ? ' · crédito' : ''))),
-      ...ajuste, ln('Total', c.aVista));
+      ...ajuste, ln('Total das compras', c.aVista));
   };
   // A leitura das faturas envelhece separada do extrato: mostra a hora válida, a tentativa e o motivo quando falhou.
   const leitura = (k.leituras && k.leituras.faturas) || null, em = (leitura && leitura.validaEm) || k.em || null;
   const idade = leitura && leitura.idadeMs != null ? idadeDeMs(Number(leitura.idadeMs)) : idadeDaLeitura(em);
   const quando = em ? 'Faturas lidas ' + quandoLeitura(em) + ' (' + idade + ').' : 'Ainda sem leitura das faturas do banco.';
-  const o = [el('h2', {}, 'Cartões'), el('p', { class: 'suave' }, 'O que já está na próxima fatura, sem as parceladas. ' + quando)];
+  const o = [el('h2', {}, 'Cartões'), el('p', { class: 'suave' }, 'O que você paga em cada fatura, com as parcelas. ' + quando)];
   if (leitura && leitura.motivo) o.push(el('p', { class: 'aviso' }, 'A última leitura das faturas falhou' + (leitura.tentativaEm ? ' ' + quandoLeitura(leitura.tentativaEm) : '') + ': ' + leitura.motivo + '. Os números abaixo são da última leitura que deu certo.'));
-  const total = Number.isFinite(Number(k.total)) ? Number(k.total) : (Number(k.totalAVista) || 0) + (Number(k.totalFechadas) || 0);
+  const conferir = (k.lista || []).filter((c) => c.aConferir).map((c) => c.nome), total = Number.isFinite(k.totalDevido) ? k.totalDevido : null, nenhumCerto = conferir.length > 0 && conferir.length === (k.lista || []).length;
   const ciclos = k.ciclos || {};
   const aberta = Number(ciclos.aberta && ciclos.aberta.valor) || Number(k.totalAVista) || 0;
   const fechada = Number(ciclos.fechada && ciclos.fechada.valor) || Number(k.totalFechadas) || 0;
   const parcelasMes = Number(ciclos.parcelas && ciclos.parcelas.valor) || Number(k.totalParcelas) || 0;
-  o.push(el('div', { class: 'cartao cartoes-totais' }, el('div', { class: 'suave' }, 'Cartões até agora (fatura aberta mais a fechada em aberto)'), mov(-total, 'g livre'),
-    el('div', { class: 'linha suave cartoes-ciclos' }, el('span', {}, 'Fatura aberta ' + reais(aberta)), el('span', {}, 'Fechada em aberto ' + reais(fechada)),
-      el('span', {}, 'Parcelas deste ciclo ' + reais(parcelasMes)))));
+  o.push(el('div', { class: 'cartao cartoes-totais' }, el('div', { class: 'suave' }, 'Total das faturas'), total === null || nenhumCerto ? el('span', { class: 'g livre din-sem-valor' }, 'a conferir') : mov(-total, 'g livre'),
+    conferir.length ? el('p', { class: 'aviso' }, 'Incompleto: falta conferir ' + conferir.join(', ') + '.') : null,
+    el('div', { class: 'linha suave cartoes-ciclos' }, el('span', {}, 'Compras ' + reais(aberta)), el('span', {}, 'Parcelas ' + reais(parcelasMes)),
+      fechada ? el('span', {}, 'Fechada em aberto ' + reais(fechada)) : null)));
   const cartoes = (k.lista || []).map((c) => {
-    const valor = Number(c.aVista) || 0, datas = [c.fecha ? 'fecha ' + dm(c.fecha) : '', c.vence ? 'vence ' + dm(c.vence) : ''].filter(Boolean).join(' · ');
+    const datas = [c.fecha ? 'fecha ' + dm(c.fecha) : '', c.vence ? 'vence ' + dm(c.vence) : ''].filter(Boolean).join(' · ');
     const f = c.fechada;
     const fech = f ? suave(f.falta
       ? 'Fatura fechada: falta ' + reais(f.falta) + (Math.abs(Number(f.total) - Number(f.falta)) >= 0.005 ? ' de ' + reais(f.total) : '') + (f.pago ? ', pago ' + reais(f.pago) : '') + (f.fecha ? ', fechou ' + dm(f.fecha) : '') + (f.vence ? ', vence ' + dm(f.vence) : '')
@@ -71,11 +72,14 @@ function blocoCartoes(k) {
           ? 'Valor não conciliado: ' + totalDoBanco + ' é ' + reais(conf.faturaAberta) + ' e as compras listadas somam ' + reais(conf.somaCompras) + '. Faltam ' + reais(sem) + ' sem compra detalhada; confira na fatura, não trate como gasto confirmado.'
           : 'Valor não conciliado: as compras listadas somam ' + reais(conf.somaCompras) + ', mas ' + totalDoBanco.replace(/^o total informado pelo banco$/, 'o total informado') + ' é ' + reais(conf.faturaAberta) + '. A diferença de ' + reais(-sem) + ' não tem causa comprovada (não é pagamento nem estorno confirmado).');
     const qtdParcelas = Number(c.ciclos && c.ciclos.parcelas && c.ciclos.parcelas.quantidade) || 0;
-    return linha(c.nome, valor, datas ? suave(datas) : null, fech, dif, qtdParcelas ? suave(quantidade(qtdParcelas, 'compra parcelada', 'compras parceladas')) : null, compras(c));
+    const q = c.contaFatura, credito = (v) => (v < 0 ? 'crédito de ' + reais(-v) : reais(v));
+    const conta = q && q.compras !== null ? suave(['Compras ' + credito(q.compras), 'parcelas ' + reais(q.parcelas), q.fechada ? 'fechada em aberto ' + reais(q.fechada) : ''].filter(Boolean).join(' + ') + ' = ' + credito(q.total), 'suave din-conta-fatura')
+      : c.aConferir ? el('p', { class: 'aviso' }, 'A conferir: o banco não comprovou o valor desta fatura.') : null;
+    return linha(c.nome, c.aConferir || !Number.isFinite(c.valorFatura) ? null : c.valorFatura, datas ? suave(datas) : null, conta, fech, dif, qtdParcelas ? suave(quantidade(qtdParcelas, 'compra parcelada', 'compras parceladas')) : null, compras(c));
   });
   o.push(cartoes.length ? lista(cartoes) : vazio('Nenhum cartão lido do banco agora.'));
   const itens = (k.parcelas || []).map((p) => linha(p.nome, p.valor, suave('Parcela ' + (p.numero || '?') + ' de ' + (p.total || '?') + ' · ' + (p.cartao || 'Cartão')), suave('Faltam ' + reais(p.resta || 0) + (p.fim ? ', termina em ' + mesAno(p.fim) : ''))));
-  o.push(el('h2', {}, 'Compras parceladas'), el('p', { class: 'suave' }, itens.length ? 'Parcelas deste ciclo: ' + reais(parcelasMes) + '. Compra parcelada nova entra aqui sozinha. O financiamento da casa fica em Financiamentos.' : 'Nenhuma agora. Compra parcelada nova entra aqui sozinha.'));
+  o.push(el('h2', {}, 'Compras parceladas'), el('p', { class: 'suave' }, itens.length ? 'Parcelas deste ciclo: ' + reais(parcelasMes) + '. Compra parcelada nova entra aqui sozinha. Elas já estão dentro das faturas acima.' : 'Nenhuma agora. Compra parcelada nova entra aqui sozinha.'));
   if (itens.length) o.push(lista(itens));
   // Contas anotadas que caem no cartão: a lista de nomes continua, mas o detalhe mostra valor, dia e origem.
   const detalhes = Array.isArray(k.foraDaListaDetalhe) && k.foraDaListaDetalhe.length ? k.foraDaListaDetalhe : (k.foraDaLista || []).map((nome) => ({ nome }));
@@ -500,7 +504,7 @@ function blocoSaldoAgora(d) {
     ...(detalhe ? [
       ...[
         ['conta', 'Contas em aberto deste mês'],
-        ['casa', 'Financiamento da casa'],
+        ...(detalhe.itens.some((x) => x.tipo === 'casa') ? [['casa', 'Financiamento da casa']] : []),
         ['fatura_fechada', 'Faturas fechadas ainda não pagas'],
         ['fatura_aberta', 'Faturas abertas (sem as parcelas abaixo)'],
         ['parcela', 'Parcelas consideradas neste cálculo'],
@@ -560,7 +564,7 @@ function blocoFaltaPagar(d) {
   const vai = destinosDoQueFaltaPagar(partes);
   return [el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'O que falta pagar'), el('div', { class: 'cartao' },
       el('div', { class: 'linha' }, el('strong', {}, 'Total a pagar'), el('strong', {}, total === null ? 'Não disponível' : reais(total))),
-      v?.detalheCompromissos ? [[quantidade(partes.filter(x => x.tipo === 'conta').length, 'conta do mês', 'contas do mês'), ['conta']], ['Prestação da casa', ['casa']], ['Faturas do cartão', ['fatura_aberta', 'fatura_fechada']], ['Parcelas', ['parcela']]].map(([nome, tipos]) => el('div', { class: 'linha' }, el('span', { class: 'suave' }, nome), el('span', {}, reais(soma(tipos))))) : null,
+      v?.detalheCompromissos ? [[quantidade(partes.filter(x => x.tipo === 'conta').length, 'conta do mês', 'contas do mês'), ['conta']], ...(soma(['casa']) ? [['Prestação da casa', ['casa']]] : []), ['Faturas do cartão', ['fatura_aberta', 'fatura_fechada']], ['Parcelas', ['parcela']]].map(([nome, tipos]) => el('div', { class: 'linha' }, el('span', { class: 'suave' }, nome), el('span', {}, reais(soma(tipos))))) : null,
       c.atrasadas?.length ? el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'conta antiga', 'contas antigas') + ' sem marcação, fora desta soma.') : null,
       el('div', { class: 'botoes din-ir-para' }, vai.cartao ? atalho('dinheiro/cartoes', 'Ver cartões') : null, vai.contas ? atalho('dinheiro/contas', 'Ver e marcar como pagas') : null)))];
 }
@@ -568,13 +572,14 @@ function blocoFaltaPagar(d) {
 function blocoComoMesFecha(d) {
   const c = d.dia && d.dia.contas;
   if (!c) return [];
+  const fechamento = c.fechamento || { contas: c.despesas, faturas: c.cartoes ? c.cartoes.totalDevido : 0 };
   const k = c.cartoes, entra = c.renda && c.renda.length ? c.renda.map((x) => x.nome + ' ' + (x.nota || '')).join(' · ') : '';
   const faixa = (nome, valor, sub) => el('div', { class: 'faixa' }, el('div', { class: 'linha' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), mov(-valor)),
     el('div', { class: 'barra saida', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.min(100, Math.max(valor > 0 ? 1 : 0, valor / Math.max(1, c.entradas) * 100)).toFixed(1) + '%' })));
   const diferencaEntradas = numeroDisponivel(c.entradasLancadas) && numeroDisponivel(c.entradas) && Math.abs(c.entradasLancadas - c.entradas) >= 0.005;
   const blocoMes = (el('div', { class: 'cartao resumo-mes' }, el('div', { class: 'suave' }, 'Entradas previstas/reconhecidas no controle'), mov(c.entradas, 'g livre'), entra ? el('div', { class: 'suave' }, entra) : null,
     diferencaEntradas ? el('p', { class: 'suave' }, 'Lançamentos de entrada nas contas: ' + reais(c.entradasLancadas) + ' (recebidos ' + reais(c.entradasRecebidas || 0) + '). O extrato pode ter outras entradas; não some universos diferentes.') : null,
-    faixa('Contas do mês', c.despesas), k ? faixa('Faturas do cartão (abertas e fechadas)', k.total) : null, k && numeroDisponivel(k.parceladas) ? faixa('Parcelas e casa', k.parceladas) : null,
+    faixa('Contas do mês, com a casa', fechamento.contas), k ? faixa('Faturas do cartão, com as parcelas', fechamento.faturas, fechamento.faturasIncompletas ? 'incompleto' : '') : null,
     c.podeCopiar ? null : el('div', { class: 'linha sobra' }, el('span', {}, c.saldo < 0 ? 'Resultado previsto: falta' : k ? 'Resultado previsto do controle' : 'Resultado previsto das contas'), mov(c.saldo, 'g')),
     el('p', { class: 'suave' }, 'Planejado x realizado: este resumo usa lançamentos do controle de contas, não substitui o saldo do banco nem o extrato.')));
   return [el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Como o mês fecha'), el('p', { class: 'suave' }, 'Mês inteiro, contando o que já foi pago. Por isso difere de "O que falta pagar".'), blocoMes)];
@@ -603,7 +608,7 @@ function blocoContas(d) {
       const linhas=c.aPagar.map(l=>({termo:[l.nome,l.data,ORIGEM[l.origem]].filter(Boolean).join(' '),
         tipo:l.data<iso?'atrasada':l.data===iso?'hoje':'futura',no:conta(l,'Paguei')}));
       o.push(el('div',{class:'cartao'},el('div',{class:'linha'},el('strong',{},'Total listado em aberto'),el('strong',{},numeroDisponivel(c.totais?.contasProximos30?.valor)?reais(c.totais.contasProximos30.valor):'Sem dado')),
-        el('p',{class:'suave'},'Inclui vencimentos próximos; faturas e financiamento podem estar em seções próprias.')),
+        el('p',{class:'suave'},'Inclui a prestação da casa. As faturas de cartão ficam em Cartões.')),
         ...filtravel('contas-pagar','Buscar conta',[['','Todos os vencimentos'],['atrasada','Atrasadas'],['hoje','Vencem hoje'],['futura','A vencer']],linhas,'lista','Nenhuma conta em aberto.','Nenhuma conta corresponde aos filtros.'));
     }
     else o.push(vazio(c.podeCopiar ? 'Este mês ainda está sem contas.' : 'Nenhuma conta em aberto.'));

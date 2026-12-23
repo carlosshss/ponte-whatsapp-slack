@@ -119,6 +119,9 @@ const botaoPequeno = (rotulo, corpo, opcoes = {}) => botao(rotulo, corpo, { ...o
 /** Bloco do protótipo: título, total e link à direita, linhas embaixo. */
 const blocoPn = (titulo, total, link, ...linhas) => el('section', { class: 'din-pn-bloco', 'aria-label': titulo },
   el('div', { class: 'din-pn-cab' }, el('h3', {}, titulo), el('span', { class: 'din-pn-total' }, total ? el('span', { class: 'din-pn-numero' }, total) : null, link)), ...linhas);
+/** O mesmo bloco com um total em reais no cabeçalho e um apoio discreto (quantidade, até quando) junto do título. */
+const blocoTotal = (titulo, apoio, total, ...linhas) => el('section', { class: 'din-pn-bloco', 'aria-label': titulo },
+  el('div', { class: 'din-pn-cab' }, el('h3', {}, titulo, apoio ? el('small', { class: 'din-cab-apoio' }, apoio) : null), total ? el('span', { class: 'din-pn-total' }, el('span', { class: 'din-pn-numero' }, total)) : null), ...linhas);
 const forcarTela = () => { telaAtual = ''; };
 
 // ----- Classificar (fila de gastos sem categoria; uma janela por gasto) -----
@@ -195,17 +198,37 @@ function abrirCategoria(x, m) {
 // ----- Mês -----
 function abrirComoCalculamos(d) {
   return abrirJanelaDetalhe({ titulo: 'Como calculamos', corpo: el('div', { class: 'din-janela' },
-    [['Pode gastar agora', 'Saldo em conta menos o que falta pagar nos próximos 30 dias. As reservas não entram.'], ['Entrou', 'O que o controle de contas prevê receber no mês.'],
+    [['Pode gastar agora', 'Saldo em conta mais o próximo salário previsto, menos as contas e as faturas de cartão dos próximos 30 dias. VR, bonificação e reservas não entram.'], ['Entrou', 'O que o controle de contas prevê receber no mês.'],
       ['Saiu', 'Os gastos do mês já lançados.'], ['Sobra prevista', 'Entrou menos Saiu.']].map(([nome, t]) => el('p', { class: 'din-explica' }, el('strong', {}, nome), t)),
     blocoComoMesFecha(d)) });
+}
+/** Uma conta de somar e tirar: linhas e o resultado em destaque. */
+const contaDeSomar = (linhas, resultado) => el('div', { class: 'din-soma' }, linhas.filter(Boolean).map(([nome, valor, apoio]) => el('div', { class: 'din-soma-linha' }, el('span', {}, nome, apoio ? el('small', {}, apoio) : null), el('span', { class: 'din-soma-valor' }, valor))),
+  el('div', { class: 'din-soma-linha din-soma-total' }, el('strong', {}, resultado[0]), el('strong', { class: 'din-soma-valor' }, resultado[1])));
+/** O que ficou de fora de uma soma e por quê: valor a conferir e fatura que só vence depois da janela. */
+function avisosDaSoma(t) {
+  const soma = t && t.totalAPagar, fora = (t && t.cartoes && t.cartoes.foraDaJanela) || [];
+  return [soma && soma.incompleto ? el('p', { class: 'aviso' }, 'Incompleto: ' + soma.motivos.join('; ') + '.') : null,
+    ...fora.map((x) => el('p', { class: 'suave' }, 'Fora da soma: fatura ' + x.nome + ' de ' + reais(x.valor) + ', que só vence em ' + diaMes(x.vence) + '.'))].filter(Boolean);
+}
+/** Detalhe do "Pode gastar agora": saldo + salário previsto − contas − cartões. */
+function abrirContaPodeGastar(d) {
+  const t = totaisDinheiro(d), p = t.podeGastar, tela = podeGastarNaTela(t), ate = rotuloAte(t.faltaPagar);
+  return abrirJanelaDetalhe({ titulo: 'Pode gastar agora', valor: tela.valor, corpo: el('div', { class: 'din-janela' },
+    contaDeSomar([['Saldo em conta', reaisOuNada(p.saldo)], p.salario ? ['+ Salário previsto', reais(p.salario.valor), diaMes(p.salario.data)] : ['+ Salário previsto', 'nenhum', ate],
+      ['− Contas', reaisOuNada(p.contas), ate], ['− Cartões', numeroDisponivel(p.cartoes) ? reais(p.cartoes) : 'a conferir', 'compras e parcelas']],
+    [p.incompleto ? 'Com o que já se sabe' : 'Pode gastar', reaisOuNada(p.valor)]),
+    tela.aviso ? el('p', { class: 'aviso' }, tela.aviso) : null, avisosDaSoma(t),
+    el('p', { class: 'suave' }, 'Conta só o próximo salário. VR, bonificação e reservas não entram. Quando o salário cai, ele passa a fazer parte do saldo.')) });
 }
 /** Mês: Pode gastar agora e Saldo atual, Entrou/Saiu/Sobra, de onde veio, Falta pagar (5), gastos por categoria com teto e o próximo mês em uma linha. */
 function desenharDinheiroMes(d) {
   const t = totaisDinheiro(d), c = d.dia && d.dia.contas, fp = t && t.faltaPagar, pg = t && t.podeGastar, m = t && t.mes;
-  const ate = rotuloAte(fp);
-  const hero = el('div', { class: 'din-hero' }, cartaoResumo({ rotulo: 'Pode gastar agora', destaque: true, valor: pg ? reaisOuNada(pg.valor) : 'Não disponível',
-    apoio: pg && numeroDisponivel(pg.valor) ? 'Saldo atual − ' + reais(fp.total) + ' que falta pagar ' + ate : 'Sem leitura do saldo ou das contas agora',
-    lado: pg && numeroDisponivel(pg.saldo) ? { rotulo: 'Saldo atual', valor: reais(pg.saldo), apoio: 'em conta no banco' } : null }));
+  const ate = rotuloAte(fp), pode = podeGastarNaTela(t), soma = t && t.totalAPagar;
+  const hero = el('div', { class: 'din-hero' }, cartaoResumo({ rotulo: 'Pode gastar agora', destaque: true, valor: pode.valor, apoio: pode.apoio,
+    lado: pg && numeroDisponivel(pg.saldo) ? { rotulo: 'Saldo atual', valor: reais(pg.saldo), apoio: 'em conta no banco' } : null }),
+  pode.aviso ? el('p', { class: 'aviso' }, pode.aviso) : null,
+  pg && numeroDisponivel(pg.saldo) && soma ? el('button', { type: 'button', class: 'btn-link din-ver-conta', 'aria-haspopup': 'dialog', onclick: () => abrirContaPodeGastar(d) }, 'Ver a conta ›') : null);
   const sobra = m && numeroDisponivel(m.sobra) ? m.sobra : null;
   const larg = m && numeroDisponivel(m.entrou) && m.entrou > 0 && numeroDisponivel(m.saiu) ? Math.min(100, Math.max(0, m.saiu / m.entrou * 100)) : null;
   const celula = (rotulo, no, cls = '') => el('div', { class: 'din-esb-celula ' + cls }, el('span', { class: 'din-esb-rotulo' }, rotulo), no);
@@ -219,7 +242,8 @@ function desenharDinheiroMes(d) {
       celula('Sobra prevista', el('span', { class: 'din-esb-valor' + (sobra > 0 ? ' entra' : sobra < 0 ? ' sai' : '') }, reaisOuNada(sobra)))));
   const lista5 = fp && Array.isArray(fp.contas) ? fp.contas.slice(0, 5) : [];
   const falta = blocoPn('Falta pagar' + (ate ? ' · ' + ate : ''), fp ? reaisOuNada(fp.total) : '', fp && fp.quantidade > 0 ? verTudo('dinheiro/contas', 'Ver as ' + fp.quantidade + ' ›') : null,
-    ...(fp ? (lista5.length ? lista5.map((x) => linhaFalta(x, c)) : [vazio('Nenhuma conta para os próximos 30 dias.')]) : [vazio('Sem leitura das contas agora.')]));
+    ...(fp ? (lista5.length ? lista5.map((x) => linhaFalta(x, c)) : [vazio('Nenhuma conta para os próximos 30 dias.')]) : [vazio('Sem leitura das contas agora.')]),
+    soma && numeroDisponivel(soma.total) ? linhaItem({ nome: 'Total com os cartões', apoio: 'faturas: ' + (numeroDisponivel(soma.cartoes) ? reais(soma.cartoes) : 'a conferir') + (soma.incompleto ? ' · incompleto' : ''), valor: reais(soma.total) }) : null);
   const mesNome = m && m.rotulo ? ' em ' + m.rotulo.split(' de ')[0] : '', entradas = m && Array.isArray(m.entradas) ? m.entradas : null;
   const maiorEntrada = Math.max(1, ...(entradas || []).map((x) => x.valor));
   const veio = blocoPn('De onde veio' + mesNome, m && numeroDisponivel(m.entrou) ? reais(m.entrou) : '', null,
@@ -294,14 +318,21 @@ function desenharDinheiroContas(d, { apelido = '' } = {}) {
   });
   const o = [], lado = [];
   if (visao === 'pagar') {
+    // os grupos e os totais vêm prontos (totais-painel.js); sem eles, separa pelas datas e mostra só a quantidade
     const hoje = new Date(), iso = (x) => x.getFullYear() + '-' + doisDigitos(x.getMonth() + 1) + '-' + doisDigitos(x.getDate());
     const hojeIso = iso(hoje), limite = iso(new Date(hoje.getTime() + 10 * 86400000));
-    const grupos = [['Atrasadas', aPagar.filter((x) => x.vence < hojeIso)], ['Vence até ' + diaMes(limite), aPagar.filter((x) => x.vence >= hojeIso && x.vence <= limite)],
+    const grupos = fp && Array.isArray(fp.grupos) ? fp.grupos.map((g) => [g.titulo, aPagar.filter((x) => g.contas.includes(x.n)), g.total]) : [['Atrasadas', aPagar.filter((x) => x.vence < hojeIso)], ['Vence até ' + diaMes(limite), aPagar.filter((x) => x.vence >= hojeIso && x.vence <= limite)],
       ['Depois' + (fp && fp.ate ? ', até ' + diaMes(fp.ate) : ''), aPagar.filter((x) => x.vence > limite)]].filter(([, l]) => l.length);
     const busca = campo('din-contas-busca', 'input', { type: 'search', placeholder: 'Buscar conta', autocomplete: 'off', 'aria-label': 'Buscar conta' });
-    const area = el('div', { class: 'din-contas-lista' }, grupos.length ? grupos.map(([titulo, l]) => blocoPn(titulo, quantidade(l.length, 'conta', 'contas'), null, ...l.map((x) => linhaContaDin({ ...(c.aPagar || []).find((y) => y.n === x.n), ...x }, c)))) : [vazio('Nenhuma conta para os próximos 30 dias.')]);
+    const linhasDo = (l) => l.map((x) => linhaContaDin({ ...(c.aPagar || []).find((y) => y.n === x.n), ...x }, c)), varios = grupos.length > 1;
+    const area = el('div', { class: 'din-contas-lista' }, blocoTotal('Contas ' + rotuloAte(fp), quantidade(fp ? fp.quantidade : aPagar.length, 'conta', 'contas'), fp ? reaisOuNada(fp.total) : '',
+      ...(grupos.length ? grupos.map(([titulo, l, total]) => el('div', { class: 'din-grupo' }, varios || titulo === 'Atrasadas' ? el('div', { class: 'din-grupo-cab' }, el('h4', {}, titulo),
+        el('span', {}, el('small', {}, quantidade(l.length, 'conta', 'contas')), varios && total !== undefined ? el('strong', {}, reaisOuNada(total)) : null)) : null, linhasDo(l))) : [vazio('Nenhuma conta para os próximos 30 dias.')])));
     filtrar(area, busca);
-    o.push(el('div', { class: 'din-total-linha' }, fp ? el('p', { class: 'din-total' }, 'Total a pagar ' + rotuloAte(fp) + ': ', el('strong', {}, reaisOuNada(fp.total))) : null, busca), area);
+    o.push(el('div', { class: 'din-busca-contas' }, busca), area);
+    const soma = t && t.totalAPagar;
+    if (soma) lado.push(blocoTotal('Total a pagar', rotuloAte(fp) + (soma.incompleto ? ' · incompleto' : ''), '', contaDeSomar([['Contas', reaisOuNada(soma.contas)], ['Cartões', numeroDisponivel(soma.cartoes) ? reais(soma.cartoes) : t.cartoes && t.cartoes.lidos ? 'a conferir' : 'Não disponível']],
+      ['Contas + cartões', reaisOuNada(soma.total)]), avisosDaSoma(t)));
     if (Array.isArray(c.aReceber) && c.aReceber.length) lado.push(blocoPn('A receber', '', null, ...c.aReceber.map((l) => linhaContaDin(l, c, { rotulo: 'Recebi' }))));
     if (c.podeCopiar) o.push(botao('Repetir as contas do mês passado (' + c.podeCopiar + ')', { acao: 'copiarMes' }, { classe: 'btn-secundario', pergunta: 'Copiar as contas do mês passado para este mês?' }));
   } else if (visao === 'pagas') {
@@ -313,8 +344,10 @@ function desenharDinheiroContas(d, { apelido = '' } = {}) {
         ...faturas.map((f) => linhaItem({ nome: 'Fatura paga' + (f.conta ? ' · ' + f.conta : ''), apoio: [f.data ? diaMes(f.data) : '', f.descricao || ''].filter(Boolean).join(' · '), valor: '− ' + reais(Math.abs(Number(f.valor) || 0)), selo: selo('✓ no banco', 'ok') }))] : [vazio('Nenhuma conta paga neste mês.')])));
   } else o.push(c.anteriores && c.anteriores.length ? conferirMeses(c) : vazio('Nenhum mês anterior para conferir.'));
   const k = c.cartoes, casa = d.dia && d.dia.contasCasa;
-  if (k) lado.unshift(blocoPn('Cartões', numeroDisponivel(k.total) ? reais(k.total) : '', null,
-    ...(k.lista || []).map((x) => linhaAbre(x.nome, [x.fecha ? 'fecha ' + diaMes(x.fecha) : '', x.vence ? 'vence ' + diaMes(x.vence) : ''].filter(Boolean).join(' · '), numeroDisponivel(x.aVista) ? (x.aVista < 0 ? 'crédito de ' : '') + reais(Math.abs(x.aVista)) : 'Não disponível', () => abrirCartoes(D || d))),
+  const kt = t && t.cartoes, foraDaSoma = (nome) => ((kt && kt.foraDaJanela) || []).some((y) => y.nome === nome);
+  const valorDaFatura = (x) => (x.aConferir || !numeroDisponivel(x.valorFatura) ? 'a conferir' : (x.valorFatura < 0 ? 'crédito de ' : '') + reais(Math.abs(x.valorFatura)));
+  if (k) lado.unshift(blocoTotal('Cartões', kt && kt.aConferir.length ? 'incompleto' : '', kt ? (kt.total === null ? 'a conferir' : reais(kt.total)) : reaisOuNada(k.totalDevido),
+    ...(k.lista || []).map((x) => linhaAbre(x.nome, [x.fecha ? 'fecha ' + diaMes(x.fecha) : '', x.vence ? 'vence ' + diaMes(x.vence) : '', foraDaSoma(x.nome) ? 'vence depois da janela: fora do total' : ''].filter(Boolean).join(' · '), valorDaFatura(x), () => abrirCartoes(D || d))),
     linhaAbre('Faturas, compras e parcelas', (k.parcelas || []).length ? quantidade(k.parcelas.length, 'compra parcelada', 'compras parceladas') : 'O que já está em cada fatura', '', () => abrirCartoes(D || d))));
   const antigas = c.atrasadas || [], pedidos = casa ? (casa.faltando || []).length + (casa.recebidas || []).length : 0;
   lado.push(blocoMais(

@@ -3355,7 +3355,7 @@ test('cartões: próxima fatura separada das parceladas, e compra parcelada nova
   assert.equal(monta({ trs: [p('2026-12-05', 100, 'LOJA NOVA', 1, 3, '2026-12-05'), cr('2026-12-06', 300, 'LOJA NOVA')] }).parcelas.length, 0);
 });
 
-test('contas: o que vem no cartão sai da lista, a casa vai com as parceladas e nada conta duas vezes', async (t) => {
+test('contas: o que vem no cartão sai da lista, a casa paga no contrato também, e nada conta duas vezes', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-20T12:00:00-03:00') });
   const { criarContas } = require('./contas'); const { criarPainelCasa } = require('./painel-casa'); const { criarBanco } = require('./banco');
   const h = new Date(), mes = h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0');
@@ -3364,7 +3364,7 @@ test('contas: o que vem no cartão sai da lista, a casa vai com as parceladas e 
     fin: { f: { id: 'f', nome: 'IMOVEL', pagas: 9, total: 412, saldoDevedor: 1000, pagamentos: [{ data: mes + '-07', valor: 2116.48 }] } } } };
   const c = criarContas({ estado, salvarEstado() {} });
   const doMes = (d) => d.aPagar.filter((x) => x.data.startsWith(mes)); // a janela de 30 dias também traz a ocorrência de janeiro das contas que se repetem (Luz e Net); o que o teste confere é a de dezembro
-  assert.equal(doMes(c.doPainel()).length, 8, 'sem cartões lidos do banco, tudo como antes'); assert.equal(c.doPainel().cartoes, null);
+  assert.equal(doMes(c.doPainel()).length, 7, 'sem cartões lidos do banco, só a casa sai: o contrato já mostra a prestação do mês paga'); assert.equal(c.doPainel().cartoes, null);
   assert.deepEqual(c.doPainel().aPagar.filter((x) => !x.data.startsWith(mes)).map((x) => x.nome + ' ' + x.data).sort(), ['Luz 2027-01-11', 'Net 2027-01-11'], 'a janela de 30 dias mostra a ocorrência de janeiro');
   const cartao = { nome: 'Caixa', aVista: 50, vence: '2027-01-10', fechada: null, parcelas: [{ nome: 'Loja', valor: 100, numero: 5, total: 10, resta: 600 }] };
   // o vigia do banco guarda os cartões; falha depois não apaga o que já tinha
@@ -3376,7 +3376,7 @@ test('contas: o que vem no cartão sai da lista, a casa vai com as parceladas e 
   assert.equal(d.cartoes.total, 50); assert.equal(d.cartoes.parceladas, 2216.48); assert.equal(d.cartoes.casa.paga, true);
   assert.equal(d.saldo, 2303.52, '5000 - 430 - 50 - 100 - 2116,48');
   assert.deepEqual([...d.cartoes.foraDaLista].sort(), ['Academia', 'Cabelo', 'Cartão Mensal', 'Loovi', 'Parcelas Cartão']);
-  assert.equal(c.casar(115, mes + '-11'), null, 'compra de 115 no cartão não dá baixa na academia'); assert.match(c.comando('a pagar'), /Caixa: R\$ 50,00[\s\S]*Loja: R\$ 100,00 \(5 de 10\)/);
+  assert.equal(c.casar(115, mes + '-11'), null, 'compra de 115 no cartão não dá baixa na academia'); assert.match(c.comando('a pagar'), /Caixa: R\$ 150,00[\s\S]*compras R\$ 50,00 \+ parcelas R\$ 100,00[\s\S]*Loja: R\$ 100,00 \(5 de 10\)/);
   const p = criarPainelCasa({ estado, salvarEstado() {}, contas: c });
   assert.match(p.acao({ acao: 'noCartao', nome: 'Net' }).texto, /saiu das contas/); assert.equal(doMes(c.doPainel()).length, 1);
   assert.match(p.acao({ acao: 'noCartao', nome: 'Net', vai: false }).texto, /voltou/); assert.equal(p.acao({ acao: 'noCartao', nome: 'Nada' }).ok, false);
@@ -3965,7 +3965,7 @@ test('contas: painel dos cartões lê cada ciclo, com fechamento, vencimento, at
   assert.deepEqual(d.cartoes.ciclos, { aberta: { valor: 62.88 }, fechada: { valor: 600 }, parcelas: { valor: 100 } });
   // WhatsApp: mesma leitura por ciclo, com fechamento, vencimento, atualização e a diferença do provedor
   const txt = c.textoCartoes();
-  assert.match(txt, /Caixa: R\$ 62,88 \(fecha 30\/12, vence 10\/01\)/);
+  assert.match(txt, /Caixa: R\$ 762,88 \(fecha 30\/12, vence 10\/01\)\n   compras R\$ 62,88 \+ parcelas R\$ 100,00 \+ fatura fechada R\$ 600,00/);
   assert.match(txt, /diferença de R\$ 12,88: o banco mostra R\$ 62,88 e as compras listadas somam R\$ 50,00/);
   assert.match(txt, /fatura fechada: R\$ 600,00 de R\$ 900,00, pago R\$ 300,00, fechou 30\/11, vence 10\/12/);
   assert.match(txt, /faturas lidas em \d\d\/\d\d \d\d:\d\d, há 2 h/);
@@ -3980,7 +3980,8 @@ test('contas: painel dos cartões lê cada ciclo, com fechamento, vencimento, at
   assert.deepEqual([pd.dia.contas.cartoes.lista[0].fechada.pago, pd.dia.contas.cartoes.lista[0].conferencia.diferenca], [300, 12.88]);
   // crédito/estorno: o texto diz "crédito", não um valor negativo solto
   card.aVista = -100; card.conferencia = { ...card.conferencia, faturaAberta: -100, somaCompras: -100, diferenca: 0, bate: true };
-  assert.match(c.textoCartoes(), /Caixa: crédito de R\$ 100,00/);
+  card.valorPagar = 600; assert.match(c.textoCartoes(), /Caixa: R\$ 600,00 .*\n   compras crédito de R\$ 100,00 \+ parcelas R\$ 100,00 \+ fatura fechada R\$ 600,00/, 'o crédito abate as parcelas, não some');
+  Object.assign(card, { valorPagar: 0, parcelas: [], fechada: null }); assert.match(c.textoCartoes(), /Caixa: crédito de R\$ 100,00/);
 });
 
 test('contas: mover despesa para o cartão mantém valor, data e origem no painel', () => {
@@ -5448,6 +5449,7 @@ test('privacidade: nenhum CPF escrito no código-fonte', () => {
 require('./teste-t0016');
 require('./teste-totais-contas');
 require('./teste-coerencia');
+require('./teste-contas-totais');
 require('./teste-vigia-fontes');
 require('./teste-p1');
 require('./teste-p2');

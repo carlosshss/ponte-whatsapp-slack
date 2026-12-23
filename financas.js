@@ -32,9 +32,9 @@ function nomeCurto(nome) {
 
 /** "• Nubank: R$ 12,30" por conta; as zeradas viram uma linha só ("• 2 sem saldo"). */
 function linhasDeContas(lista) {
-  const vivas = lista.filter((c) => Math.abs(Number(c.balance) || 0) >= 0.005);
-  const zeradas = lista.length - vivas.length;
-  return [...vivas.map((c) => `• ${nomeCurto(c.name)}: ${real(c.balance)}`), ...(zeradas ? [`• ${zeradas} sem saldo`] : [])];
+  const semValor = lista.filter((c) => c.aConferir), vivas = lista.filter((c) => !c.aConferir && Math.abs(Number(c.balance) || 0) >= 0.005);
+  const zeradas = lista.length - vivas.length - semValor.length;
+  return [...semValor.map((c) => `• ${nomeCurto(c.name)}: a conferir`), ...vivas.map((c) => `• ${nomeCurto(c.name)}: ${real(c.balance)}`), ...(zeradas ? [`• ${zeradas} sem saldo`] : [])];
 }
 /** Descrição de transação do banco sem o lixo: "Pagamento efetuado|UNIFIQUE   TELECOM" → "UNIFIQUE TELECOM". */
 function limparDescricao(d) {
@@ -49,7 +49,7 @@ function textoBalanco({ dados = null, gastos = '', mes = '', pagar = '', hoje = 
   if (dados) {
     const mostrar = linhasDeContas;
     L.push('', `🏦 *Em conta*: ${real(dados.totalBanco)}`, ...mostrar(dados.banco));
-    if ((dados.cartao || []).length) L.push('', `💳 *Cartões* (${dados.proxima ? 'próxima fatura' : 'o que o banco mostra'}): ${real(dados.totalCartao)}`, ...mostrar(dados.cartao), '', `➖ *Se pagar os cartões, sobra*: ${real(dados.totalBanco - dados.totalCartao)}`);
+    if ((dados.cartao || []).length) L.push('', `💳 *Cartões* (${dados.proxima ? 'próxima fatura' : 'o que o banco mostra'}): ${real(dados.totalCartao)}${dados.cartao.some((c) => c.aConferir) ? ' (incompleto: há fatura a conferir)' : ''}`, ...mostrar(dados.cartao), '', `➖ *Se pagar os cartões, sobra*: ${real(dados.totalBanco - dados.totalCartao)}`);
   } else L.push('', '🏦 Não consegui ler o saldo do banco agora (Pluggy). O resto do balanço vem abaixo.');
   const g = linhas(gastos);
   if (g.length) L.push('', ...g.slice(0, 4));

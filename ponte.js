@@ -360,8 +360,8 @@ async function balancoFinanceiro(sinal) {
   const dados = financas && financas.pluggyOk() ? await tenta(() => financas.balanco(sinal)) : null;
   const ks = contas && contas.doPainel().cartoes; // com as faturas lidas, mostra a próxima fatura, e não todas as parcelas que ainda faltam
   if (dados && ks) {
-    dados.cartao = ks.lista.map((c) => ({ name: c.nome, balance: c.aVista + (c.fechada ? c.fechada.falta : 0) })).concat(ks.totalParcelas ? [{ name: 'Parceladas', balance: ks.totalParcelas }] : []);
-    dados.totalCartao = ks.total + ks.totalParcelas; dados.proxima = true;
+    dados.cartao = ks.lista.map((c) => ({ name: c.nome, balance: c.valorFatura, aConferir: c.aConferir })); // compras + parcelas + fechada em aberto
+    dados.totalCartao = ks.totalDevido; dados.proxima = true;
   }
   const gastos = extras ? await tenta(() => extras.comando('gastos', 'gastos')) : null;
   const mes = contas ? await tenta(() => contas.comando('contas')) : null;

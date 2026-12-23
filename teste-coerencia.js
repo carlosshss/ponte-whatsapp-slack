@@ -68,15 +68,16 @@ test('total das contas dos 30 dias diferente do texto do WhatsApp é divergênci
   assert.equal(enviados.length, 1);
 });
 
-test('prestação da casa na janela: fica fora do Falta pagar e não vira divergência; diferença de verdade continua avisando', async (t) => {
+test('prestação da casa na janela: entra no Falta pagar uma vez só, com um número igual em todo lugar; diferença de verdade continua avisando', async (t) => {
   const comCasa = () => { const e = fixture(); e.contas.fin = { f1: { id: 'f1', nome: 'Contrato fictício', pagamentos: [{ data: '2026-12-10', valor: 2000 }] } }; e.banco.cartoes = { lista: [{ nome: 'Cartão fictício', aVista: 0, parcial: false, compras: [], parcelas: [] }], totalAVista: 0, totalFechadas: 0, totalParcelas: 0 }; e.contas.lanc.push({ n: 4, nome: 'Casa', valor: 2000, data: '2027-01-10', tipo: 'despesa', pago: false }); return e; };
-  const { c, enviados } = montar(t, { estado: comCasa(), ajustar: (x) => { assert.match(x.aPagar(new Date(MANHA)), /Total: R\$ 230,50/); return x; } });
+  const { c, enviados } = montar(t, { estado: comCasa(), ajustar: (x) => { assert.match(x.aPagar(new Date(MANHA)), /Total: R\$ 2\.230,50/); return x; } });
   assert.deepEqual((await c.executar()).divergencias, []);
   assert.deepEqual(enviados, []);
   t.mock.timers.reset();
   const faltando = montar(t, { estado: comCasa(), ajustar: (x) => ({ ...x, contasDaJanela: (...a) => x.contasDaJanela(...a).slice(1) }) });
   const r = await faltando.c.executar();
-  assert.deepEqual(r.divergencias.map((d) => d.numero), ['contas dos próximos 30 dias (com a casa)']);
+  assert.deepEqual(r.divergencias.map((d) => d.numero), ['contas dos próximos 30 dias']);
+  assert.deepEqual(r.divergencias[0].valores, { payload: 2230.5, 'contas.contasDaJanela': 2130.5, 'totais-painel.faltaPagar': 2230.5, whatsapp: 2230.5 });
 });
 
 test('fatura diferente da soma dos lançamentos é divergência', async (t) => {
