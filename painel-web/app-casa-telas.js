@@ -402,3 +402,10 @@ function desenharCasaPedidos(d, apelido = '', id = '', parte = 'compras') {
       blocoCasa('casa-bloco-lista-comprar', 'Planejar uma compra', abaCarrinho('', 'lista')),
       caps)];
 }
+/** Folhas de pagamento lidas no Wiipo: quando foi a última conferência e o pedido de ler agora. */
+function folhasDoWiipo(f) {
+  if (!f) return null;
+  return el('div', { class: 'linha', 'data-folhas-wiipo': '' },
+    el('p', { class: f.problema ? 'suave erro' : 'suave', role: 'status' }, 'Folhas de pagamento: ' + (f.lendo ? 'lendo agora' : f.naFila ? 'na fila' : f.em ? 'conferidas ' + quandoLeitura(f.em) : 'ainda sem conferência') + (f.problema ? '. ' + f.problema : '')),
+    botao('Ler agora', { acao: 'appsAtualizar', alvo: 'folha' }, { rotuloLongo: 'Ler as folhas de pagamento agora', extra: { disabled: f.lendo || f.naFila || null } }));
+}

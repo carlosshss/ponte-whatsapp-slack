@@ -14,7 +14,7 @@
  *   POST /cancelar                 { id } ou { alvo }
  *   GET  /resultados?desde=N       resultados depois de N (com espera=ms, aguarda novidade; com versao=, manda o estado se mudou)
  *   GET  /evidencia?id=&tipo=      foto (png) ou tela (xml) de uma falha
- *   GET/POST /lista                { hash, itens }: a lista da Casa, já pronta para procurar
+ *   GET/POST /lista                { hash, itens, folhas }: a lista da Casa, já pronta para procurar, e as folhas que a Ponte já tem
  *   GET/POST /horarios             { grupo, texto }
  *   POST /reiniciar-quando-puder   sai quando a página ou o item em curso terminar; quem vigia liga a versão nova
  *
@@ -31,6 +31,7 @@ const { criarAppsCelular } = require('./marketplaces/apps-celular');
 const { criarFotosEncarte } = require('./marketplaces/fotos-encarte');
 const { lerImagemParaApps } = require('./ler-imagem');
 const { criarMotor, alvosDe, LOJAS } = require('./leitor-motor');
+const { RE_CHAVE } = require('./marketplaces/app-wiipo');
 const { criarResultados } = require('./leitor-resultados');
 
 const PORTA_PADRAO = 3992;
@@ -227,7 +228,7 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
       pontos: { ...pontos, salvar: async (p) => { pontos.salvar(p); await pausaParaSair(); } } });
     const pontosDoMotor = { ...pontos, limpar: (loja) => { if (!encerrado) pontos.limpar(loja); } };
     const aoMudar = () => { andou(); mudou(); if (saindo && motor.ocioso()) setTimeout(() => sair(0), 50); };
-    motor = criarMotor({ dados, salvar, apps, fotos, log, agora, pontos: pontosDoMotor, recuperar, entregar, aoMudar, antesDeCada: pausaParaSair, lista: () => lista?.itens || null });
+    motor = criarMotor({ dados, salvar, apps, fotos, log, agora, pontos: pontosDoMotor, recuperar, entregar, aoMudar, antesDeCada: pausaParaSair, lista: () => lista?.itens || null, folhas: () => lista?.folhas || null, querSair: () => !!saindo });
     salvar();
     fila.abertos = fila.abertos.filter((p) => !entregues.has(p.id) && agora() - p.em < l.pedidoVale);
     for (const p of [...fila.abertos]) {
@@ -301,7 +302,9 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
   function guardarLista(c) {
     if (!Array.isArray(c.itens) || c.itens.length > 500) return [400, { erro: 'lista inválida' }];
     const itens = c.itens.map(conferirItem).filter(Boolean); // um item estranho não impede a lista inteira
-    lista = { em: agora(), hash: texto(c.hash, 80), itens };
+    // as folhas de pagamento que a Ponte já tem (só nome e resumo, sem valor); sem este campo, ela não guarda folhas
+    const folhas = Array.isArray(c.folhas) ? c.folhas.filter((f) => f && RE_CHAVE.test(f.chave) && /^[0-9a-f]{16}$/.test(f.marca)).slice(0, 500).map((f) => ({ chave: f.chave, marca: f.marca })) : null;
+    lista = { em: agora(), hash: texto(c.hash, 80), itens, ...(folhas ? { folhas } : {}) };
     gravarAtomico(em('lista.json'), JSON.stringify(lista));
     mudou();
     return [200, { ok: true, itens: itens.length }];

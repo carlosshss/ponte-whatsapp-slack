@@ -18,6 +18,7 @@ const { promisify } = require('node:util');
 const execFileP = promisify(execFile);
 const L = require('./apps-leitores');
 const { criarFalhasApps } = require('./falhas-apps');
+const { criarAppWiipo, PACOTE: PACOTE_WIIPO, FRASES: FRASES_WIIPO } = require('./app-wiipo');
 
 const LOJAS_APP = {
   shopee: { pacote: 'com.shopee.br', nome: 'Shopee', busca: (q) => `https://shopee.com.br/search?keyword=${q}&sortBy=price&order=asc` },
@@ -405,7 +406,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     const parada = parar();
     if (parada) return { codigo: parada };
     let nos = await capturarTela();
-    const pacote = LOJAS_APP[loja].pacote;
+    const pacote = loja === 'wiipo' ? PACOTE_WIIPO : LOJAS_APP[loja].pacote;
     // só o sistema na tela: apagou, está na de deslizar ou a barra de notificações desceu. Libera e olha de novo.
     const soSistema = () => nos.some((n) => /keyguard|systemui/i.test(n.pacote)) && nos.every((n) => !n.pacote || /keyguard|systemui/i.test(n.pacote));
     for (let i = 0; i < 2 && soSistema(); i++) {
@@ -1034,6 +1035,24 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     if (!l || l.mercado) throw new Error('não é app de loja: ' + loja);
     return paginaDaLoja(loja, l.busca(codificar(termo)), L.lerBusca, 3);
   }
+  // ---------- folhas de pagamento (app-wiipo.js) ----------
+  const wiipo = criarAppWiipo({ capturar: capturarTela, olhar: () => olhar('wiipo'), sh, esperar, log });
+  /**
+   * Lê no Wiipo as folhas que ainda não temos (opções e resposta em app-wiipo.js). Nunca lança. A tela da folha tem valores e
+   * dados pessoais: aqui não se guarda foto nem árvore de falha, e a cópia da tela é apagada do celular no fim.
+   */
+  async function lerFolhas(opcoes) {
+    try {
+      return await comTela(async () => {
+        try { return await wiipo.ler(opcoes); }
+        finally { ultimoXml = ''; await sh('rm -f ' + arquivoTela).catch(() => {}); }
+      });
+    } catch (e) {
+      const codigo = e.codigo || 'celular';
+      log('! apps: wiipo: ' + (FRASES_WIIPO[codigo] || 'não consegui ler'));
+      return { codigo, motivo: FRASES_WIIPO[codigo] || null, leuLista: false, naLista: 0, lidas: 0, faltam: 0, falhas: [], dobradas: [] };
+    }
+  }
   // Formatos antigos, ainda usados pelas compras (compras-apps.js).
   async function ofertasDoApp(loja) {
     const r = await lerMercado(loja);
@@ -1112,6 +1131,6 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     }
     return itens.slice(0, 20);
   }
-  return { disponivel, aparelho: situacaoDoAparelho, restaurarTela, largarTela, capturarTela, comTela, lerMercado, buscarNaLoja, ofertasDoApp, pesquisar, pedidos, lerEncarte, marcarLidas, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
+  return { disponivel, aparelho: situacaoDoAparelho, restaurarTela, largarTela, capturarTela, comTela, lerMercado, lerFolhas, buscarNaLoja, ofertasDoApp, pesquisar, pedidos, lerEncarte, marcarLidas, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
 }
 module.exports = { criarAppsCelular, indicadorDePagina, digestDaPagina, fotoVazia, LIMITES_ENCARTE, LOJAS_APP, MERCADOS, LOJAS, CAMINHOS, codificar, MAX_TELAS_MERCADO };

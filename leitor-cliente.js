@@ -43,6 +43,7 @@ function criarLeitorCliente({ base, url = process.env.LEITOR_URL || 'http://127.
   function decidir(ev) {
     if (ev.tipo === 'pedido') return null;
     if (ev.tipo === 'avulso') return ev.resultado;
+    if (ev.tipo === 'folha' || ev.tipo === 'folhaFim') return casa.entregar(ev);
     if (ev.tipo === 'lote') {
       const rs = ev.rs.map((x) => (x && R.resumos[x.n]) || null);
       const volta = ev.volta && { procurados: ev.volta.procurados, comPreco: new Set(LOJAS.flatMap((loja) => (R.precos[loja]?.id && R.precos[loja].id === ev.volta.ids[loja] ? R.precos[loja].chaves : []))).size };
@@ -123,9 +124,9 @@ function criarLeitorCliente({ base, url = process.env.LEITOR_URL || 'http://127.
     return { id, promessa };
   }
   async function enviarLista() {
-    const itens = casa.lista(), hash = createHash('sha1').update(JSON.stringify(itens)).digest('hex');
+    const itens = casa.lista(), folhas = casa.folhas(), hash = createHash('sha1').update(JSON.stringify(folhas ? { itens, folhas } : itens)).digest('hex');
     if (hash === hashDoLeitor) return;
-    await pedir('/lista', { hash, itens });
+    await pedir('/lista', { hash, itens, ...(folhas ? { folhas } : {}) });
     hashDoLeitor = hash;
   }
   async function enviarHorarios() {
@@ -169,12 +170,13 @@ function criarLeitorCliente({ base, url = process.env.LEITOR_URL || 'http://127.
   }
 
   /** Para apps-casa.js, no lugar de criarMotor. */
-  function motorDe({ dados, salvar, lista, entregar, contarCompativeis, depoisDasFotos }) {
+  function motorDe({ dados, salvar, lista, folhas = () => null, entregar, contarCompativeis, depoisDasFotos }) {
     A = dados;
     R = A.leitor = { serie: null, n: 0, visto: 0, resumos: {}, precos: {}, compat: {}, aAvisar: [], ...A.leitor };
-    casa = { salvar, lista, entregar, contarCompativeis, depoisDasFotos };
+    casa = { salvar, lista, folhas, entregar, contarCompativeis, depoisDasFotos };
     function atualizar(alvo, { dono = true } = {}) {
       if (!alvosDe(alvo)) return { ok: false, mensagem: 'Não conheço esse app.', fim: Promise.resolve(null) };
+      if (alvo === 'folha' && !folhas()) return { ok: false, mensagem: 'A leitura das folhas ainda não está ligada.', fim: Promise.resolve(null) };
       if (falhou) return { ok: false, mensagem: `Não consegui pedir a leitura: ${fraseFora()}. Ele religa sozinho; tente de novo em alguns minutos.`, fim: Promise.resolve(null) };
       const aberto = alvosAbertos.get(alvo);
       if (aberto && !dono) return { ok: true, repetido: true, mensagem: 'Na fila. Essa leitura já foi pedida.', fim: aberto };

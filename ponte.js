@@ -2302,6 +2302,8 @@ async function iniciarSlack() {
     compras: () => estado.mercadoProd?.compras || [], tetoDoDia: () => proatividade.tetoDe('relevante'),
     aoLerItem: (item, resultado) => mercado?.receberDosApps(item.nome, resultado),
     links: require('./links-compra').criarLinksCompra({ estado, salvarEstado }),
+    // folhas de pagamento do Wiipo: o leitor lê, a Ponte acrescenta no folha.json e avisa
+    folhas: { folha: require('./folha'), base: BASE, podeAvisar: () => !!avisos?.pronto(), avisar: (texto) => avisos.enviar(texto, 'banco', { privado: true, imediato: true }) },
     fotos: fotosEncarte, ...(leitorCliente ? { motorDe: leitorCliente.motorDe } : {}),
     avisar: (texto) => avisos?.pronto() ? avisos.enviar(texto, 'mercado', { privado: true, imediato: true, urgente: true }) : false,
   });
