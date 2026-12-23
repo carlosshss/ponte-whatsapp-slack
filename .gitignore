@@ -28,6 +28,7 @@ backup-sessao/
 config.json
 estado.json
 agenda.json
+folha.json
 documentos.json
 documentos-arquivos/
 aprendizado.json
