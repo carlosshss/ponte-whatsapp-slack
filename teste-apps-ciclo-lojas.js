@@ -36,7 +36,7 @@ test('reinício no meio da lista: continua do item seguinte, sem repetir o que j
   assert.equal(d.app('amazon').status, 'parcial');
   d.casa.tique(); d.casa.tique(); await folga();
   assert.deepEqual(d.buscas, ['C', 'D'].flatMap((i) => LOJAS.map((l) => `${l} ${i}`)));
-  assert.deepEqual(d.promos, LOJAS);
+  assert.deepEqual(d.promos, [], 'as promoções têm horário próprio (teste-apps-promocoes.js)');
   for (const l of LOJAS) {
     assert.equal(d.app(l).status, 'atualizado');
     assert.deepEqual(d.app(l).medicao.itens, { procurados: 4, total: 4 });
@@ -92,7 +92,7 @@ test('a fila não repete o item com outro nome: loja sozinha e "lojas" juntas vi
     const fins = ordem.map((alvo) => c.casa.atualizar(alvo, { dono: false }).fim);
     await Promise.all(fins);
     assert.equal(c.buscas.length, 12, ordem.join('+')); semRepetir(c.buscas);
-    assert.deepEqual([...c.promos].sort(), LOJAS);
+    assert.deepEqual(c.promos, [], 'a volta do horário não leva as promoções junto');
     for (const l of LOJAS) assert.deepEqual([c.app(l).status, c.app(l).medicao.itens.procurados], ['atualizado', 4], ordem.join('+') + ' ' + l);
   }
 });

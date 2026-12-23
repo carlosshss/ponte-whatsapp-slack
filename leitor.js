@@ -234,7 +234,7 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
       const quais = p.alvo && alvosDe(p.alvo);
       const novo = p.depois;
       delete p.depois;
-      executar(p, quais && !novo ? doMercado.filter((x) => x.em >= p.em && x.volta && x.lojas.some((loja) => quais.mercados.includes(loja) || quais.lojas.includes(loja))).map(({ n }) => ({ n })) : null);
+      executar(p, quais && !novo ? doMercado.filter((x) => x.em >= p.em && x.volta && x.lojas.some((loja) => quais.mercados.includes(loja) || quais.lojas.includes(loja) || quais.promocoes?.includes(loja))).map(({ n }) => ({ n })) : null);
     }
     salvarFila();
     pronto = true;

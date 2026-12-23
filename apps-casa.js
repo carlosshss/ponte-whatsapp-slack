@@ -252,6 +252,9 @@ function pesquisaDeProduto(consulta, { conhecidos = [] } = {}) {
   return t.split(/\s+/).length <= 4 ? { tipo: 'talvez', termo } : { tipo: 'internet' };
 }
 
+/** Quantas promoções de cada loja ficam no painel. Das outras, ficam as de maior desconto. */
+const PROMOCOES_GUARDADAS = { daLista: 40, outras: 150 };
+
 function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, aoLerItem = () => {}, links = null, log = () => {}, agora = Date.now, lerImagem = null, fotos = null, motorDe = criarMotor }) {
   const embalagemDe = (item) => EMB.embalagemParaItem(item, estado);
   const incompativelCom = (item, titulo) => motivoIncompativel(item, titulo, { embalagem: embalagemDe(item) });
@@ -448,12 +451,31 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   }
   function receberPromocoes({ loja, r, em = agora() }) {
     const lista = itens();
-    const daCasa = r.produtos.filter((p) => lista.some((i) => !incompativelCom(i, p.produto)));
-    if (!r.codigo) A.promocoes[loja] = { em, itens: daCasa.slice(0, 40) };
-    return { ...r, achados: avaliar(daCasa) };
+    const comItem = r.produtos.map((p) => ({ p, item: lista.find((i) => !incompativelCom(i, p.produto))?.nome || null }));
+    guardarPromocoes(loja, r, comItem, em);
+    // preço bom, histórico e aviso continuam só com o que é da lista da Casa, e com preço que vale para qualquer pessoa
+    return { ...r, achados: avaliar(comItem.filter((x) => x.item && !x.p.exclusiva && x.p.condicao !== 'com cupom').map((x) => x.p)) };
+  }
+  /**
+   * O que o painel mostra das promoções de uma loja: { em, vistas, paginas, itens (da lista da Casa), outras }. Página que
+   * não foi lida desta vez fica com as promoções da leitura anterior dela, por até 36 horas.
+   */
+  function guardarPromocoes(loja, r, comItem, em) {
+    const antes = A.promocoes[loja] || {};
+    if (!r.produtos.length) { if (antes.em) antes.tentou = em; return; }
+    const lidas = (r.paginas || [{ nome: 'Ofertas', lidas: r.produtos.length }]).filter((p) => p.lidas);
+    const velhas = (antes.paginas || []).filter((p) => !lidas.some((x) => x.nome === p.nome) && em - p.em < 36 * 3600000);
+    const deVelha = (x) => velhas.some((p) => p.nome === x.pagina);
+    const curta = ({ p, item }) => ({ produto: p.produto, preco: p.preco, de: p.de || null, frete: p.frete ?? null, condicao: p.condicao || null, pagina: p.pagina || 'Ofertas', ...(item ? { item } : {}) });
+    const desconto = (x) => (x.de > x.preco ? 1 - x.preco / x.de : 0);
+    const novas = comItem.map(curta);
+    A.promocoes[loja] = { em, tentou: em, vistas: novas.length + velhas.reduce((s, p) => s + (p.lidas || 0), 0),
+      paginas: [...lidas.map((p) => ({ nome: p.nome, em, lidas: p.lidas, telas: p.telas || null, parou: p.parou || null })), ...velhas],
+      itens: [...novas.filter((x) => x.item), ...(antes.itens || []).filter(deVelha)].slice(0, PROMOCOES_GUARDADAS.daLista),
+      outras: [...novas.filter((x) => !x.item), ...(antes.outras || []).filter(deVelha)].sort((a, b) => desconto(b) - desconto(a)).slice(0, PROMOCOES_GUARDADAS.outras) };
   }
   /** Fim de um pedido de leitura: o texto do ciclo e um aviso só com os preços bons. Devolve a promessa do texto. */
-  function fecharLote({ alvo, tipoLote, mercados, lojas, volta, rs, em = agora() }) {
+  function fecharLote({ alvo, tipoLote, mercados, lojas, promocoes, volta, rs, em = agora() }) {
     let produtos = 0, precosAchados = 0, procurados = 0;
     const falhas = new Set();
     for (const r of rs) {
@@ -468,7 +490,8 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     let texto = `Ciclo concluído às ${horaSp.legivel(em).slice(-5)}: ${partes.join(' e ') || 'nada para procurar'}.`;
     if (falhas.size) texto += ' ' + [...falhas].join('. ') + '.';
     // procurados/comPreco: a contagem estruturada do ciclo (contagem-casa.js); `texto` continua igual para o WhatsApp e os avisos.
-    A.ultima = { em, alvo: alvo === 'continua' ? 'lojas' : alvo, tipo: tipoLote, texto, procurados: lojas ? procurados : null, comPreco: lojas ? precosAchados : null };
+    if (promocoes) texto = `Promoções das lojas: ${produtos} ${produtos === 1 ? 'lida' : 'lidas'}.` + (falhas.size ? ' ' + [...falhas].join('. ') + '.' : '');
+    else A.ultima = { em, alvo: alvo === 'continua' ? 'lojas' : alvo, tipo: tipoLote, texto, procurados: lojas ? procurados : null, comPreco: lojas ? precosAchados : null };
     salvarEstado();
     return avisarAchados(rs.flatMap((r) => r?.achados || [])).then(() => texto);
   }
@@ -562,7 +585,13 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
 
   // já houve leitor separado e agora é a Ponte que lê: ao religar a chave, ele copia de novo o que ela leu nesse tempo
   if (motorDe === criarMotor) motor.tique = ((tique) => () => { if (A.leitor) A.leitor.desligadoEm = agora(); return tique(); })(motor.tique);
-  const { atualizar, lerFotosPendentes, tique, retomarInterrompidas, painel, problemas, conexoes, configurar, horarios, ocioso } = motor;
+  const { atualizar, lerFotosPendentes, tique, retomarInterrompidas, problemas, conexoes, configurar, horarios, ocioso } = motor;
+  /** O painel do motor mais as promoções guardadas de cada loja. */
+  function painel() {
+    const p = motor.painel();
+    for (const [loja, x] of Object.entries(p?.promocoes?.lojas || {})) Object.assign(x, { em: 0, vistas: 0, paginas: [], itens: [], outras: [] }, A.promocoes[loja]);
+    return p;
+  }
   return { atualizar, lerFotosPendentes, procurar, buscarItem, comando, tique, retomarInterrompidas, painel, problemas, conexoes, configurar, horarios, itens, avaliar, avisarAchados, ocioso };
 }
 

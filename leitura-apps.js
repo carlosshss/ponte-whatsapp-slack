@@ -74,6 +74,15 @@ function medirMercado(r, { esperandoIa = 0 } = {}) {
   return { parou, codigo, motivo: r.motivo || null, evidencia: r.evidencia || null,
     promocoes: { lidas, total: r.lista ? num(r.lista.total) : null, ...(r.lista?.partes ? { partes: r.lista.partes } : {}), ...(r.lista?.semPreco ? { semPreco: r.lista.semPreco } : {}) }, encartes, itens: null };
 }
+/**
+ * Medição das promoções de uma loja, página por página. O limite de telas é escolha nossa (essas listas não têm fim), então
+ * parar nele não é falha: fica dito na página. Página que não abriu ou veio sem preço é, e só ela é tentada de novo.
+ */
+function medirPromocoes(r) {
+  const paginas = (r.paginas || []).map(({ nome, lidas, telas, parou, segundos }) => ({ nome, lidas, telas, parou, segundos }));
+  const lidas = (r.produtos || []).length, codigo = r.codigo || (lidas ? null : 'semProduto');
+  return { parou: codigo ? parouDoCodigo(codigo, { abriu: lidas > 0 }) : 'terminou', codigo, motivo: r.motivo || null, evidencia: r.evidencia || null, promocoes: { lidas, total: null, paginas }, encartes: null, itens: null };
+}
 const leuAlgo = (m) => !!((m.promocoes && m.promocoes.lidas) || (m.encartes && m.encartes.paginas.vistas) || (m.itens && m.itens.procurados));
 const situacaoDe = (m) => (m.parou === 'terminou' ? 'completa' : m.parou !== 'semOfertas' && leuAlgo(m) ? 'parcial' : 'falhou');
 
@@ -170,4 +179,4 @@ function detalhes(r) {
   return saida;
 }
 
-module.exports = { criarDiarioDeLeituras, medirMercado, medirEncartes, parouDoCodigo, detalhes, frasePorque, PASSAGEIRAS, REPETIR, PORQUE };
+module.exports = { criarDiarioDeLeituras, medirMercado, medirPromocoes, medirEncartes, parouDoCodigo, detalhes, frasePorque, PASSAGEIRAS, REPETIR, PORQUE };

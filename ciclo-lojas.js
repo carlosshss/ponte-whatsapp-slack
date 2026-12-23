@@ -5,6 +5,7 @@
  * a volta sobrevive a reinício.
  *
  * dados[loja] = { id, inicio, fim, itens: { [chave]: null | 'ok' | código da falha }, promocoes: null | 'ok' | código, promocoesLidas, anuncios, precos: [chaves com preço] }
+ * promocoes: 'fora' = esta volta não lê promoções (elas têm horário e registro próprios, em leitor-motor.js).
  * null = ainda não procurado. Reinício ou falha que passa sozinha: `reabrir` e só o que está pendente volta para a fila.
  * parciais[chave] = { em, respostas: { [loja]: { loja, codigo, motivo, produtos (até 10) } } }: o que as outras lojas
  * responderam no item em que uma falhou, para o preço ser fechado com todas quando ela responder.
@@ -17,8 +18,8 @@ const respondeu = (r) => !!r && (!r.codigo || r.codigo === 'semProduto');
 
 function criarCicloLojas({ dados = {}, parciais = {}, agora = Date.now } = {}) {
   const aberto = (loja) => (dados[loja] && !dados[loja].fim ? dados[loja] : null);
-  function abrir(loja, chaves, id) {
-    dados[loja] = { id, inicio: agora(), fim: null, itens: Object.fromEntries(chaves.map((k) => [k, null])), promocoes: null, promocoesLidas: 0, anuncios: 0, precos: [] };
+  function abrir(loja, chaves, id, { comPromocoes = true } = {}) {
+    dados[loja] = { id, inicio: agora(), fim: null, itens: Object.fromEntries(chaves.map((k) => [k, null])), promocoes: comPromocoes ? null : 'fora', promocoesLidas: 0, anuncios: 0, precos: [] };
     return dados[loja];
   }
   /** Volta aberta que ainda vale a pena continuar (até 3 horas depois de começar). */
@@ -67,7 +68,7 @@ function criarCicloLojas({ dados = {}, parciais = {}, agora = Date.now } = {}) {
   }
   function marcarPromocoes(loja, r) {
     const c = aberto(loja);
-    if (!c || c.promocoes === 'ok') return false;
+    if (!c || c.promocoes === 'ok' || c.promocoes === 'fora') return false;
     c.promocoes = respondeu(r) ? 'ok' : r.codigo;
     c.promocoesLidas = (r.produtos || []).length;
     return true;
@@ -77,7 +78,7 @@ function criarCicloLojas({ dados = {}, parciais = {}, agora = Date.now } = {}) {
     const c = dados[loja];
     if (!c) return null;
     const v = Object.values(c.itens), procurados = v.filter((x) => x === 'ok').length;
-    const falhas = [...v.filter((x) => x && x !== 'ok'), ...(c.promocoes && c.promocoes !== 'ok' ? [c.promocoes] : [])];
+    const falhas = [...v.filter((x) => x && x !== 'ok'), ...(c.promocoes && c.promocoes !== 'ok' && c.promocoes !== 'fora' ? [c.promocoes] : [])];
     const semTentar = v.some((x) => x === null) || c.promocoes === null;
     const vezes = new Map();
     for (const f of falhas) vezes.set(f, (vezes.get(f) || 0) + 1);

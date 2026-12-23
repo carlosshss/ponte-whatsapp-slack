@@ -9,6 +9,8 @@
  * Eventos: { tipo: 'mercado', loja, r, medida, digests } | { tipo: 'fotos', loja, produtos, digests }
  *   | { tipo: 'item', itemChave, item, respostas, novas, registrar, ciclos, pedidos } | { tipo: 'promocoes', loja, r, ciclo }
  *   | { tipo: 'lote', alvo, tipoLote, mercados, lojas, volta, pedidos, fechou, rs }
+ * As promoções das lojas (evento 'promocoes', com `medida`) têm horário, registro (leituras['promocoes:<loja>']) e trabalho
+ * próprios: na fila elas cedem a vez a qualquer outra leitura no fim de cada página, e continuam da página seguinte.
  * `dados` (gravado por quem chama): { apps, horarios, feitos, leituras, cicloLojas, itensParciais, paginasLidas }.
  * `lista()` devolve os itens prontos para procurar: [{ chave, nome, termo, termoChave, item }], ou null se ainda não há lista.
  */
@@ -20,6 +22,16 @@ const { criarCicloLojas } = require('./ciclo-lojas');
 
 const HORA = 3600000;
 const PADRAO = { mercados: ['07:00', '12:00', '18:00'], lojas: ['09:00', '14:00', '20:00'] };
+/**
+ * As promoções das lojas são lidas uma hora e meia depois da volta dos itens (que leva uns 45 minutos), nos dois primeiros
+ * horários do dia: seguem os horários das lojas, sem mais um ajuste para o dono cuidar.
+ */
+const DEPOIS_DOS_ITENS = 90;
+function horariosDasPromocoes(lojas) {
+  return [...new Set(lojas.slice(0, 2).map((h) => { const [a, b] = h.split(':').map(Number), m = (a * 60 + b + DEPOIS_DOS_ITENS) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }))].sort();
+}
+const dePromocoes = (loja) => 'promocoes:' + loja;
+const lojaDasPromocoes = (id) => (String(id).startsWith('promocoes:') ? String(id).slice(10) : null);
 const ROTULO_GRUPO = { mercados: 'Ofertas dos mercados', lojas: 'Preços das lojas' };
 const horariosDe = (A) => ({ mercados: A.horarios?.mercados || PADRAO.mercados, lojas: A.horarios?.lojas || PADRAO.lojas });
 
@@ -95,6 +107,8 @@ function montarPainel(A, { atual = null, progresso = null, fila = [] }, agora = 
       lojas: { ultimoSucesso: Math.max(0, ...apps.filter((x) => x.grupo === 'lojas').map((x) => x.ultimoSucesso)), proximoEm: proximoHorario(hs.lojas, agora()),
       naFila: apps.filter((x) => x.grupo === 'lojas').reduce((s, x) => s + x.naFilaQuantidade, 0), lendo: apps.some((x) => x.grupo === 'lojas' && x.lendo) } },
     apps,
+    promocoes: { horarios: horariosDasPromocoes(hs.lojas), proximoEm: proximoHorario(horariosDasPromocoes(hs.lojas), agora()),
+      lojas: Object.fromEntries(LOJAS.map((id) => [id, { lendo: atual?.chave === dePromocoes(id), naFila: fila.some((j) => j.chave === dePromocoes(id)), leitura: diario.resumo(dePromocoes(id)) }])) },
   };
 }
 /** Apps que pediram algo que só o dono resolve, para o aviso de saúde. */
@@ -118,6 +132,8 @@ function alvosDe(alvo) {
   if (alvo === 'mercados') return { mercados: MERCADOS, lojas: [] };
   if (alvo === 'lojas') return { mercados: [], lojas: LOJAS };
   if (alvo === 'tudo') return { mercados: MERCADOS, lojas: LOJAS };
+  if (alvo === 'promocoes') return { mercados: [], lojas: [], promocoes: LOJAS };
+  if (LOJAS.includes(lojaDasPromocoes(alvo))) return { mercados: [], lojas: [], promocoes: [lojaDasPromocoes(alvo)] };
   if (MERCADOS.includes(alvo)) return { mercados: [alvo], lojas: [] };
   if (LOJAS.includes(alvo)) return { mercados: [], lojas: [alvo] };
   return null;
@@ -137,9 +153,11 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
   for (const ev of recuperar) refazer(ev);
   // leitura já fechada não tem de onde continuar: o ponto que sobrou dela é lixo de uma queda no último instante
   if (pontos) for (const loja of MERCADOS) if (diario.de(loja).ultima?.situacao !== 'lendo') pontos.limpar(loja);
+  if (pontos) for (const loja of LOJAS) { const d = diario.de(dePromocoes(loja)); if (d.ultima?.situacao !== 'lendo' && !d.repetir) pontos.limpar(loja); }
   // leitura aberta no disco = cortada pelo reinício: diz isso no painel em vez de deixar o "Atualizado" antigo
   for (const loja of diario.fecharCortadas()) {
-    const u = diario.de(loja).ultima;
+    const u = diario.de(loja).ultima, promo = lojaDasPromocoes(loja);
+    if (promo) { diario.marcarRepeticao(loja, agora(), ...(pontos?.ler(promo) ? [u.tentativa] : [])); continue; }
     A.apps[loja] = { ...A.apps[loja], motivo: LA.frasePorque(u), parcial: u.situacao === 'parcial' };
     if (pontos?.ler(loja)) diario.marcarRepeticao(loja, agora(), u.tentativa); // continua de onde parou: não conta como falha
     else if (u.pedido === 'dono' && MERCADOS.includes(loja)) diario.marcarRepeticao(loja, agora()); // o horário tem a retomada dele
@@ -155,6 +173,7 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
 
   // ---------- a fila do celular ----------
   const fila = [];
+  const CEDEU = Symbol('cedeu a vez');
   let atual = null, rodando = false, cancelando = false;
   const lotes = [];
 
@@ -163,6 +182,7 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
     if (i < 0 || job.dono) return;
     fila.splice(i, 1);
     job.dono = true;
+    job.fundo = false;
     inserir(job);
   }
 
@@ -189,8 +209,8 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
     return novo;
   }
   function inserir(job) {
-    if (!job.dono) { fila.push(job); return; }
-    const i = fila.findIndex((j) => !j.dono);
+    if (job.fundo) { fila.push(job); return; }
+    const i = fila.findIndex((j) => (job.dono ? !j.dono : j.fundo)); // o trabalho de fundo (promoções) espera todos os outros
     if (i < 0) fila.push(job); else fila.splice(i, 0, job);
   }
   async function trabalhar() {
@@ -207,7 +227,8 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
         catch (e) { log(`! apps: ${atual.chave}: ${e.message}`); }
         const feito = atual;
         atual = null;
-        feito.pronto(r);
+        if (r === CEDEU) { const i = fila.findIndex((j) => j.fundo); fila.splice(i < 0 ? fila.length : i, 0, feito); } // volta na frente das outras promoções
+        else feito.pronto(r);
       }
       aoMudar();
     } finally { rodando = false; }
@@ -218,7 +239,7 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
     if (alvo && !quais) return 0;
     const doLote = new Set(lotes.filter((l) => pedido && l.pedidos.length === 1 && l.pedidos[0] === pedido).flatMap((l) => l.jobs));
     const alvos = quais ? [...quais.mercados, ...quais.lojas] : [];
-    const meu = (j) => (quais ? (j.chave.startsWith('item:') ? j.lojas.every((l) => alvos.includes(l)) : alvos.some((l) => jobDoApp(j, l)))
+    const meu = (j) => (quais?.promocoes ? quais.promocoes.some((l) => j.chave === dePromocoes(l)) : quais ? (j.chave.startsWith('item:') ? j.lojas.every((l) => alvos.includes(l)) : alvos.some((l) => jobDoApp(j, l)))
       : j.pedidos.length ? j.pedidos.every((p) => p === pedido) : doLote.has(j) && !lotes.some((l) => !l.pedidos.includes(pedido) && l.jobs.includes(j)));
     const fora = fila.filter(meu);
     for (const j of fora) {
@@ -429,17 +450,30 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
     ciclos.marcarItem(ev.itemChave, novas).forEach(medirLoja);
   }
   function jobPromocoes(loja, dono, lote) {
-    return pedir({ chave: 'promocoes:' + loja, dono, rotulo: `Lendo as promoções do app ${L.NOMES[loja].de}…`, rodar: async (job) => {
-      comecarLojas([loja], job);
-      const ev = { tipo: 'promocoes', loja, r: await apps.promocoesDaLoja(loja), ciclo: ciclos.id(loja) || lote.id };
+    return pedir({ chave: dePromocoes(loja), dono, fundo: !dono, rotulo: `Lendo as promoções do app ${L.NOMES[loja].de}…`, rodar: async (job) => {
+      const k = dePromocoes(loja);
+      if (!job.comecou) {
+        job.comecou = true;
+        if (lote.ciclo) comecarLojas([loja], job);
+        pontos?.abrir(loja);
+        diario.comecar(k, { tipo: 'promocoes', pedido: job.dono ? 'dono' : 'horario', horario: job.dono ? null : A.feitos.promocoes || null });
+        salvar();
+      }
+      job.ponto = pontos?.ler(loja) || job.ponto || { loja, partes: [] };
+      let r;
+      try { r = await apps.promocoesDaLoja(loja, { ponto: job.ponto, ceder: () => !!job.fundo && fila.some((j) => !j.fundo) }); }
+      catch (e) { diario.terminar(k, { parou: 'erro', codigo: 'erro', motivo: null }); pontos?.limpar(loja); throw e; }
+      if (r.codigo === 'cedeu') { log(`apps: ${loja}: as promoções esperam a outra leitura terminar (${r.paginas.length} páginas prontas)`); return CEDEU; }
+      const ev = { tipo: 'promocoes', loja, r, ciclo: ciclos.id(loja) || lote.id, medida: LA.medirPromocoes(r) };
       anotarPromocoes(ev);
       const decidido = await entregar(ev);
       salvar();
+      if (!diario.de(k).repetir) pontos?.limpar(loja); // vai tentar de novo: as páginas prontas ficam
       return decidido;
     } });
   }
-  function anotarPromocoes({ loja, r, ciclo }) {
-    if (r.produtos.length || (r.codigo && r.codigo !== 'semProduto')) anotarApp(loja, r, ciclo, 'promocoes', { situacao: 'lendo' });
+  function anotarPromocoes({ loja, r, medida }) {
+    if (medida && diario.de(dePromocoes(loja)).ultima?.situacao === 'lendo') diario.terminar(dePromocoes(loja), medida);
     if (ciclos.marcarPromocoes(loja, r)) medirLoja(loja);
   }
   /** Outro uso do celular na mesma fila (entregas e preços pedidos pelas compras). */
@@ -471,17 +505,19 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
       return { ok: true, repetido: true, mensagem: 'Na fila. Essa leitura já foi pedida.', fim: aberto.fim };
     }
     const lote = { id: `${alvo}:${agora()}:${lotes.length}`, alvo, jobs: [], pedidos: pedido ? [pedido] : [], inicio: agora(),
-      tipo: quais.lojas.length ? (dono ? 'consulta_item' : 'refresh_lote') : 'mercado' };
+      tipo: quais.promocoes ? 'promocoes' : quais.lojas.length ? (dono ? 'consulta_item' : 'refresh_lote') : 'mercado' };
     const ocupado = !!atual || fila.length > 0;
     for (const loja of quais.mercados) lote.jobs.push(jobMercado(loja, dono));
     if (quais.lojas.length) {
       lote.ciclo = true; lote.lojas = quais.lojas;
       const itens = lista();
       const chaves = itens.map((i) => i.chave);
-      for (const loja of quais.lojas) if (!lotes.some((l) => l.lojas?.includes(loja))) ciclos.abrir(loja, chaves, lote.id);
+      // as promoções têm horário próprio; no pedido do dono elas vêm junto
+      for (const loja of quais.lojas) if (!lotes.some((l) => l.lojas?.includes(loja))) ciclos.abrir(loja, chaves, lote.id, { comPromocoes: dono });
       for (const item of itens) pedirDaVolta(item, quais.lojas, dono, lote);
-      for (const loja of quais.lojas) lote.jobs.push(jobPromocoes(loja, dono, lote));
+      if (dono) for (const loja of quais.lojas) lote.jobs.push(jobPromocoes(loja, dono, lote));
     }
+    for (const loja of quais.promocoes || []) lote.jobs.push(jobPromocoes(loja, dono, lote));
     rodarLote(lote, quais);
     return { ok: true, mensagem: ocupado ? 'Na fila. Começo assim que terminar a leitura de agora.' : 'Começando a leitura dos apps.', fim: lote.fim };
   }
@@ -500,6 +536,7 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
     const lote = { id, alvo, jobs: [], pedidos: [pedido], inicio: agora(), rsAntes, tipo: quais.lojas.length ? 'consulta_item' : 'mercado', ...(lojas.length ? { ciclo: true, lojas } : {}) };
     for (const loja of quais.mercados) if (!lido(loja)) lote.jobs.push(jobMercado(loja, dono));
     if (lojas.length) pedirOQueFalta(lote, itens, lojas, dono);
+    for (const loja of quais.promocoes || []) if (!lido(dePromocoes(loja))) lote.jobs.push(jobPromocoes(loja, dono, lote));
     log(`apps: ${alvo}: retomando o pedido de onde parou (${lote.jobs.length} leituras)`);
     rodarLote(lote, quais);
     return lote.fim;
@@ -539,7 +576,7 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
       lotes.splice(lotes.indexOf(lote), 1);
       const fechou = (lote.lojas || []).filter((loja) => !lotes.some((l) => l.lojas?.includes(loja)));
       fechou.forEach(fecharLoja);
-      const r = await entregar({ tipo: 'lote', alvo: lote.alvo, tipoLote: lote.tipo, mercados: quais.mercados.length > 0, lojas: quais.lojas.length > 0, pedidos: lote.pedidos, fechou,
+      const r = await entregar({ tipo: 'lote', alvo: lote.alvo, tipoLote: lote.tipo, mercados: quais.mercados.length > 0, lojas: quais.lojas.length > 0, promocoes: !!quais.promocoes, pedidos: lote.pedidos, fechou,
         volta: lote.alvo === 'continua' || (lote.rsAntes && quais.lojas.length) ? { ...ciclos.contagem(LOJAS), ids: Object.fromEntries(LOJAS.map((l) => [l, A.cicloLojas[l]?.id || null])) } : null, // a volta inteira, não só o que faltava
         rs: [...(lote.rsAntes || []), ...rs] });
       salvar();
@@ -598,15 +635,29 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
     }
     return refeitos;
   }
+  /** O mesmo para as promoções: a loja que não chegou a ser lida no último horário volta para a fila, uma vez por execução. */
+  function retomarPromocoes() {
+    const id = A.feitos.promocoes, m = String(id || '').match(/^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2})$/);
+    if (!m) return;
+    const inicio = horaSp.inicioDoDia(m[1]) + (Number(m[2]) * 60 + Number(m[3])) * 60000;
+    if (!(inicio <= agora()) || agora() - inicio > 3 * HORA) return;
+    for (const loja of LOJAS) {
+      const k = dePromocoes(loja), d = diario.de(k);
+      if (retomados.has(id + '|' + k) || (d.ultima?.inicio || 0) >= inicio || d.repetir) continue;
+      retomados.add(id + '|' + k);
+      if (!esperando(k)) atualizar(k, { dono: false });
+    }
+  }
   /** Falha que passa sozinha (tela apagada, app que não abriu): nova tentativa 10 minutos depois, até 3 por horário. */
   function repetirFalhas() {
-    const quais = diario.paraRepetir().filter((loja) => !naFilaOuLendo(loja));
+    const quais = diario.paraRepetir().filter((id) => (lojaDasPromocoes(id) ? !esperando(id) : !naFilaOuLendo(id)));
     const lojas = LOJAS.filter((l) => quais.includes(l));
     if (lojas.length) continuarLojas(lojas);
     for (const loja of quais.filter((l) => MERCADOS.includes(l))) {
       log(`apps: ${loja}: nova tentativa (${diario.de(loja).repetir.tentativa - 1} de ${LA.REPETIR.vezes})`);
       atualizar(loja, { dono: false });
     }
+    for (const id of quais.filter(lojaDasPromocoes)) atualizar(id, { dono: false }); // só as páginas que faltam
     return quais;
   }
   /** Chamado de minuto em minuto: dispara a leitura do horário que chegou (uma vez, até 3 horas depois). */
@@ -627,12 +678,17 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
       atualizar(grupo, { dono: false });
       disparados.push(grupo);
     }
+    const promo = slotDe(horariosDasPromocoes(horarios().lojas));
+    if (promo && A.feitos.promocoes !== promo.id && promo.atraso * 60000 <= 3 * HORA) { A.feitos.promocoes = promo.id; salvar(); atualizar('promocoes', { dono: false }); }
+    else retomarPromocoes();
     repetirFalhas();
     lerFotosPendentes();
     return disparados;
   }
 
-  const naFilaOuLendo = (id) => (!!atual && jobDoApp(atual, id)) || fila.some((j) => jobDoApp(j, id));
+  /** Itens ou mercado; as promoções da mesma loja são outro trabalho (esperando). */
+  const naFilaOuLendo = (id) => [atual, ...fila].some((j) => j && !lojaDasPromocoes(j.chave) && jobDoApp(j, id));
+  const esperando = (chave) => [atual, ...fila].some((j) => j?.chave === chave);
 
   function situacao() {
     const lote = atual && lotes.find((l) => l.jobs.includes(atual));
@@ -642,4 +698,4 @@ function criarMotor({ dados: A, salvar = () => {}, apps, fotos: fotosEncarte, li
   return { atualizar, retomarPedido, pedirItem, pedirAvulso, cancelar, parar: () => (cancelando ? 'cancelado' : null), lerFotosPendentes, tique, retomarInterrompidas, configurar, horarios, situacao,
     painel: () => montarPainel(A, situacao(), agora), problemas: () => problemasDe(A), conexoes: () => conexoesDe(A, agora), ocioso: () => !atual && !fila.length };
 }
-module.exports = { criarMotor, montarPainel, problemasDe, conexoesDe, horariosDe, lerHorarios, validarHorarios, alvosDe, PADRAO, MERCADOS, LOJAS };
+module.exports = { criarMotor, horariosDasPromocoes, montarPainel, problemasDe, conexoesDe, horariosDe, lerHorarios, validarHorarios, alvosDe, PADRAO, MERCADOS, LOJAS };
