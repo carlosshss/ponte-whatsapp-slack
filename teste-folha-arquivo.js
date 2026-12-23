@@ -32,5 +32,7 @@ test('folha.json: grava de forma atômica com 600, recusa inválido, não regrav
   fs.writeFileSync(arq, JSON.stringify(errado)); assert.equal(Folha.atual(), null); assert.equal(Folha.ler(base), null);
   fs.writeFileSync(arq, '{ruim'); assert.equal(Folha.atual(), null);
   assert.equal(logs.length, 2); assert.ok(!logs.join().includes('7654'), 'o log não leva valores');
-  assert.match(fs.readFileSync(path.join(__dirname, '.gitignore'), 'utf8'), /^folha\.json$/m);
+  // a cópia que o publicador testa não leva o .gitignore: lá não há git para proteger
+  const ignorados = path.join(__dirname, '.gitignore');
+  if (fs.existsSync(ignorados) || fs.existsSync(path.join(__dirname, '.git'))) assert.match(fs.readFileSync(ignorados, 'utf8'), /^folha\.json$/m);
 });
