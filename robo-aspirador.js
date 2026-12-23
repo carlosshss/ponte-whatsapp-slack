@@ -768,11 +768,15 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
       if (!recarga && baixa && retomaSozinho(d)) {
         recarga = { desde: agora, cheioDesde: null, avisado: agora };
         prazo = Math.max(prazo, agora + T.recarga);
-        informar(job, `🔋 ${it.comodo}: bateria baixa (${Math.min(...vistas)}%); o robô voltou para carregar. Espero ele recarregar e retomar sozinho.`, true);
+        informar(job, `🔋 ${it.comodo}: bateria baixa (${Math.min(...vistas)}%); o robô voltou para carregar. Com ${BATERIA_RETOMA}% ele volta a limpar.`, true);
       }
       if (recarga) {
         pronto = 0;
         if (agora - recarga.avisado >= T.avisoRecarga) { recarga.avisado = agora; informar(job, `${it.comodo}: aguardando a recarga (bateria ${bat ?? '?'}%).`); }
+        // Decisão-do-dono (22/12/2026): com 60% ele volta a limpar. O robô diz que retoma sozinho, mas nunca retomou: quem manda é a Ponte
+        const daParaVoltar = NA_BASE.has(st) && bat != null && bat >= BATERIA_RETOMA && bat < CHEIA;
+        recarga.prontoDesde = daParaVoltar ? recarga.prontoDesde || agora : null;
+        if (saida && daParaVoltar && agora - recarga.prontoDesde >= T.cheioGraca) { saida.bateriaBaixa = Math.min(ultimaBat ?? VOLTA_SOZINHO, VOLTA_SOZINHO); return d; }
         if (NA_BASE.has(st) && (st === 'charge_done' || (bat != null && bat >= CHEIA))) {
           recarga.cheioDesde = recarga.cheioDesde || agora;
           if (agora - recarga.cheioDesde >= T.cheioGraca) { informar(job, `🔋 ${it.comodo}: carregado e o robô não retomou sozinho; considero a passada concluída.`, true); return d; }
@@ -795,7 +799,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
       await esperar(job, Math.max(T.enquete, 1));
       let d; try { d = await ler(); } catch { continue; }
       const st = d[DP.estado], b = bateria(d);
-      if (!avisou) { avisou = true; informar(job, `🔋 ${it.comodo}: bateria em ${b}%; espero carregar até ${BATERIA_RETOMA}% antes de seguir.`, true); }
+      if (!avisou && b < BATERIA_RETOMA) { avisou = true; informar(job, `🔋 ${it.comodo}: bateria em ${b}%; espero carregar até ${BATERIA_RETOMA}% antes de seguir.`, true); }
       if (st === 'fault') { await falhaConfirmada(job, d, `carregando antes de ${it.comodo}`); continue; }
       if (NA_BASE.has(st) && b >= BATERIA_RETOMA) { informar(job, `🔋 Bateria em ${b}%: sigo para ${it.comodo}.`, true); return d; }
       if (!mandou && ['standby', 'sleep', 'pause', 'paused'].includes(st)) { mandou = true; await garantirBase(job); }
@@ -1064,7 +1068,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
             if (saida.bateriaBaixa == null) break;
             if (refeitas >= 1) { informar(job, `${it.comodo}: a passada ${volta} terminou de novo com bateria baixa (${saida.bateriaBaixa}%); sigo o plano.`, true); break; }
             refeitas++;
-            informar(job, `${it.comodo}: o robô saiu com ${saida.bateriaBaixa}% e não retoma sozinho; carrego e refaço a passada ${volta}.`, true);
+            informar(job, `${it.comodo}: a bateria acabou no meio (${saida.bateriaBaixa}%); com ${BATERIA_RETOMA}% refaço a passada ${volta}.`, true);
             ultimo = await esperarCarga(job, it);
           }
           it.feitas = volta; mudou();

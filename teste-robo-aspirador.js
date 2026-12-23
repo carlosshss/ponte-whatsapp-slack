@@ -896,6 +896,27 @@ test('aspirador: reinício com o robô carregando na base: continua esperando os
   } finally { await r.cancelar(); await f.fechar(); }
 });
 
+test('aspirador: bateria acaba no meio do cômodo: com 60% na base a Ponte refaz a passada, uma vez só, sem esperar encher', async () => {
+  const f = await roboFalso({ limpezaMs: 100 }).iniciar();
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS });
+  const tem = (re) => (r.planoAtual()?.mensagens || []).filter((m) => re.test(m.texto || m)).length;
+  try {
+    f.mudar({ 6: 90 });
+    const inicio = await r.plano([{ comodo: 'Sala', passadas: 1 }], { terminarNaBase: true });
+    assert.ok(inicio.ok, JSON.stringify(inicio));
+    assert.ok(await esperarAte(() => f.comodosLimpos.length === 1, 5000));
+    f.mudar({ 6: 20 });
+    assert.ok(await esperarAte(() => tem(/bateria baixa \(20%\).*Com 60% ele volta/) === 1, 5000), JSON.stringify(r.planoAtual()));
+    f.mudar({ 6: 59 });
+    await new Promise((ok) => setTimeout(ok, 400));
+    assert.deepEqual(f.comodosLimpos, [1], 'com 59% ainda carrega');
+    f.mudar({ 6: 60 });
+    assert.ok(await esperarAte(() => f.comodosLimpos.length === 2, 5000), JSON.stringify(r.planoAtual()));
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 8000), JSON.stringify(r.planoAtual()));
+    assert.deepEqual(f.comodosLimpos, [1, 1]);
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
 test('aspirador: reinício com o robô pausado entre passadas: manda a próxima passada na hora', async () => {
   const f = await roboFalso({ limpezaMs: 100 }).iniciar();
   const pasta = pastaRobo(f.porta);
