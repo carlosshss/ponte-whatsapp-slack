@@ -68,7 +68,9 @@ function criarCoerencia({ estado, salvarEstado = () => {}, agora = Date.now, env
     const texto = contas.aPagar(hoje);
     const m = /^Total: (R\$ [^\s(]+)/m.exec(texto);
     const doTexto = /Nenhuma conta em aberto/.test(texto) ? 0 : m ? centavosDoTexto(m[1]) : null;
-    comparar('contas dos próximos 30 dias', { payload: doPayload, 'contas.contasDaJanela': janela, whatsapp: doTexto });
+    // a janela inclui a prestação da casa; o "Falta pagar" (painel e WhatsApp) a deixa à parte. Cada recorte só se compara com o seu igual
+    comparar('contas dos próximos 30 dias (com a casa)', { payload: doPayload, 'contas.contasDaJanela': janela });
+    comparar('contas dos próximos 30 dias', { payload: cent(t.contasProximos30.valor), whatsapp: doTexto });
     const partes = somaCent(p.aPagar.filter((x) => String(x.data).slice(0, 7) === p.mes));
     comparar('contas deste mês', { payload: cent(t.contasMes.valor), 'soma das contas do mês': partes });
     const soDaLista = somaCent(p.aPagar);
