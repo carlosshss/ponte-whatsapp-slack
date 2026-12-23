@@ -221,11 +221,26 @@ function lerBusca(loja, nos) {
 }
 
 // ---------- lojas: página de promoções ----------
+/**
+ * Cartão da Amazon: uma descrição só com selo, preço, preço anterior e nome; a entrega vem nos textos depois dela.
+ * "Com oferta especial" é o preço de quem assina o Prime. Faixa de preço ("R$ 10,00 - R$ 20,00") não é preço.
+ */
 function promocoesAmazon(nos) {
   const saida = [];
+  let p = null;
   for (const n of nos) {
-    const m = n.desc.match(/Preço da Oferta:\s*(R\$\s*[\d.]+,\d{2})(?:\s*De:\s*(R\$\s*[\d.]+,\d{2}))?\s*(.+)$/);
-    if (m) saida.push(produto('amazon', m[3], valor(m[1]), { de: m[2] ? valor(m[2]) : null }));
+    const m = n.desc.match(/(Preço da Oferta|Com oferta especial):\s*(R\$\s*[\d.]+,\d{2})(?:\s*De:\s*(R\$\s*[\d.]+,\d{2}))?\s*(.+)$/);
+    if (m) {
+      const prime = /especial/.test(m[1]);
+      p = /^(?:[-–]|até|a)\s*R\$/i.test(m[4]) ? null : produto('amazon', m[4], valor(m[2]), { de: m[3] ? valor(m[3]) : null, exclusiva: prime, condicao: prime ? 'só para assinante Prime' : null });
+      saida.push(p);
+      continue;
+    }
+    if (!p) continue;
+    if (/^title-/.test(n.id)) continue;
+    if (/^Entrega GR[ÁA]TIS/i.test(n.texto)) p.frete = 0;
+    else if (/^Entrega R\$/i.test(n.texto)) { const f = n.texto.match(/R\$\s*([\d.]+)(?:,(\d{2}))?/); if (f) p.frete = Number(f[1].replace(/\./g, '') + '.' + (f[2] || 0)); }
+    else if (/primeiro pedido/i.test(n.texto) && p.frete === 0) p.frete = null; // grátis só para quem nunca comprou: para os outros, o frete não aparece
   }
   return semRepetir(saida);
 }
