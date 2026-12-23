@@ -34,6 +34,11 @@ test('Mercado Livre: cupom, parcela e "a partir de" não viram preço nem frete;
     c('Sabão em Pó Bom 4kg', 41.5, 900, { depois: ['35% OFF no Pix', 'ou 52 Reais e 3 centavos em outros meios', 'Chegará segunda-feira'] }), [{ y: 2164, t: 'Frete', d: 'Frete grátis a partir de R$ 249.0' }]);
   assert.deepEqual(resumo(ps), [['Amaciante Bom 2 litros', 36.9, 49.9, 0, null], ['Sabão em Pó Bom 4kg', 41.5, null, null, 'no Pix']]);
 });
+test('Shopee: a condição vai com o preço certo e a marca de anúncio sai do nome', () => {
+  const c = CARTAO.shopee;
+  assert.deepEqual(resumo(ler('shopee', c('0 [Ad] Loção Hidratante Corporal Boa 400ml', 65.99, 300, { de: 189.9, depois: ['com cupom'] }), c('0Pano De Prato Bom Kit Com 10 Peças', 39.89, 700, { de: 49.99 }), c('0Sabonete Líquido Bom Refil 1 litro', 12.5, 1100, { depois: ['no Pix'] }))),
+    [['Loção Hidratante Corporal Boa 400ml', 65.99, 189.9, null, 'com cupom'], ['Pano De Prato Bom Kit Com 10 Peças', 39.89, 49.99, null, null], ['Sabonete Líquido Bom Refil 1 litro', 12.5, null, null, 'no Pix']]);
+});
 
 /**
  * Loja de mentira: cada página é uma lista de `n` produtos que anda 3 a cada gesto. O link (ou a aba, na Shopee) troca de página.

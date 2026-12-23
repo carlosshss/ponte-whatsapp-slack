@@ -262,15 +262,17 @@ function promocoesMercadoLivre(nos) {
 }
 function promocoesShopee(nos) {
   const saida = [];
-  let titulo = '', de = null;
+  let titulo = '', de = null, ultimo = null;
   for (const n of nos) {
     if (n.id === 'labelOriginalPrice') { de = valor(n.texto); continue; }
     if (n.id === 'labelActualPrice') {
       const preco = valor('R$ ' + n.texto);
-      if (titulo) saida.push(produto('shopee', titulo, preco, { de }));
+      const p = titulo ? produto('shopee', titulo, preco, { de }) : null;
+      saida.push(p); ultimo = p;
       titulo = ''; de = null; continue;
     }
-    if (!n.id && n.texto.length >= 25 && !/R\$|Pesquise aqui/.test(n.texto)) titulo = n.texto.replace(/^[0!\s]+(?=\D)/, '');
+    if (ultimo && /^(no Pix|com cupom)$/i.test(n.texto)) { ultimo.condicao = n.texto.toLowerCase().replace('pix', 'Pix'); continue; }
+    if (!n.id && n.texto.length >= 25 && !/R\$|Pesquise aqui/.test(n.texto)) { titulo = n.texto.replace(/^[0!\s]+(?=\D)/, '').replace(/^\s*\[Ad\]\s*/i, ''); ultimo = null; }
   }
   return semRepetir(saida);
 }
