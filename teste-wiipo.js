@@ -217,6 +217,22 @@ test('folhas gravadas: as lidas à mão não duplicam nem avisam; a primeira car
   assert.ok(!/900|1000|910/.test(x.logs.join('\n')), 'log sem valores');
 }));
 
+test('folhas gravadas: aumento atualiza o salário base; mês menor ou folha antiga não mexem nele', () => comPasta(async (x) => {
+  const F = x.nova(), com = (competencia, pagoEm, horas) => { const ev = evFolha(competencia, pagoEm); ev.folha = { ...ev.folha, proventos: { 'HORAS NORMAIS': horas }, descontos: { 'I.N.S.S.': 100 }, liquido: horas - 100 }; return ev; };
+  const base = () => folha.ler(x.base).salarioBase;
+  F.receber(com('2026-12', '2027-01-07', 600)); assert.equal(base(), 1000, 'mês com férias');
+  F.receber(com('2026-08', '2026-09-04', 1500)); assert.equal(base(), 1000, 'folha antiga');
+  F.receber(com('2027-01', '2027-02-05', 1200)); assert.equal(base(), 1200, 'aumento');
+}));
+
+test('wiipo: abrindo, a tela animada sem texto não gasta as tentativas; se nunca sai dela, para sem tocar', async () => {
+  let n = 0;
+  const c = wiipoFalso({ inicial: 'abrindo', atrapalha: (x) => { if (x.onde === 'abrindo' && ++n > 25) x.onde = 'inicio'; } }), { r, lidas } = await ler(c);
+  assert.deepEqual([r.codigo, lidas.length], [null, 5]);
+  const presa = wiipoFalso({ inicial: 'abrindo' }), fim = await ler(presa);
+  assert.deepEqual([fim.r.codigo, presa.toques], ['telaEstranha', []]);
+});
+
 test('folhas gravadas: uma ruim não impede as boas; arquivo ilegível não é regravado', () => comPasta(async (x) => {
   const F = x.nova(), ruim = evFolha('2026-09', '2026-10-06'); ruim.folha.liquido = 901;
   assert.equal(F.receber(ruim).guardada, false);

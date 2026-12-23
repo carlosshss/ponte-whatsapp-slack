@@ -52,6 +52,7 @@ function wiipoFalso({ folhas = FOLHAS(), oculto = true, inicial = 'inicio', sanf
         { t: f.titulo, x1: 60, x2: 1000, y: 570 + i * 330 - c.lista, h: 60, topo: 380, bt: 'linha', faz: () => { c.onde = 'holerite'; c.rolagem = 0; c.blocos.clear(); if (!naoTroca(f, c)) c.aberta = i; } }])];
     }
     if (c.onde === 'login') return [{ t: 'Digite seu CPF', x1: 60, x2: 1000, y: 700, h: 60 }, { t: 'Entrar', x1: 60, x2: 1000, y: 1200, h: 120, bt: 'PROIBIDO: Entrar' }];
+    if (c.onde === 'abrindo') return [{ t: '', x1: 0, x2: 1080, y: 0, h: 2400 }]; // tela animada, sem texto
     if (c.onde === 'termos') return [{ t: 'Atualizamos nossos termos de uso', d: 'content-terms-text-1', x1: 60, x2: 1000, y: 700, h: 60 }, { t: 'Aceitar e continuar', x1: 60, x2: 1000, y: 1200, h: 120, bt: 'PROIBIDO: Aceitar' }];
     if (c.onde === 'atualizar') return [{ t: 'Atualize o aplicativo para continuar', x1: 60, x2: 1000, y: 700, h: 60 }, { t: 'Atualizar', x1: 60, x2: 1000, y: 1200, h: 120, bt: 'PROIBIDO: Atualizar' }];
     if (c.onde === 'abrirCom') return [{ t: 'Abrir com', p: 'android', x1: 60, x2: 1000, y: 1500, h: 60 }, { t: 'Outro leitor', p: 'android', x1: 60, x2: 500, y: 1650, h: 100, bt: 'PROIBIDO: Outro leitor' },

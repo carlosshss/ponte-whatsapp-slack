@@ -18,7 +18,7 @@ const PACOTE = 'com.wiipo';
 const PACOTE_PDF = 'com.google.android.apps.docs';
 /** Área em que um item pode ser lido e tocado: abaixo do cabeçalho e acima da barra do app. */
 const TOPO = 160, BASE = 2060;
-const LIMITES = { esperas: 15, passo: 2000, telasLista: 12, telasFolha: 14, vezes: 2 };
+const LIMITES = { esperas: 15, passo: 2000, abrindo: 30, telasLista: 12, telasFolha: 14, vezes: 2 };
 const MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const BLOCOS = { proventos: 'content-payslip-resume-inf-button-2', descontos: 'content-payslip-resume-inf-button-1' };
 const LINHA = 'content-payslip-resume-inf-text', SELETOR = 'picker-choose-month-text-1', OLHO = 'button-toggle-show-values';
@@ -197,8 +197,10 @@ function criarAppWiipo({ capturar, olhar, sh, esperar, log = () => {}, limites =
   /** Espera uma das telas; login, atualização e tela desconhecida que não passa encerram a leitura. */
   async function chegar(...quais) {
     let q = '', nos = [];
-    for (let i = 0; i < l.esperas; i++) {
+    // abrindo, o app fica numa tela animada sem texto nenhum (15 s ou mais no S20): ela não gasta as tentativas, só o seu próprio prazo
+    for (let i = 0, abrindo = 0; i < l.esperas; i++) {
       nos = await tela(); q = qualTela(nos);
+      if (q === 'estranha' && abrindo < l.abrindo && !nos.some((n) => n.texto || n.desc)) { abrindo++; i--; await esperar(l.passo); continue; }
       if (quais.includes(q)) return { q, nos };
       if (q === 'atualizar' || (q === 'login' && i >= 2)) break; // o login pode aparecer um instante enquanto a sessão carrega
       await esperar(l.passo);

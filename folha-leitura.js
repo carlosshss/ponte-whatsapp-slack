@@ -50,6 +50,10 @@ function criarFolhaLeitura({ dados: D, salvar = () => {}, folha, base, avisar = 
     // o período do topo é o das férias mais recentes; o que já estava lá só sai se este recibo for de férias mais novas
     if (periodo && (!d.ferias || d.ferias.inicio < periodo.inicio)) d.ferias = periodo;
     if (!d.salarioBase) d.salarioBase = recibo?.salarioBase || Object.entries(f.proventos).find(([n]) => /^horas normais/i.test(n))?.[1];
+    // aumento: a mensal mais nova (ou o recibo de férias mais novo) mostra um salário maior. Menor não troca: pode ser mês com férias ou faltas
+    const maisNova = !antes.folhas.some((x) => x.tipo === f.tipo && x.competencia > f.competencia);
+    const mostrado = maisNova && f.tipo === 'mensal' ? Object.entries(f.proventos).find(([n]) => /^horas normais/i.test(n))?.[1] : maisNova ? recibo?.salarioBase : null;
+    if (mostrado > d.salarioBase) d.salarioBase = mostrado;
     if (!d.salarioBase) throw new Error('ainda não sei o salário base; entra na próxima conferência');
     if (!sai) { D.gravando = chave + ' ' + f.pagoEm; salvar(); }
     folha.gravar(base, d);
