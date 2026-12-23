@@ -184,7 +184,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
         if (tirarCancelada(e)) { if (k >= 0) compras.splice(k, 1); } else B.estornos = [...B.estornos, e].slice(-50);
         continue;
       }
-      if (!saida) { if (!primeira && v >= 1 && !ehMeu(t)) entradas.push({ valor: v, desc: String(t.description || '').slice(0, 40), data }); continue; }
+      if (!saida) { if (!primeira && v >= 1 && !ehMeu(t)) entradas.push({ valor: v, desc: require('./folha').nomeDoDeposito(require('./folha').atual(), { valor: v, data }) || String(t.description || '').slice(0, 40), data }); continue; }
       if (ehPagamentoFatura(t) || ehMeu(t)) continue; // pagamento de fatura e Pix entre contas minhas: nada a explicar
       { // saída reconhecida de uma conta de casa em aberto (destinatário ou referência): marca como paga
         const c = contas && (!primeira || data.startsWith(dia().slice(0, 7))) ? contas.casar(v, data, t) : null;

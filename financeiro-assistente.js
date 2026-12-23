@@ -161,7 +161,7 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
   else if (v.conta === null) alertas.push('leitura parcial: saldo em conta corrente ausente; não use zero como saldo');
   const saida = { ...base, status: v ? 'ok' : 'parcial', atualizacao, disponivel, compromissos, livre, faturas, atrasadas, previsoes, mes: v ? mes : { ...mes, nota: mes.nota + '; sem saldo lido, não use estes números como saldo' }, alertas };
   // Decisão-do-dono (21/12/2026, "Próximos 30 dias"; 23/12/2026, cartões e próximo salário): Falta pagar, Total a pagar e Pode gastar vêm do cálculo único do painel (totais-painel.js).
-  try { const t = require('./totais-painel').calcularTotais({}, new Date(agora), { contasPainel: p, livre: v }); saida.faltaPagar = t.faltaPagar; saida.cartoesAPagar = t.cartoes; saida.totalAPagar = t.totalAPagar; saida.podeGastar = t.podeGastar; } catch { /* sem totais: as métricas ficam indisponíveis */ }
+  try { const t = require('./totais-painel').calcularTotais({}, new Date(agora), { contasPainel: p, livre: v }); saida.faltaPagar = t.faltaPagar; saida.cartoesAPagar = t.cartoes; saida.totalAPagar = t.totalAPagar; saida.podeGastar = t.podeGastar; if (p.proventos) saida.previsoes.proventosDaEmpresa = p.proventos.itens.slice(0, 16).map((x) => ({ nome: x.nome, valor: x.valor, data: x.data, situacao: x.situacao || 'previsão' })); if (t.mes.entradas) saida.entradasDoMes = t.mes.entradas.map((x) => ({ nome: x.nome, valor: x.valor, nota: x.nota })); } catch { /* sem totais: as métricas ficam indisponíveis */ }
   saida.metricas = metricas(saida, { painel: p, livreDoPainel: v });
   return saida;
 }
@@ -194,7 +194,7 @@ const DEFINICOES = {
   a_receber_no_mes: 'entradas previstas para o mês (não entram no saldo livre)',
   falta_pagar_30_dias: 'contas em aberto que vencem nos próximos 30 dias (o mesmo "Falta pagar" do painel, totais-painel.js); inclui a prestação da casa; não inclui faturas de cartão',
   total_a_pagar_30_dias: 'Falta pagar + faturas de cartão que vencem nos próximos 30 dias ou já venceram (compras + parcelas do ciclo + fechada em aberto): o mesmo "Total a pagar" do painel',
-  pode_gastar_agora: 'saldo em conta corrente (sem reservas) + próximo salário previsto na janela − total a pagar dos próximos 30 dias (contas com a casa + cartões); VR e bonificação não entram (o mesmo "Pode gastar agora" do painel). Use esta métrica para "quanto posso gastar?"',
+  pode_gastar_agora: 'saldo em conta corrente (sem reservas) + próximo salário previsto na janela (pela folha de pagamento, quando há; podeGastar.salario.folha traz a conta e a faixa) − total a pagar dos próximos 30 dias (contas com a casa + cartões); VR e bonificação não entram (o mesmo "Pode gastar agora" do painel). Use esta métrica para "quanto posso gastar?"',
 };
 function metricas(s, { painel = null, livreDoPainel = null } = {}) {
   const snap = s.atualizacao && s.atualizacao.saldo && s.atualizacao.saldo.em ? s.atualizacao.saldo.em : null;
@@ -261,6 +261,8 @@ function projecaoDoPeriodo({ contas, periodo, agora = Date.now(), maxMeses = 24 
   const foraDoLimite = m <= ultimo ? `${m} em diante não foi projetado (limite de ${maxMeses} meses por pergunta)` : null;
   const saida = [], naoCobertos = [];
   let saldo = proj.saldo, confiavel = true;
+  // 13º e férias marcadas, pela folha de pagamento; o salário já vem dos lançamentos
+  let proventos = []; try { proventos = ((contas.proventosPrevistos && contas.proventosPrevistos(new Date(agora), maxMeses)) || { itens: [] }).itens.filter((x) => x.tipo !== 'salario'); } catch { proventos = []; }
   for (let mm = proj.mes; mm <= (meses[meses.length - 1] || proj.mes); mm = HSP.somarMeses(mm, 1)) {
     let linha;
     if (mm === proj.mes) {
@@ -273,9 +275,9 @@ function projecaoDoPeriodo({ contas, periodo, agora = Date.now(), maxMeses = 24 
       const entraL = doMes(p && p.aReceber), saiL = doMes(p && p.aPagar);
       const coberto = entraL.length + saiL.length > 0;
       if (!coberto) { naoCobertos.push(mm); confiavel = false; }
-      const entra = reais(somaC(entraL)), sai = reais(somaC(saiL));
+      const daFolha = proventos.filter((x) => x.mes === mm), entra = reais(somaC([...entraL, ...daFolha])), sai = reais(somaC(saiL));
       if (confiavel) saldo = reais(centavos(saldo) + centavos(entra) - centavos(sai));
-      linha = { mes: mm, entra, sai, contas: sai, faturas: null, saldoPrevistoFim: confiavel ? saldo : null, origem: 'lançamentos previstos do controle de contas', coberto,
+      linha = { mes: mm, entra, sai, contas: sai, faturas: null, saldoPrevistoFim: confiavel ? saldo : null, origem: 'lançamentos previstos do controle de contas', coberto, ...(daFolha.length ? { proventos: daFolha.map((x) => ({ nome: x.nome, valor: x.valor, data: x.data })) } : {}),
         ...(coberto ? {} : { motivo: 'nenhum lançamento previsto para este mês' }), ...(!confiavel && coberto ? { motivo: 'um mês anterior não tem lançamentos previstos: o saldo acumulado não é confiável' } : {}) };
     }
     if (meses.includes(mm)) saida.push(linha);

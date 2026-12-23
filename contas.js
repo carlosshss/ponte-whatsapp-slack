@@ -48,7 +48,7 @@ function lerFaturaCelesc(texto) {
   return { unidade: un[1].replace(/[.\-]+$/, ''), endereco: end.trim(), ref, venc: `${ve[3]}-${ve[2]}-${ve[1]}`, valor: Number(va[1].replace(/\./g, '').replace(',', '.')), consumo: kwh ? Number(kwh) : null };
 }
 
-function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = null, emails = null, enviar = async () => {}, pastaBackups = path.join(os.homedir(), 'Downloads') }) {
+function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = null, emails = null, enviar = async () => {}, pastaBackups = path.join(os.homedir(), 'Downloads'), folha = () => require('./folha').atual() }) {
   const C = (estado.contas = estado.contas || {});
   C.lanc = Array.isArray(C.lanc) ? C.lanc : []; C.seq = C.seq || C.lanc.reduce((m, l) => Math.max(m, l.n || 0), 0);
 
@@ -106,7 +106,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const modo = integracao ? 'integrada' : l.parcelaTotal ? 'parcelada' : l.serieId && l.fixo ? 'mensal' : regra === 'encerrada' ? 'encerrada' : regra === 'avulsa' ? 'avulsa' : (l.repeticaoInferida || (!l.serieId && l.estimado && l.tipo === 'despesa')) ? 'inferida' : 'avulsa';
     return { integracao, modo, protegida: !!integracao, parcelaNumero: l.parcelaNumero || null, parcelaTotal: l.parcelaTotal || null };
   }
-  const nova_ = { pago: false, conciliado: undefined, pagoEm: undefined, previsto: undefined, daFatura: undefined };
+  const nova_ = { pago: false, conciliado: undefined, pagoEm: undefined, previsto: undefined, daFatura: undefined, original: undefined, valorDoDono: undefined, dataDoDono: undefined };
   /** Energia, água, internet e lixo mudam de valor: até a conta nova chegar, vale o valor do mês anterior (estimado). */
   const VARIA = /^(energia|luz|celesc|agua|casan|net|internet|unifique|lixo)\b/;
   /**
@@ -281,13 +281,13 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
 
   function resumo(hoje = new Date()) {
     gerarFixos(hoje);
-    const mes = diaISO(hoje).slice(0, 7), l = doMes(mes);
+    const mes = diaISO(hoje).slice(0, 7), l = doMes(mes).map(visto);
     if (!C.lanc.length) return '📒 Ainda não tenho contas. Mande *contas importar* (lê o backup mais novo do contas-de-casa em Downloads) ou *nova conta luz 150 dia 10*.';
     const soma = (t, f = () => true) => l.filter((x) => x.tipo === t && f(x)).reduce((s, x) => s + x.valor, 0);
-    const ent = rendaDoMes(hoje).total, des = soma('despesa'), aPagar = soma('despesa', (x) => !x.pago), aReceber = soma('entrada', (x) => !x.pago);
+    const renda = rendaDoMes(hoje), ent = renda.total, des = soma('despesa'), aPagar = soma('despesa', (x) => !x.pago), aReceber = soma('entrada', (x) => !x.pago);
     const vazio = l.filter((x) => x.tipo === 'despesa').length === 0 ? `\n⚠️ Este mês ainda não tem despesas. Mande *contas copiar mes* para repetir as do mês passado.` : '';
     const kc = cartoes(), noK = kc ? kc.totalDevido : 0, conferir = kc ? kc.lista.filter((c) => c.aConferir).map((c) => c.nome) : [];
-    return `📒 Contas de ${p2(hoje.getMonth() + 1)}/${hoje.getFullYear()}${vazio}\nEntradas: ${brl(ent)}${aReceber ? ` (a receber ${brl(aReceber)})` : ''}\nDespesas: ${brl(des)} (a pagar ${brl(aPagar)})\n${kc ? `Faturas dos cartões, com as parcelas: ${brl(noK)}${conferir.length ? ` (incompleto, falta conferir ${conferir.join(', ')})` : ''}\n` : ''}Saldo previsto do mês: ${brl(ent - des - noK)}\nVeja *a pagar* para os vencimentos.`;
+    return `📒 Contas de ${p2(hoje.getMonth() + 1)}/${hoje.getFullYear()}${vazio}\nEntradas: ${brl(ent)}${aReceber ? ` (a receber ${brl(aReceber)})` : ''}${textoDeOndeVeio(renda.partes)}\nDespesas: ${brl(des)} (a pagar ${brl(aPagar)})\n${kc ? `Faturas dos cartões, com as parcelas: ${brl(noK)}${conferir.length ? ` (incompleto, falta conferir ${conferir.join(', ')})` : ''}\n` : ''}Saldo previsto do mês: ${brl(ent - des - noK)}\nVeja *a pagar* para os vencimentos.`;
   }
 
   /**
@@ -560,8 +560,9 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
    */
   function projecao(hoje = new Date()) {
     const HSP = require('./hora-sp'), h = HSP.dia(hoje), p = doPainel(hoje), v = livre(p), k = p.cartoes, mes = p.mes, pm = p.proximo.mes; if (!v || v.conta === null) return null;
-    const { somaMeses } = require('./cartoes'), soma = (l) => cent(l.reduce((s, x) => s + (Number(x.valor) || 0), 0)), curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, origem: origemDe(x), recorrencia: regraDe(x) }), ord = (a, b) => String(a.data).localeCompare(String(b.data));
-    const doProx = doMes(pm).filter((x) => !x.pago).sort(ord), entra = doProx.filter((x) => x.tipo === 'entrada').map(curto), contas = doProx.filter((x) => x.tipo === 'despesa').map(curto);
+    const { somaMeses } = require('./cartoes'), soma = (l) => cent(l.reduce((s, x) => s + (Number(x.valor) || 0), 0)), curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, origem: origemDe(x), recorrencia: regraDe(x), ...(x.folha ? { folha: x.folha } : {}) }), ord = (a, b) => String(a.data).localeCompare(String(b.data));
+    const doProx = doMes(pm).map(visto).filter((x) => !x.pago).sort(ord), proventos = (p.proventos ? p.proventos.itens : []).filter((x) => x.tipo !== 'salario').map((x) => ({ nome: x.nome, valor: x.valor, data: x.data, origem: 'previsto', situacao: x.situacao || 'previsão' })),
+      entra = [...doProx.filter((x) => x.tipo === 'entrada').map(curto), ...proventos.filter((x) => x.data.slice(0, 7) === pm)].sort(ord), contas = doProx.filter((x) => x.tipo === 'despesa').map(curto);
     const faltaMes = (p.aPagar || []).filter((x) => String(x.data).slice(0, 7) === mes).map((x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, vence: x.data, origem: 'compromisso' }));
     if (k && k.casa && !k.casa.paga && !(k.casa.n != null && faltaMes.some((x) => x.n === k.casa.n))) faltaMes.push({ nome: 'Casa', valor: k.casa.valor, data: null, vence: null, origem: 'compromisso' });
     const faturas = [], vencidasFaturas = []; let aMais = 0;
@@ -595,7 +596,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       const fecha = c.fecha; if (fecha && fecha > h && Number(c.aVista) > 0) aMais += Number(c.aVista) / Math.max(5, dias(h, somaMeses(fecha, -1))) * dias(fecha, h);
     }
     // Faturas vencidas de cartão não somem na virada: aparecem no grupo próprio e ficam no saldo conservador.
-    const entraMes = (p.aReceber || []).map((x) => ({ nome: x.nome, valor: x.valor, data: x.data, origem: 'previsao' }));
+    const entraMes = [...(p.aReceber || []), ...proventos.filter((x) => x.data.slice(0, 7) === mes)].map((x) => ({ nome: x.nome, valor: x.valor, data: x.data, origem: 'previsao' }));
     const disponivel = v.conta, reservas = v.guardado || 0;
     const vencidas = [
       ...(p.atrasadas || []).map((x) => ({ tipo: 'conta', nome: x.nome, valor: x.valor, vence: x.data })),
@@ -650,7 +651,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const p = projecao(hoje); if (!p) return '🏦 Ainda não li o saldo do banco. Tente em alguns minutos.' + avisoSemSaldo();
     const t = p.totais, sinal = (x) => (x < 0 ? '🔴 -' : '🟢 +') + brl(Math.abs(x)), nomes = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
     const nome = nomes[Number(p.mes.slice(5)) - 1];
-    return `🔮 *${nome[0].toUpperCase() + nome.slice(1)}*${p.semDados ? `\nNenhuma conta ou entrada lançada para ${nome}.` : ''}\nEntra (previsão): 🟢 +${brl(t.entra)}\nContas (previsão): 🔴 -${brl(t.contas)}\nCartões até agora (compromisso, faturas ${lidoEm(p.leituras.faturas, true)}): 🔴 -${brl(t.cartoes)}\nSó o mês (previsão): ${sinal(p.doMes)}\n\nDisponível hoje (saldo ${lidoEm(p.leituras.saldo)}): ${sinal(p.disponivel)}${t.faltaMes ? `\nAinda falta pagar este mês (compromisso): 🔴 -${brl(t.faltaMes)}` : ''}${t.entraMes ? `\nAinda entra este mês (previsão): 🟢 +${brl(t.entraMes)}` : ''}\n*Saldo no fim do mês que vem (previsão): ${sinal(p.saldo)}*${p.noRitmo ? `\nSe os cartões seguirem neste ritmo (previsão): ${sinal(p.noRitmo.saldo)}` : ''}${p.antigas.qtd ? `\nContas de meses anteriores em aberto: ${brl(p.antigas.total)} (${p.antigas.qtd}) — não entram no disponível.` : ''}${leituraFalhou('do saldo', p.leituras.saldo)}${leituraFalhou('das faturas', p.leituras.faturas)}`;
+    return `🔮 *${nome[0].toUpperCase() + nome.slice(1)}*${p.semDados ? `\nNenhuma conta ou entrada lançada para ${nome}.` : ''}\nEntra (previsão): 🟢 +${brl(t.entra)}${p.entra.some((x) => x.folha || x.situacao) ? ` (${p.entra.map((x) => `${x.nome} ${brl(x.valor)}`).join(', ')})` : ''}\nContas (previsão): 🔴 -${brl(t.contas)}\nCartões até agora (compromisso, faturas ${lidoEm(p.leituras.faturas, true)}): 🔴 -${brl(t.cartoes)}\nSó o mês (previsão): ${sinal(p.doMes)}\n\nDisponível hoje (saldo ${lidoEm(p.leituras.saldo)}): ${sinal(p.disponivel)}${t.faltaMes ? `\nAinda falta pagar este mês (compromisso): 🔴 -${brl(t.faltaMes)}` : ''}${t.entraMes ? `\nAinda entra este mês (previsão): 🟢 +${brl(t.entraMes)}` : ''}\n*Saldo no fim do mês que vem (previsão): ${sinal(p.saldo)}*${p.noRitmo ? `\nSe os cartões seguirem neste ritmo (previsão): ${sinal(p.noRitmo.saldo)}` : ''}${p.antigas.qtd ? `\nContas de meses anteriores em aberto: ${brl(p.antigas.total)} (${p.antigas.qtd}) — não entram no disponível.` : ''}${leituraFalhou('do saldo', p.leituras.saldo)}${leituraFalhou('das faturas', p.leituras.faturas)}`;
   }
   function textoLivre() {
     const p = doPainel(), v = livre(p); if (!v) return '🏦 Ainda não li o saldo do banco. Tente em alguns minutos.' + avisoSemSaldo();
@@ -815,6 +816,69 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
 
   // ---------- renda do mês (regra do dono: só salário/bonificação da Viacredi e o VR do RecargaPay) ----------
   const ehSalario = (l) => l.tipo === 'entrada' && /^salario/.test(norm(l.nome)), ehVR = (l) => l.tipo === 'entrada' && /^(vr|vale)\b/.test(norm(l.nome));
+  // ---------- previsão pela folha de pagamento (folha.js): calculada na leitura, o lançamento do dono não é regravado ----------
+  /** O dono escreveu o valor deste mês? O valor corrigido vale só para o mês dele; a repetição criada a partir dele não herda. */
+  function valorDoDono(l) {
+    if (l.valorDoDono) return true;
+    const o = l.original; if (!o || o.valor === (l.previsto || l.valor)) return false;
+    return !C.lanc.some((x) => x !== l && x.serieId && x.serieId === l.serieId && x.data < l.data && x.original && x.original.em === o.em); // cópia antiga da edição de outro mês
+  }
+  const dadosDaFolha = () => { try { return folha() || null; } catch { return null; } };
+  const previsaoDoMes = (mes) => { const d = dadosDaFolha(); return d ? require('./folha').previsaoDoPagamento(d, mes) : null; };
+  /** O lançamento como deve ser lido: salário ainda não recebido ganha o valor e a data da folha. Os outros passam iguais. */
+  function visto(l) {
+    if (!ehSalario(l) || l.pago || l.conciliado) return l;
+    const mes = l.data.slice(0, 7), p = previsaoDoMes(mes);
+    if (!p || !p.ok || C.lanc.some((x) => x !== l && ehSalario(x) && x.data.slice(0, 7) === mes)) return l;
+    const doDono = valorDoDono(l), { ok, valor, data, ...conta } = p;
+    return { ...l, valor: doDono ? l.valor : valor, data: l.dataDoDono ? l.data : data, ...(doDono ? {} : { folha: conta }) };
+  }
+  /** O salário esperado do mês, para separar salário de bonificação: o do dono, o da folha ou o anotado. */
+  function salarioEsperado(l) {
+    const p = valorDoDono(l) ? null : previsaoDoMes(l.data.slice(0, 7));
+    return p && p.ok ? p.valor : l.previsto || l.valor;
+  }
+  /** "Férias", "13º salário"... quando o depósito casa com uma folha; senão ''. */
+  const nomePelaFolha = (x) => require('./folha').nomeDoDeposito(dadosDaFolha(), x);
+  /** Salário cheio: o que a folha chama de salário ou, sem folha dele, a partir de 80% do esperado. Férias e 13º nunca contam. */
+  const ehSalarioCheio = (x, esperado) => { const n = nomePelaFolha(x); return n ? n === 'Salário' : x.valor >= esperado * 0.8; };
+  /**
+   * Tudo o que a empresa deve pagar, mês a mês: salário (o valor do dono vence, o recebido sai), 13º e férias marcadas.
+   * null sem folha. Só o próximo salário entra no "Pode gastar agora"; 13º e férias ficam em Próximo mês e Longo prazo.
+   */
+  function proventosPrevistos(hoje = new Date(), meses = 12) {
+    const d = dadosDaFolha(); if (!d) return null;
+    const F = require('./folha'), h = require('./hora-sp').dia(hoje), caidos = C.renda ? C.renda.salario || [] : [];
+    const r = F.projetar(d, { hoje: h, meses, caiu: (f) => caidos.some((x) => F.casa(f, x)) }), itens = [];
+    for (const x of r.itens) {
+      if (x.tipo !== 'salario') { itens.push(x); continue; }
+      const l = C.lanc.find((y) => ehSalario(y) && y.data.slice(0, 7) === x.mes);
+      if (!l) { if (x.mes > h.slice(0, 7)) itens.push(x); continue; }
+      if (l.pago || l.conciliado) continue;
+      const v = visto(l); itens.push(v.folha ? x : { tipo: x.tipo, nome: x.nome, mes: x.mes, data: v.data, valor: v.valor, situacao: 'valor anotado por você' });
+    }
+    return { itens: itens.sort((a, b) => a.data.localeCompare(b.data)), motivo: r.motivo, diasRestantes: r.diasRestantes, historico: previstoReal() };
+  }
+  /** Previsto x real: guarda a última previsão antes de a folha sair e, depois, o que caiu. O reembolso não conta como erro. */
+  function guardarPrevistos(hoje, doMesRecebido, adiantado) {
+    const d = dadosDaFolha(); if (!d) return;
+    const F = require('./folha'), P = (C.folhaPrevistos = C.folhaPrevistos || {}), h = require('./hora-sp').dia(hoje), mes = h.slice(0, 7);
+    for (const x of F.projetar(d, { hoje: h, meses: 3 }).itens) if (!x.situacao) { const k = x.tipo + '|' + x.mes, a = P[k] || {}; if (a.real === undefined && a.previsto !== x.valor) P[k] = { ...a, nome: x.nome, previsto: x.valor, em: h }; }
+    const caiu = (k, x) => { const p = P[k]; if (!p || p.real !== undefined) return; const re = (F.partesDoDeposito(d, x) || []).find((y) => y.nome === 'Reembolso'); Object.assign(p, { real: x.valor, realEm: x.data, ...(re ? { reembolso: re.valor } : {}) }); };
+    if (doMesRecebido) caiu('salario|' + mes, doMesRecebido);
+    if (adiantado) caiu('salario|' + require('./hora-sp').somarMeses(mes, 1), adiantado);
+    const TIPO = { 'Adiantamento do 13º': '13a', '13º salário': '13b', 'Férias': 'ferias' };
+    for (const x of C.renda.salario) { const t = TIPO[nomePelaFolha(x)]; if (t) caiu(t + '|' + mes, x); }
+    for (const k of Object.keys(P).sort((a, b) => a.split('|')[1].localeCompare(b.split('|')[1])).slice(0, -36)) delete P[k];
+  }
+  const previstoReal = () => Object.entries(C.folhaPrevistos || {}).filter(([, p]) => p.real !== undefined)
+    .map(([k, p]) => ({ mes: k.split('|')[1], nome: p.nome, previsto: p.previsto, real: p.real, reembolso: p.reembolso || 0, diferenca: cent(p.real - (p.reembolso || 0) - p.previsto) }))
+    .sort((a, b) => b.mes.localeCompare(a.mes)).slice(0, 12);
+  /** De onde veio, em uma linha, só quando há mais de um depósito com nome da folha (WhatsApp). */
+  function textoDeOndeVeio(partes) {
+    if (!(partes || []).some((x) => x.mov && nomePelaFolha(x.mov))) return '';
+    return '\n' + partes.map((x) => `  • ${x.nome}: ${brl(x.valor)} (${x.nota})`).join('\n');
+  }
   /** Lê o extrato do mês inteiro e guarda a renda; o salário e o VR anotados passam a ter o valor que caiu. */
   function atualizarRenda(trs, nomes = {}, hoje = new Date()) {
     const mes = diaISO(hoje).slice(0, 7);
@@ -822,34 +886,42 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     C.renda = { ...r, em: Date.now() };
     for (const [l, itens] of [[doMes(mes).find(ehSalario), r.salario], [doMes(mes).find(ehVR), r.vr]]) {
       if (!l || !itens.length) continue;
-      const total = cent(itens.reduce((s, x) => s + x.valor, 0)), prev = l.previsto || l.valor;
-      if (ehSalario(l) && Math.max(...itens.map((x) => x.valor)) < prev * 0.8) continue; // por enquanto só veio bonificação
+      const total = cent(itens.reduce((s, x) => s + x.valor, 0));
+      if (ehSalario(l) && !itens.some((x) => ehSalarioCheio(x, salarioEsperado(l)))) continue; // por enquanto só veio bonificação, férias ou 13º
       if (Math.abs(total - l.valor) >= 0.01 && !l.previsto) l.previsto = l.valor;
       l.valor = total; l.pago = true; l.pagoEm = itens[0].data; l.conciliado = itens[0].id;
     }
     // Salário do mês que vem que caiu adiantado, ainda neste mês (dia previsto em fim de semana ou feriado): já está no saldo, então deixa
-    // de ser previsão. O primeiro do mês é o deste mês; bonificação (menos de 80% do previsto) não conta.
-    const HSP = require('./hora-sp'), prox = doMes(HSP.somarMeses(mes, 1)).filter(ehSalario).sort((a, b) => a.data.localeCompare(b.data))[0];
+    // de ser previsão. O primeiro do mês é o deste mês; bonificação (menos de 80% do previsto), férias e 13º não contam.
+    const HSP = require('./hora-sp'); let adiantado = null; const prox = doMes(HSP.somarMeses(mes, 1)).filter(ehSalario).sort((a, b) => a.data.localeCompare(b.data))[0];
     if (prox && !prox.pago && !prox.recebidoAntes) {
-      const cheios = r.salario.filter((x) => x.valor >= prox.valor * 0.8).sort((a, b) => a.data.localeCompare(b.data));
-      const caiu = cheios.slice(1).find((x) => x.data >= HSP.somarDias(prox.data, -10));
-      if (caiu) { prox.pago = true; prox.pagoEm = caiu.data; prox.recebidoAntes = { id: caiu.id, data: caiu.data, valor: caiu.valor }; }
+      const previsto = visto(prox), cheios = r.salario.filter((x) => ehSalarioCheio(x, previsto.valor)).sort((a, b) => a.data.localeCompare(b.data));
+      const caiu = cheios.slice(1).find((x) => x.data >= HSP.somarDias(previsto.data, -10));
+      if (caiu) { adiantado = caiu; prox.pago = true; prox.pagoEm = caiu.data; prox.recebidoAntes = { id: caiu.id, data: caiu.data, valor: caiu.valor }; }
     }
+    const l = doMes(mes).find(ehSalario);
+    guardarPrevistos(hoje, l && !l.recebidoAntes ? r.salario.filter((x) => x !== adiantado && ehSalarioCheio(x, salarioEsperado(l))).sort((a, b) => a.data.localeCompare(b.data))[0] : null, adiantado);
     salvarEstado(); return C.renda;
   }
   /** O próximo salário previsto: o primeiro lançamento de salário ainda não recebido, de hoje até o fim da janela. Um só; VR e bonificação não contam. */
   function proximoSalario(hoje = new Date()) {
     const HSP = require('./hora-sp'), h = HSP.dia(hoje), limite = HSP.somarDias(h, JANELA_DIAS);
-    const l = C.lanc.filter((x) => ehSalario(x) && !x.pago && !x.conciliado && x.data >= h && x.data <= limite && Number(x.valor) > 0).sort((a, b) => a.data.localeCompare(b.data))[0];
-    return l ? { n: l.n, nome: l.nome, valor: cent(Number(l.valor)), data: l.data } : null;
+    const l = C.lanc.filter((x) => ehSalario(x) && !x.pago && !x.conciliado).map(visto).filter((x) => x.data >= h && x.data <= limite && Number(x.valor) > 0).sort((a, b) => a.data.localeCompare(b.data))[0];
+    if (!l) return null;
+    const p = l.folha ? null : previsaoDoMes(l.data.slice(0, 7)); // a folha existe mas não serviu: diz por quê
+    return { n: l.n, nome: l.nome, valor: cent(Number(l.valor)), data: l.data, ...(l.folha ? { folha: l.folha } : {}), ...(p && !p.ok ? { semFolha: p.motivo } : {}) };
   }
   /** O que entra no mês. Enquanto não cai, vale o previsto; VR que não caiu até o dia 5 não conta. Sem leitura do banco, vale o que foi anotado. */
   function rendaDoMes(hoje = new Date()) {
-    const mes = diaISO(hoje).slice(0, 7), l = doMes(mes), r = C.renda && C.renda.mes === mes ? C.renda : null, soma = (a) => cent(a.reduce((s, x) => s + x.valor, 0));
+    const mes = diaISO(hoje).slice(0, 7), l = doMes(mes).map(visto), r = C.renda && C.renda.mes === mes ? C.renda : null, soma = (a) => cent(a.reduce((s, x) => s + x.valor, 0));
     if (!r && !C.renda) return { total: soma(l.filter((x) => x.tipo === 'entrada')), partes: null };
     const s = l.find(ehSalario), v = l.find(ehVR), partes = [], dia = (x) => x.data.slice(8) + '/' + x.data.slice(5, 7);
     const mov = (x) => ({ data: x.data, valor: x.valor, conta: x.conta || '', descricao: x.descricao || '' }); // a movimentação do banco, para o painel detalhar
-    for (const x of r ? r.salario : []) partes.push({ nome: s && x.valor < (s.previsto || s.valor) * 0.8 ? 'Bonificação' : 'Salário', valor: x.valor, nota: 'caiu ' + dia(x), mov: mov(x) });
+    for (const x of r ? r.salario : []) {
+      const pelaFolha = require('./folha').partesDoDeposito(dadosDaFolha(), x); // o reembolso que veio no mesmo depósito aparece separado; a soma é a mesma
+      if (pelaFolha) partes.push(...pelaFolha.map((y) => ({ ...y, nota: 'caiu ' + dia(x) + (y.nome === 'Reembolso' ? ', no mesmo depósito' : ''), mov: mov(x) })));
+      else partes.push({ nome: s && !ehSalarioCheio(x, salarioEsperado(s)) ? 'Bonificação' : 'Salário', valor: x.valor, nota: 'caiu ' + dia(x), mov: mov(x) });
+    }
     if (s && !(s.recebidoAntes && s.pago) && !partes.some((x) => x.nome === 'Salário')) partes.push({ nome: 'Salário', valor: s.valor, nota: 'previsto' });
     for (const x of r ? r.vr : []) partes.push({ nome: 'VR', valor: x.valor, nota: 'caiu ' + dia(x), mov: mov(x) });
     if (v && !(r && r.vr.length) && hoje.getDate() <= 5) partes.push({ nome: 'VR', valor: v.valor, nota: 'previsto' });
@@ -899,8 +971,8 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   function doPainel(hoje = new Date(), { trs = null } = {}) {
     gerarFixos(hoje);
     const HSP = require('./hora-sp'), hj = HSP.partes(hoje) || { ano: hoje.getFullYear(), mes: hoje.getMonth() + 1, dia: hoje.getDate() };
-    const h = `${hj.ano}-${p2(hj.mes)}-${p2(hj.dia)}`, mes = h.slice(0, 7), ant = HSP.somarMeses(mes, -1), l = doMes(mes);
-    const curto = (x) => ({ ...(x.vencPadrao && !x.vencDaFatura && !x.daFatura && !x.vencInformado ? { vencPadrao: true } : {}), ...(x.pago && x.pagoEm ? { pagaEm: x.pagoEm } : {}), n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago, ...(x.valorBanco != null ? { valorBanco: x.valorBanco } : {}) }), ord = (a, b) => a.data.localeCompare(b.data);
+    const h = `${hj.ano}-${p2(hj.mes)}-${p2(hj.dia)}`, mes = h.slice(0, 7), ant = HSP.somarMeses(mes, -1), l = doMes(mes).map(visto);
+    const curto = (x) => ({ ...(x.vencPadrao && !x.vencDaFatura && !x.daFatura && !x.vencInformado ? { vencPadrao: true } : {}), ...(x.pago && x.pagoEm ? { pagaEm: x.pagoEm } : {}), n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago, ...(x.folha ? { folha: x.folha } : {}), ...(x.valorBanco != null ? { valorBanco: x.valorBanco } : {}) }), ord = (a, b) => a.data.localeCompare(b.data);
     const soma = (t) => Math.round(l.filter((x) => x.tipo === t).reduce((s, x) => s + x.valor, 0) * 100) / 100;
     const fins = Object.values(C.fin || {}), f = contratoDaCasa() || fins[0], k = cartoes();
     // o contrato lido do banco diz se a prestação do mês foi paga; em aberto, ela está na lista de contas como as outras
@@ -912,7 +984,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const totalDevidoCartoes = k ? (Number.isFinite(Number(k.totalDevido)) ? cent(Number(k.totalDevido)) : cent(doCartao + (Number(k.totalParcelas) || 0))) : 0;
     // "Como o mês fecha": as contas já com a casa e as faturas já com as parcelas. `despesas` (sem a casa) e `parceladas` (parcelas + casa) são as partes de antes.
     const fechamento = { contas: cent(despesas + (casaMes ? casaMes.valor : 0)), faturas: totalDevidoCartoes, faturasIncompletas: !!k && k.lista.some((c) => c.aConferir) };
-    const renda = rendaDoMes(hoje);
+    const renda = rendaDoMes(hoje), proventos = proventosPrevistos(hoje);
     const noBanco = pagamentosVistos(trs, mes);
     // a conta que saiu da lista continua no painel com valor, data e de onde veio o valor
     const foraDoCartao = C.lanc.filter((x) => noCartao(x) && x.data.slice(0, 7) >= ant).sort((a, b) => b.data.localeCompare(a.data));
@@ -965,9 +1037,9 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     };
     const atrasadas = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && !ehPrestacaoCasa(x) && x.data.slice(0, 7) < mes).sort(ord).map(curto);
     const pm = HSP.somarMeses(mes, 1), aProx = doMes(pm).filter((x) => x.tipo === 'despesa').sort(ord).map(curto);
-    const entradasProx = doMes(pm).filter((x) => x.tipo === 'entrada').sort(ord).map(curto);
+    const entradasProx = doMes(pm).map(visto).filter((x) => x.tipo === 'entrada').sort(ord).map(curto);
     return {
-      mes, hoje: h, faturasPagasApi: Object.fromEntries([...faturasPagasApi.entries()].map(([m, v]) => [m, { ...v, itens: v.itens.slice(0, 20) }])), entradas: renda.total, renda: renda.partes, entradasLancadas, entradasRecebidas, entradasPrevistas: cent(entradasLancadas - entradasRecebidas), despesas, saldo: cent(renda.total - fechamento.contas - fechamento.faturas), fechamento, proximoSalario: proximoSalario(hoje),
+      mes, hoje: h, faturasPagasApi: Object.fromEntries([...faturasPagasApi.entries()].map(([m, v]) => [m, { ...v, itens: v.itens.slice(0, 20) }])), entradas: renda.total, renda: renda.partes, entradasLancadas, entradasRecebidas, entradasPrevistas: cent(entradasLancadas - entradasRecebidas), despesas, saldo: cent(renda.total - fechamento.contas - fechamento.faturas), fechamento, proximoSalario: proximoSalario(hoje), ...(proventos ? { proventos } : {}),
       cartoes: k ? {
         ...k, total: cent(doCartao), totalDevido: totalDevidoCartoes, parceladas, casa: casaMes,
         // os mesmos totais separados por ciclo, para a Visão geral não misturar fatura aberta e fechada
@@ -1062,12 +1134,18 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const v = Number(String(valor ?? '').replace(',', '.'));
     if (!(v > 0 && v < 1e7)) return { ok: false, texto: 'Informe um valor maior que zero.' };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data)) || !Number.isFinite(Date.parse(data))) return { ok: false, texto: 'Data inválida.' };
+    // o campo abre com o que a folha prevê: só o que ele mudou passa a ser dele; o resto continua acompanhando a folha
+    const tela = visto(l), pelaFolha = tela !== l;
     if (!l.original) l.original = { valor: l.valor, data: l.data, em: Date.now() };
-    l.valor = Math.round(v * 100) / 100;
+    if (!pelaFolha) l.valor = Math.round(v * 100) / 100;
+    else {
+      if (Math.abs(v - tela.valor) >= 0.005) { l.valor = Math.round(v * 100) / 100; l.valorDoDono = true; }
+      if (data === tela.data) data = l.data; else l.dataDoDono = true;
+    }
     const dia = Number(data.slice(8));
     // o dia que o dono confirmar vale também para os próximos meses da mesma conta que ainda não tinham vencimento
     // salvar só o valor de uma conta no dia padrão não conta como confirmar o vencimento
-    const confirmou = !(l.vencPadrao && data === l.data);
+    const confirmou = !((l.vencPadrao || pelaFolha) && data === l.data);
     if (confirmou) {
       for (const o of C.lanc) {
         if (o === l || o.tipo !== l.tipo || o.nome !== l.nome || o.pago || o.data.slice(0, 7) <= data.slice(0, 7) || !(o.vencPadrao || semVencimento(o))) continue;
@@ -1177,7 +1255,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return null;
   }
 
-  return { editar, quitarMes, configurarRecorrencia, apagarLancamento, registrarIntegrada, contasDaJanela, doPainel, contasEmAberto, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, historicoEnergia, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
+  return { editar, quitarMes, configurarRecorrencia, apagarLancamento, registrarIntegrada, contasDaJanela, doPainel, contasEmAberto, projecao, proventosPrevistos, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, historicoEnergia, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
 }
 
 module.exports = { criarContas, lerFaturaCelesc };

@@ -205,6 +205,31 @@ function abrirComoCalculamos(d) {
 /** Uma conta de somar e tirar: linhas e o resultado em destaque. */
 const contaDeSomar = (linhas, resultado) => el('div', { class: 'din-soma' }, linhas.filter(Boolean).map(([nome, valor, apoio]) => el('div', { class: 'din-soma-linha' }, el('span', {}, nome, apoio ? el('small', {}, apoio) : null), el('span', { class: 'din-soma-valor' }, valor))),
   el('div', { class: 'din-soma-linha din-soma-total' }, el('strong', {}, resultado[0]), el('strong', { class: 'din-soma-valor' }, resultado[1])));
+/** A conta do salário previsto pela folha: base, o que já foi pago nas férias, descontos e o líquido. Sempre "previsão". */
+function contaDaFolha(s) {
+  const f = s && s.folha, c = f && f.conta;
+  if (!f) return s && s.semFolha ? el('p', { class: 'suave' }, 'Salário anotado: não usei a folha porque ' + s.semFolha + '.') : null;
+  if (!c) return null;
+  if (f.situacao) return el('section', { class: 'din-folha', 'aria-label': 'Folha do salário' }, el('h3', {}, 'Folha de ' + nomeMes(f.competencia)),
+    contaDeSomar([['Proventos', reais(c.proventos)], ['− Descontos', reais(c.descontos)]], ['Líquido da folha', reais(s.valor)]), el('p', { class: 'suave' }, maiuscula(f.situacao) + '.'));
+  const dias = quantidade(c.diasFerias, 'dia', 'dias');
+  return el('section', { class: 'din-folha', 'aria-label': 'Previsão do salário' }, el('h3', {}, 'Previsão do salário de ' + diaMes(s.data)),
+    contaDeSomar([['Salário base', reais(c.salarioBase)], c.diasFerias ? ['− Férias já pagas', reais(c.jaPagoNasFerias), dias] : null,
+      ['− INSS', reais(c.inss)], ['− Imposto de renda', reais(c.ir)], c.consignado ? ['− Consignado', reais(c.consignado)] : null], ['Líquido previsto', reais(s.valor)]),
+    f.faixa ? el('p', { class: 'suave' }, 'Pode ficar entre ' + reais(f.faixa.de) + ' e ' + reais(f.faixa.ate) + '. Uso o menor.') : null,
+    el('p', { class: 'suave' }, 'É uma previsão pela última folha, sem horas extras, reembolso nem 13º.' + (c.diasFerias ? ' O recibo das férias já trouxe parte dos descontos.' : '')));
+}
+/** Longo prazo: o que a empresa deve pagar por mês. Mostra três meses; a janela traz os doze, previsto x caiu e os dias de férias. */
+function blocoProventos(c) {
+  const p = c && c.proventos; if (!p) return null;
+  const meses = [...new Set(p.itens.map((x) => x.mes))], doMes = (m) => p.itens.filter((x) => x.mes === m);
+  const linhaMes = (m) => { const l = doMes(m); return linhaItem({ nome: maiuscula(nomeMes(m)) + (m.slice(0, 4) !== c.mes.slice(0, 4) ? ' de ' + m.slice(0, 4) : ''),
+    apoio: l.map((x) => x.nome + ' ' + diaMes(x.data) + (l.length > 1 ? ', ' + reais(x.valor) : '') + (x.situacao ? ', ' + x.situacao : x.folha && x.folha.menor ? ', ' + x.folha.menor : '')).join(' · '), valor: reais(l.reduce((s, x) => s + x.valor, 0)) }); };
+  const hist = p.historico || [], avisos = [p.motivo ? el('p', { class: 'suave' }, 'Falta parte da previsão: ' + p.motivo + '.') : null, p.diasRestantes ? el('p', { class: 'suave' }, 'Férias: ainda há ' + quantidade(p.diasRestantes, 'dia', 'dias') + ' a tirar. Sem data marcada, não entram na conta.') : null].filter(Boolean);
+  const abrir = () => abrirJanelaDetalhe({ titulo: 'Da empresa, mês a mês', apoio: 'Previsão pela folha, sem horas extras nem reembolso.', corpo: el('div', { class: 'din-janela' }, ...meses.map(linhaMes), ...avisos,
+    ...(hist.length ? [el('h3', {}, 'Previsto e o que caiu'), ...hist.map((x) => linhaItem({ nome: x.nome + ' de ' + nomeMes(x.mes), valor: reais(x.real), apoio: 'previsto ' + reais(x.previsto) + (Math.abs(x.diferenca) < 0.005 ? ', certo' : ', ' + reais(Math.abs(x.diferenca)) + (x.diferenca > 0 ? ' a mais' : ' a menos')) + (x.reembolso ? ', fora ' + reais(x.reembolso) + ' de reembolso' : '') }))] : [])) });
+  return blocoPn('Da empresa', 'previsão', el('button', { type: 'button', class: 'btn-link', 'aria-haspopup': 'dialog', onclick: abrir }, 'Ver 12 meses ›'), ...(meses.length ? meses.slice(0, 3).map(linhaMes) : [vazio('Sem previsão pela folha agora.')]), ...(meses.length ? [] : avisos));
+}
 /** O que ficou de fora de uma soma e por quê: valor a conferir e fatura que só vence depois da janela. */
 function avisosDaSoma(t) {
   const soma = t && t.totalAPagar, fora = (t && t.cartoes && t.cartoes.foraDaJanela) || [];
@@ -218,7 +243,7 @@ function abrirContaPodeGastar(d) {
     contaDeSomar([['Saldo em conta', reaisOuNada(p.saldo)], p.salario ? ['+ Salário previsto', reais(p.salario.valor), diaMes(p.salario.data)] : ['+ Salário previsto', 'nenhum', ate],
       ['− Contas', reaisOuNada(p.contas), ate], ['− Cartões', numeroDisponivel(p.cartoes) ? reais(p.cartoes) : 'a conferir', 'compras e parcelas']],
     [p.incompleto ? 'Com o que já se sabe' : 'Pode gastar', reaisOuNada(p.valor)]),
-    tela.aviso ? el('p', { class: 'aviso' }, tela.aviso) : null, avisosDaSoma(t),
+    tela.aviso ? el('p', { class: 'aviso' }, tela.aviso) : null, avisosDaSoma(t), contaDaFolha(p.salario),
     el('p', { class: 'suave' }, 'Conta só o próximo salário. VR, bonificação e reservas não entram. Quando o salário cai, ele passa a fazer parte do saldo.')) });
 }
 /** Mês: Pode gastar agora e Saldo atual, Entrou/Saiu/Sobra, de onde veio, Falta pagar (5), gastos por categoria com teto e o próximo mês em uma linha. */
@@ -502,7 +527,7 @@ function desenharDinheiroLongoPrazo(d, { apelido = '' } = {}) {
   const vigiadas = (Array.isArray(d.vigiaFontes) ? d.vigiaFontes : []).filter((f) => String(f && f.chave).startsWith('banco-') && f.estado !== 'atualizada'), proj = d.dia && d.dia.projecao;
   return [
     el('div', { class: 'din-colunas' },
-      el('div', { class: 'din-coluna' }, ...(fins.length ? fins.map(cartaoFin) : [blocoPn('Financiamento da casa', '', null, vazio('Nenhum financiamento na leitura atual. Isso não significa que não haja dívidas.'))])),
+      el('div', { class: 'din-coluna' }, ...(fins.length ? fins.map(cartaoFin) : [blocoPn('Financiamento da casa', '', null, vazio('Nenhum financiamento na leitura atual. Isso não significa que não haja dívidas.'))]), blocoProventos(c)),
       el('div', { class: 'din-coluna' },
         blocoPn('Compras parceladas', parcelas.length ? quantidade(parcelas.length, 'compra', 'compras') : '', verTudo('dinheiro/cartoes', 'Ver cartões ›'),
           ...(parcelas.length ? parcelas.map((p) => linhaItem({ nome: acentuar(p.nome), apoio: [p.cartao, 'parcela ' + (p.numero || '?') + ' de ' + (p.total || '?'), numeroDisponivel(p.resta) ? 'faltam ' + reais(p.resta) : ''].filter(Boolean).join(' · '), valor: numeroDisponivel(Number(p.valor)) ? reais(Number(p.valor)) + '/mês' : 'Não disponível' })) : [vazio('Nenhuma compra parcelada agora.')])),

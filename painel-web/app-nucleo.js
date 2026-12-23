@@ -416,7 +416,7 @@ function podeGastarNaTela(t) {
   const p = (t && t.podeGastar) || {}, temNumero = numeroDisponivel(p.valor);
   if (p.incompleto) return { valor: 'Incompleto', certo: false, apoio: 'Falta: ' + (p.motivos || []).join('; ') + (temNumero ? '. Com o que já se sabe, daria ' + reais(p.valor) : ''), aviso: '' };
   if (!temNumero) return { valor: 'Não disponível', certo: false, apoio: 'precisa do saldo e das contas', aviso: '' };
-  const salario = p.salario ? 'já conta o salário de ' + reais(p.salario.valor) + ' previsto para ' + diaMesDeIso(p.salario.data)
+  const salario = p.salario ? 'já conta o salário de ' + reais(p.salario.valor) + ' previsto para ' + diaMesDeIso(p.salario.data) + (p.salario.folha && (p.salario.folha.situacao || p.salario.folha.menor) ? ', ' + (p.salario.folha.situacao || p.salario.folha.menor) : '')
     : p.salario === null ? 'sem salário previsto ' + ((t.faltaPagar && t.faltaPagar.rotulo) || 'nos próximos 30 dias') : 'saldo menos contas e cartões';
   return { valor: reais(p.valor), certo: true, apoio: (p.valor < 0 ? 'faltam ' + reais(-p.valor) + '; ' : '') + salario,
     aviso: p.antesDoSalario ? 'O dinheiro não cobre até o salário cair em ' + diaMesDeIso(p.antesDoSalario.data) + ': faltam ' + reais(p.antesDoSalario.falta) + '.' : '' };

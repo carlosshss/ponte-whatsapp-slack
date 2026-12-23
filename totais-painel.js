@@ -7,6 +7,7 @@
 //  - Total a pagar: Falta pagar + Cartões.
 //  - Pode gastar agora: saldo em conta corrente (sem reservas) + próximo salário previsto na janela - Total a pagar.
 //    Decisão-do-dono (23/12/2026): conta o próximo salário (um só, sem VR nem bonificação). Recebido, já está no saldo e sai da previsão.
+//    O valor e a data dele vêm da folha de pagamento (folha.js) quando ela existe; salario.folha traz a conta.
 //    Com conta ou cartão sem valor comprovado: incompleto, com os motivos; o número não é certo.
 //  - Mês: Entrou (entradas do controle de contas), Saiu (gastos do mês, mesma base de "gastos por categoria"), Sobra = Entrou - Saiu.
 //    mes.entradas: cada entrada que compõe o Entrou (soma = Entrou); null quando não dá para detalhar.
@@ -95,7 +96,7 @@ function frasePodeGastar(t, leitura = '') {
   const pg = t && t.podeGastar;
   if (!pg || !temValor(pg.valor) || !temValor(pg.saldo)) return '';
   const s = pg.salario, ate = ateBR(t.faltaPagar.ate), q = t.faltaPagar.quantidade;
-  const conta = `saldo em conta de ${brl(pg.saldo)}${leitura}${s ? ` + salário de ${brl(s.valor)} previsto para ${ateBR(s.data)}` : ''} − contas até ${ate} (${brl(pg.contas)}, ${q} conta${q === 1 ? '' : 's'}) − cartões (${pg.cartoes === null ? 'sem valor' : brl(pg.cartoes)})`;
+  const conta = `saldo em conta de ${brl(pg.saldo)}${leitura}${s ? ` + salário de ${brl(s.valor)} previsto para ${ateBR(s.data)}${s.folha && (s.folha.situacao || s.folha.menor) ? ` (${s.folha.situacao || s.folha.menor})` : ''}` : ''} − contas até ${ate} (${brl(pg.contas)}, ${q} conta${q === 1 ? '' : 's'}) − cartões (${pg.cartoes === null ? 'sem valor' : brl(pg.cartoes)})`;
   const inicio = pg.incompleto ? `Ainda não dá para dizer um número certo de quanto pode gastar: ${pg.motivos.join('; ')}. Com o que já é conhecido, daria *${brl(pg.valor)}*`
     : pg.valor < 0 ? `Não sobra para gastar agora: faltam *${brl(-pg.valor)}*` : `Você pode gastar agora *${brl(pg.valor)}*`;
   return `${inicio}: ${conta}.${s ? '' : ' Não há salário previsto até lá.'}${pg.antesDoSalario ? ` ⚠️ O dinheiro não cobre até o salário cair em ${ateBR(pg.antesDoSalario.data)}: faltam ${brl(pg.antesDoSalario.falta)}.` : ''} As reservas não entram.`;
@@ -135,7 +136,7 @@ function calcularTotais(estado, agora = new Date(), opcoes = {}) {
     ...(cartoes.lidos ? cartoes.aConferir.map((n) => `fatura ${n} a conferir`) : ['faturas dos cartões sem leitura']),
   ];
   const totalAPagar = { contas: total, cartoes: cartoes.total, total: total === null ? null : cent(total + noCartao), ate: faltaPagar.ate, rotulo: faltaPagar.rotulo, incompleto: motivos.length > 0, motivos };
-  const salario = c.proximoSalario && c.proximoSalario.valor > 0 ? { nome: c.proximoSalario.nome, valor: cent(c.proximoSalario.valor), data: c.proximoSalario.data } : null;
+  const salario = c.proximoSalario && c.proximoSalario.valor > 0 ? { nome: c.proximoSalario.nome, valor: cent(c.proximoSalario.valor), data: c.proximoSalario.data, ...(c.proximoSalario.folha ? { folha: c.proximoSalario.folha } : {}), ...(c.proximoSalario.semFolha ? { semFolha: c.proximoSalario.semFolha } : {}) } : null;
   // o que vence antes do dia do salário tem de caber no saldo de hoje
   const vemAntes = (x) => !x.vence || (salario && x.vence < salario.data), somaAntes = (l) => l.filter(vemAntes).reduce((s, x) => s + (Number(x.valor) || 0), 0);
   const ateSalario = saldo === null || !salario ? null : cent(saldo - somaAntes(lista) - somaAntes(cartoes.itens));

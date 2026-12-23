@@ -5451,6 +5451,7 @@ require('./teste-totais-contas');
 require('./teste-coerencia');
 require('./teste-contas-totais');
 require('./teste-folha-arquivo');
+require('./teste-folha');
 require('./teste-vigia-fontes');
 require('./teste-p1');
 require('./teste-p2');

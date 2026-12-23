@@ -90,8 +90,9 @@ function porMes(trs, meses, nomes = {}) {
       if (tapRecarga(x.t)) { const n = entradaPropria(x, saques) === 'vr' ? 'Vale-refeição' : 'Saque do cartão (RecargaPay)'; por(entradas, n, n, x.v); }
       else if (x.classe === 'aplicacao') aplicou -= s * x.v;
       else if (x.classe === 'entre') { if (x.entra) entre += x.v; } else if (x.classe === 'minha' && doProprio(x, proprios)) {
-        const tipo = x.entra && entradaPropria(x, saques), n = tipo === 'salario' ? 'Salário' : 'Vale-refeição';
-        if (tipo) por(entradas, n, n, x.v); else propria += s * x.v;
+        const tipo = x.entra && entradaPropria(x, saques), n = tipo === 'salario' ? 'Salário' : 'Vale-refeição', F = require('./folha');
+        const partes = tipo === 'salario' && F.partesDoDeposito(F.atual(), { valor: x.v, data: diaLocal(x.t.date) }); // férias, 13º e reembolso com o nome certo
+        if (partes) for (const p of partes) por(entradas, p.nome, p.nome, p.valor); else if (tipo) por(entradas, n, n, x.v); else propria += s * x.v;
       } else if (x.classe === 'minha') { minha += s * x.v; const n = bonito(quem(x.t)).toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()); minhas.set(n, (minhas.get(n) || 0) + s * x.v); }
       else if (x.classe === 'fatura') por(saidas, 'Faturas de cartão', /cartoes caixa/.test(norm(x.t.description)) ? 'Caixa' : bonito(x.t.conta), -s * x.v);
       else if (x.classe === 'estorno') por(saidas, 'Compras no débito', 'Estorno', -s * x.v);

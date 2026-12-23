@@ -2054,6 +2054,7 @@ async function iniciarSlack() {
     remota: () => (iaRemota ? iaRemota.status() : null),
     aoMudarModo: (modo) => (iaRemota ? iaRemota.modo(modo) : null),
   });
+  require('./folha').configurar(BASE, { log });
   contas = require('./contas').criarContas({ estado, salvarEstado, log, emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), financiamentos: () => (financas.pluggyOk() ? financas.financiamentos() : Promise.resolve([])), enviar: (texto) => avisarIntegracao(texto, 'banco') });
   equipamentos = require('./equipamentos').criarEquipamentos({ estado, salvarEstado, extras, log });
   identifica = require('./identifica').criarIdentifica({ estado, salvarEstado, log, claude: claudeFundo });
