@@ -256,6 +256,6 @@ test('leitor: a árvore de arquivos é pequena e é toda carregada ao ligar', ()
   };
   andar(path.join(__dirname, 'leitor.js'));
   assert.deepEqual([...vistos].map((f) => path.relative(__dirname, f)).sort(), ['ciclo-lojas.js', 'gravacao-atomica.js', 'hora-sp.js', 'leitor-motor.js', 'leitor-resultados.js', 'leitor.js', 'leitura-apps.js', 'ler-imagem.js',
-    'marketplaces/apps-celular.js', 'marketplaces/apps-leitores.js', 'marketplaces/falhas-apps.js', 'marketplaces/fotos-encarte.js', 'marketplaces/mesma-oferta.js', 'marketplaces/trecho-jornal.js', 'medida-preco.js', 'tela-trava.js']);
+    'marketplaces/app-wiipo.js', 'marketplaces/apps-celular.js', 'marketplaces/apps-leitores.js', 'marketplaces/falhas-apps.js', 'marketplaces/fotos-encarte.js', 'marketplaces/mesma-oferta.js', 'marketplaces/trecho-jornal.js', 'medida-preco.js', 'tela-trava.js']);
   for (const f of vistos) for (const linha of fs.readFileSync(f, 'utf8').split('\n')) if (/require\('\./.test(linha)) assert.match(linha, /^(const|let) /, path.basename(f) + ': carregado só depois de ligado: ' + linha.trim());
 });

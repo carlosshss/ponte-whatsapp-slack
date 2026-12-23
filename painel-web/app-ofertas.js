@@ -345,6 +345,7 @@ function quadroAppsLojas(d) {
     el('div', { class: 'casa-apps-resumo' },
       d.leitor?.texto ? el('p', { class: d.leitor.fora ? 'suave erro' : 'suave', role: 'status' }, d.leitor.texto) : null,
       el('p', { class: 'suave', role: 'status' }, 'Mercados: ' + (ultimaMercado ? 'lidos ' + quandoLeitura(ultimaMercado) : 'ainda sem leitura') + ' · Lojas: ' + (ultimaLoja ? 'lidas ' + quandoLeitura(ultimaLoja) : 'ainda sem leitura')),
+      folhasDoWiipo(d.folha),
       lendoTxt || fila.total ? el('p', { class: 'suave', role: 'status' }, filaTxt) : null,
       el('div', { class: 'botoes casa-apps-acoes' },
         botao('Atualizar tudo', { acao: 'appsAtualizar', alvo: 'tudo' }, { classe: 'on', rotuloLongo: 'Atualizar todas as fontes de preços uma por vez', extra: { disabled: !!(fila.total || fila.lendo || lendoTxt || grupoOcupado(apps)) || null } }),

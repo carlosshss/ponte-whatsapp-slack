@@ -22,6 +22,7 @@ function salvarEstado() {
 const cliente = criarLeitorCliente({ base, log, podeAvisar: () => !fs.existsSync(em('mudo')), limites: { tentar: 50, fora: 100, espera: 500 } });
 const casa = criarAppsCasa({ estado, salvarEstado, log, motorDe: cliente.motorDe, ofertas: criarOfertas({ base, estado, salvarEstado }),
   apps: new Proxy({}, { get: (_o, k) => { throw new Error('a Ponte tentou usar o celular: ' + String(k)); } }),
+  ...(fs.existsSync(em('com-folhas')) ? { folhas: { folha: require('./folha'), base, podeAvisar: () => !fs.existsSync(em('mudo')), avisar: async (t) => { fs.appendFileSync(em('mensagens.log'), t + '\n'); return true; } } } : {}),
   listar: () => [{ nome: 'Leite', estado: 'tem' }, { nome: 'Sabonete', estado: 'tem' }], compras: () => [{ nome: 'Leite 1L', qtd: 1, un: 'l', total: 9 }],
   precos: () => ({ registrar: (item, r) => { (estado.registrados = estado.registrados || []).push([item.nome, r.melhor?.preco ?? null]); } }),
   avisar: async (t) => { if (fs.existsSync(em('mudo'))) return false; fs.appendFileSync(em('mensagens.log'), t.replace(/\n/g, ' / ') + '\n'); return true; } });

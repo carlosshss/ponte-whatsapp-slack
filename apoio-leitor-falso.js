@@ -3,13 +3,14 @@
  * O leitor de verdade com celular, lojas e IA de mentira, para os testes rodarem como processo separado.
  * Uso: node apoio-leitor-falso.js <pasta>. Tudo o que "acontece" no celular vira uma linha em <pasta>/celular.log.
  * Arquivos na pasta mandam no teste: ia-fora (a IA não responde), segura-<passo> (para ali até o arquivo sumir),
- * morre-<passo> (o processo morre ali, uma vez), opcoes.json (limites). Passos: promocoes, clube, pagina-<encarte>-<página>, <loja>-<item>.
+ * morre-<passo> (o processo morre ali, uma vez), opcoes.json (limites). Passos: folhas, folha-<mês>, promocoes, clube, pagina-<encarte>-<página>, <loja>-<item>.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { criarLeitor } = require('./leitor');
 const { criarAppsCelular, LOJAS_APP } = require('./marketplaces/apps-celular');
+const { marcaDe } = require('./marketplaces/app-wiipo');
 
 const base = process.argv[2], em = (f) => path.join(base, f), PAGINAS = [4, 3, 2];
 const anotar = (t) => fs.appendFileSync(em('celular.log'), process.pid + ' ' + t + '\n');
@@ -73,7 +74,22 @@ const leitor = criarLeitor({ base, porta: Number(process.env.PORTA || 0), limite
     const c = fort();
     const apps = criarAppsCelular({ ...o, rodar: c.rodar, capturarPng: async () => { const p = await c.capturarPng(); return p; }, esperar: () => new Promise((r) => setImmediate(r)) });
     const loja = async (id, passoDe, produtos) => { o.aoUsar(); await passo(`${id}-${passoDe}`); if (o.parar()) return { loja: id, produtos: [], codigo: o.parar(), motivo: null }; anotar(`procurou ${id} ${passoDe}`); return { loja: id, produtos, codigo: null, motivo: null }; };
-    return { ...apps, comTela: (fn) => fn(),
+    // três folhas fictícias; a prova do caminho dentro do app é do teste-wiipo.js
+    const lerFolhas = async ({ conhecidas, aoLer, parar }) => {
+      const r = { codigo: null, motivo: null, leuLista: true, naLista: 3, lidas: 0, faltam: 0, falhas: [], dobradas: [] };
+      anotar('lista das folhas'); o.aoUsar(); await passo('folhas');
+      const faltam = ['12', '11', '10'].filter((m) => !conhecidas['mensal 2026-' + m]);
+      for (const [i, m] of faltam.entries()) {
+        await passo('folha-' + m);
+        anotar('folha ' + m);
+        const chave = 'mensal 2026-' + m, pagoEm = m === '12' ? '2027-01-07' : `2026-${Number(m) + 1}-05`;
+        await aoLer({ chave, titulo: 'x', mudou: false, marca: marcaDe({ chave, liquidoCent: 90000, pagoEm }), folha: { tipo: 'mensal', competencia: '2026-' + m, pagoEm, liquido: 900, proventos: { 'HORAS NORMAIS': 1000 }, descontos: { 'I.N.S.S.': 100 } } });
+        r.lidas++;
+        if (i < faltam.length - 1 && (r.codigo = parar())) { r.faltam = faltam.length - 1 - i; break; }
+      }
+      return r;
+    };
+    return { ...apps, comTela: (fn) => fn(), lerFolhas,
       buscarNaLoja: (id, termo) => loja(id, termo, [{ loja: id, produto: termo + ' 1L Integral', preco: { amazon: 5, mercadoLivre: 6, shopee: 7 }[id], frete: 0 }]),
       pesquisar: async (id, termo) => { anotar(`pesquisou ${id} ${termo}`); return { loja: id, produtos: [{ nome: termo, preco: 990 }], motivo: null }; },
       pedidos: async (id) => { anotar(`pedidos ${id}`); return { loja: id, itens: [{ nome: 'Fralda', situacao: 'a caminho' }], motivo: null }; } };

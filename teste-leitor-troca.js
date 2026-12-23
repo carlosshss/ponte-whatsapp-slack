@@ -122,7 +122,7 @@ test('publicador: o leitor entra na conta dos afetados, sem autorização à par
   const ler = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
   const arqs = [...fs.readdirSync(__dirname).filter((f) => f.endsWith('.js')), ...fs.readdirSync(path.join(__dirname, 'marketplaces')).map((f) => 'marketplaces/' + f)];
   const daArvore = arvore(__dirname);
-  assert.ok(daArvore.length <= 16, 'poucos arquivos reiniciam o leitor');
+  assert.ok(daArvore.length <= 17, 'poucos arquivos reiniciam o leitor');
   for (const f of daArvore) assert.ok(servicosAfetados([f], arqs, ler).includes('leitor'), f);
   for (const f of ['ponte.js', 'apps-casa.js', 'ofertas.js', 'leitor-cliente.js', 'util.js', 'painel-casa.js', 'mercado.js', 'package.json']) assert.ok(!servicosAfetados([f], arqs, ler).includes('leitor'), f + ' não reinicia o leitor');
   const aplicar = ler('s20/aplicar.js');

@@ -31,10 +31,12 @@ const PORQUE = {
   reinicio: 'o robô reiniciou no meio',
   iaLimite: 'as fotos dos encartes esperam a IA voltar',
   cancelado: 'você cancelou',
+  naoFecha: 'uma folha não fechou a conta e não foi guardada',
+  cedeu: 'dei a vez a outra leitura; continuo em seguida',
   erro: 'deu erro',
 };
 const DO_CODIGO = { telaApagada: 'telaApagada', semCaminho: 'appNaoPronto', celular: 'semCelular', semProduto: 'semOfertas', parouDeCarregar: 'naoCarregou',
-  login: 'precisaDeVoce', atualizar: 'precisaDeVoce', verificacao: 'precisaDeVoce', bloqueado: 'precisaDeVoce', semLoja: 'precisaDeVoce', aviso: 'precisaDeVoce', teto: 'limite', cancelado: 'cancelado', erro: 'erro' };
+  login: 'precisaDeVoce', atualizar: 'precisaDeVoce', verificacao: 'precisaDeVoce', bloqueado: 'precisaDeVoce', semLoja: 'precisaDeVoce', aviso: 'precisaDeVoce', teto: 'limite', cancelado: 'cancelado', erro: 'erro', telaEstranha: 'precisaDeVoce', naoFecha: 'naoFecha', cedeu: 'cedeu', reinicio: 'reinicio' };
 /** Código do leitor -> motivo da medição. `abriu`: o app chegou a abrir, então "não abriu" quer dizer que saiu no meio. */
 const parouDoCodigo = (codigo, { abriu = false } = {}) => (codigo === 'naoAbriu' ? (abriu ? 'appSaiu' : 'appNaoPronto') : DO_CODIGO[codigo] || 'erro');
 

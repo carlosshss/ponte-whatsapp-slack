@@ -255,7 +255,7 @@ function pesquisaDeProduto(consulta, { conhecidos = [] } = {}) {
 /** Quanto tempo a oferta de uma loja que não respondeu desta vez continua valendo no painel. */
 const VALE_OFERTA = 36 * 3600000;
 
-function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, aoLerItem = () => {}, links = null, log = () => {}, agora = Date.now, lerImagem = null, fotos = null, motorDe = criarMotor }) {
+function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, aoLerItem = () => {}, links = null, log = () => {}, agora = Date.now, lerImagem = null, fotos = null, folhas: opcoesDasFolhas = null, motorDe = criarMotor }) {
   const embalagemDe = (item) => EMB.embalagemParaItem(item, estado);
   const incompativelCom = (item, titulo) => motivoIncompativel(item, titulo, { embalagem: embalagemDe(item) });
   const A = (estado.appsLojas = estado.appsLojas || {});
@@ -285,10 +285,12 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     return [...vistos.values()];
   }
 
+  // folhas de pagamento lidas no Wiipo (folha-leitura.js); sem a opção, nada delas é lido
+  const folhas = opcoesDasFolhas ? require('./folha-leitura').criarFolhaLeitura({ dados: (A.folhas = A.folhas || {}), salvar: salvarEstado, log, agora, ...opcoesDasFolhas }) : null;
   // o motor lê e entrega cada resultado a `aplicar`; `motorDe` troca o motor daqui pelo cliente do leitor separado
   const motor = motorDe({ dados: A, salvar: salvarEstado, apps, log, agora, contarCompativeis: (produtos) => itensCompativeisDe(produtos),
     fotos: fotos || criarFotosEncarte({ lerImagem, agora, log }), // sem fila injetada, vale só enquanto o processo vive
-    lista: () => itens().map(prontoParaProcurar), entregar: aplicar, depoisDasFotos: (r) => avisarAchados(r.achados) });
+    lista: () => itens().map(prontoParaProcurar), folhas: () => (folhas ? folhas.temos() : null), entregar: aplicar, depoisDasFotos: (r) => avisarAchados(r.achados) });
 
   function itensCompativeisDe(produtos = []) {
     if (!produtos.length) return 0;
@@ -405,6 +407,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     }
     if (ev.tipo === 'item') return decidirItem(ev);
     if (ev.tipo === 'lote') return fecharLote(ev);
+    if (ev.tipo === 'folha' || ev.tipo === 'folhaFim') return folhas ? folhas.receber(ev) : null;
     return null;
   }
   /** O item como o motor precisa: o termo da busca e, junto, a ficha completa para decidir quando a resposta chegar. */
@@ -591,7 +594,8 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
 
   // já houve leitor separado e agora é a Ponte que lê: ao religar a chave, ele copia de novo o que ela leu nesse tempo
   if (motorDe === criarMotor) motor.tique = ((tique) => () => { if (A.leitor) A.leitor.desligadoEm = agora(); return tique(); })(motor.tique);
-  const { atualizar, lerFotosPendentes, tique, retomarInterrompidas, problemas, conexoes, configurar, horarios, ocioso } = motor;
+  const { atualizar, lerFotosPendentes, retomarInterrompidas, problemas, conexoes, configurar, horarios, ocioso } = motor;
+  const tique = () => { folhas?.tique(); return motor.tique(); };
   /**
    * O painel do motor mais as ofertas da lista nas lojas online: { em (última busca que uma loja respondeu), lojas: { [loja]: em },
    * itens: as ofertas ainda válidas de itens que continuam na lista, da maior para a menor queda de preço }.
@@ -606,6 +610,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       for (const o of x.itens || []) if (t - o.em < VALE_OFERTA && naLista.has(chaveProduto(o.item))) ofertas.push({ ...o, loja });
     }
     ofertas.sort((a, b) => queda(b) - queda(a) || (a.preco - b.preco));
+    if (p) p.folha = folhas ? folhas.painel(p.folha) : null;
     if (p) p.ofertasLojas = { em: Math.max(0, ...Object.values(lojas)), lojas, itens: ofertas };
     return p;
   }
