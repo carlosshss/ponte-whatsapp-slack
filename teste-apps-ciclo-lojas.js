@@ -36,7 +36,7 @@ test('reinício no meio da lista: continua do item seguinte, sem repetir o que j
   assert.equal(d.app('amazon').status, 'parcial');
   d.casa.tique(); d.casa.tique(); await folga();
   assert.deepEqual(d.buscas, ['C', 'D'].flatMap((i) => LOJAS.map((l) => `${l} ${i}`)));
-  assert.deepEqual(d.promos, [], 'as promoções têm horário próprio (teste-apps-promocoes.js)');
+  assert.deepEqual(d.promos, [], 'as lojas só procuram os itens da lista: não leem página de promoção');
   for (const l of LOJAS) {
     assert.equal(d.app(l).status, 'atualizado');
     assert.deepEqual(d.app(l).medicao.itens, { procurados: 4, total: 4 });

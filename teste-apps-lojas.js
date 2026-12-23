@@ -83,19 +83,6 @@ test('app da Shopee: busca lê preço no Pix e com cupom como condição', () =>
   assert.ok(r.every((p) => !p.produto.startsWith('!')));
 });
 
-test('páginas de promoção das três lojas', () => {
-  const a = L.lerPromocoes('amazon', tela('amazon-ofertas'));
-  assert.deepEqual([a[0].produto, a[0].preco, a[0].de], ['Whisky Johnnie Walker Red Label, 1L', 74.2, 115.9]);
-  const m = L.lerPromocoes('mercadoLivre', tela('mercadoLivre-ofertas'));
-  assert.deepEqual(m.map((p) => [p.produto, p.preco]), [
-    ['Azeite De Oliva Extra Virgem Cocinero 500ml', 25.58],
-    ['Papel Higiênico Familiar Folha Dupla Kit 24 Rolos de 30 m', 35.54],
-    ['Leite Uht Integral Italac Edge 1L', 5.52],
-  ]);
-  const s = L.lerPromocoes('shopee', tela('shopee-ofertas'));
-  assert.deepEqual([s.length, s[1].preco, s[1].de], [3, 69.99, 100]);
-});
-
 test('tela que pede conta, atualização ou verificação dá o motivo certo e nenhum produto', () => {
   const so = (...t) => L.nosDoXml(t.map((x) => `<node text="${x}" content-desc="" bounds="[0,0][100,100]" />`).join(''));
   const casos = [
@@ -367,9 +354,9 @@ test('a tela do celular aceita uma leitura externa de cada vez, mesmo com chamad
 
 test('Casa enfileira os seis alvos do painel e não repete um toque duplo', async () => {
   const chamadas = [];
-  const casa = criarAppsCasa({ estado: {}, apps: {
+  const casa = criarAppsCasa({ estado: {}, listar: () => [{ nome: 'Café' }], apps: {
     lerMercado: async (id) => (chamadas.push(id), semProdutos(id)),
-    promocoesDaLoja: async (id) => (chamadas.push(id), semProdutos(id)),
+    buscarNaLoja: async (id) => (chamadas.push(id), semProdutos(id)),
   } });
   const { acao } = require('./painel-casa').criarPainelCasa({ estado: {}, salvarEstado() {}, appsCasa: () => casa });
   assert.equal((await acao({ acao: 'appsAtualizar', alvo: 'tudo' })).ok, true);

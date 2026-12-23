@@ -67,7 +67,7 @@ test('Ponte cai entre aplicar e gravar: ao voltar aplica o mesmo resultado, e o 
   assert.equal(estado().registrados, undefined, 'nada do resultado 1 foi para o disco');
   await leitor.resultados((r) => r.some((e) => e.tipo === 'lote'));
   await ligarPonte(leitor);
-  await ate(() => estado().appsLojas?.leitor?.n === 6, 'a Ponte aplicar os 6 resultados');
+  await ate(() => estado().appsLojas?.leitor?.n === 3, 'a Ponte aplicar os 3 resultados');
   const e = estado();
   assert.deepEqual(e.registrados.map(([nome, preco]) => [nome, preco]), [['Leite', 5], ['Sabonete', 5]]);
   assert.deepEqual([e.appsLojas.ultima.procurados, e.appsLojas.ultima.comPreco], [2, 2]);

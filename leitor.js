@@ -211,7 +211,7 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
       if (ev.n > (dados.n || 0)) recuperar.push(ev);
       for (const d of ev.digests || []) digests.set(ev.loja + '|' + d, ev.em);
       for (const id of ev.pedidos || []) entregues.add(id);
-      if (['mercado', 'item', 'promocoes'].includes(ev.tipo)) doMercado.push({ n: ev.n, em: ev.em, lojas: ev.loja ? [ev.loja] : Object.keys(ev.ciclos), volta: ev.loja ? true : ev.volta });
+      if (['mercado', 'item'].includes(ev.tipo)) doMercado.push({ n: ev.n, em: ev.em, lojas: ev.loja ? [ev.loja] : Object.keys(ev.ciclos), volta: ev.loja ? true : ev.volta });
     });
     dados.n = resultados.ultimo();
 
@@ -234,7 +234,7 @@ function criarLeitor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1
       const quais = p.alvo && alvosDe(p.alvo);
       const novo = p.depois;
       delete p.depois;
-      executar(p, quais && !novo ? doMercado.filter((x) => x.em >= p.em && x.volta && x.lojas.some((loja) => quais.mercados.includes(loja) || quais.lojas.includes(loja) || quais.promocoes?.includes(loja))).map(({ n }) => ({ n })) : null);
+      executar(p, quais && !novo ? doMercado.filter((x) => x.em >= p.em && x.volta && x.lojas.some((loja) => quais.mercados.includes(loja) || quais.lojas.includes(loja))).map(({ n }) => ({ n })) : null);
     }
     salvarFila();
     pronto = true;

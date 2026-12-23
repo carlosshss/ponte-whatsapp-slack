@@ -75,7 +75,6 @@ const leitor = criarLeitor({ base, porta: Number(process.env.PORTA || 0), limite
     const loja = async (id, passoDe, produtos) => { o.aoUsar(); await passo(`${id}-${passoDe}`); if (o.parar()) return { loja: id, produtos: [], codigo: o.parar(), motivo: null }; anotar(`procurou ${id} ${passoDe}`); return { loja: id, produtos, codigo: null, motivo: null }; };
     return { ...apps, comTela: (fn) => fn(),
       buscarNaLoja: (id, termo) => loja(id, termo, [{ loja: id, produto: termo + ' 1L Integral', preco: { amazon: 5, mercadoLivre: 6, shopee: 7 }[id], frete: 0 }]),
-      promocoesDaLoja: (id) => loja(id, 'promocoes', [{ loja: id, produto: 'Leite Integral 1L promoção', preco: 4 }]),
       pesquisar: async (id, termo) => { anotar(`pesquisou ${id} ${termo}`); return { loja: id, produtos: [{ nome: termo, preco: 990 }], motivo: null }; },
       pedidos: async (id) => { anotar(`pedidos ${id}`); return { loja: id, itens: [{ nome: 'Fralda', situacao: 'a caminho' }], motivo: null }; } };
   },
