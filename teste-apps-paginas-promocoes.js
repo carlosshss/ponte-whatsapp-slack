@@ -28,6 +28,12 @@ test('Amazon: preço, preço anterior e entrega; preço do Prime vem marcado; fa
     '"grátis no seu primeiro pedido" não é frete grátis para quem já é cliente');
   assert.deepEqual(ps.map((p) => p.exclusiva), [false, true, false]);
 });
+test('Mercado Livre: cupom, parcela e "a partir de" não viram preço nem frete; cartão sem nome fica de fora', () => {
+  const c = CARTAO.mercadoLivre;
+  const ps = ler('mercadoLivre', c('', 33.04, 200, { de: 43.04 }), c('Amaciante Bom 2 litros', 36.9, 400, { de: 49.9, antes: ['OFERTA IMPERDÍVEL', 'Patrocinado'], depois: ['26% OFF', '40 Reais OFF com Cupom', 'Chegará grátis segunda-feira'] }),
+    c('Sabão em Pó Bom 4kg', 41.5, 900, { depois: ['35% OFF no Pix', 'ou 52 Reais e 3 centavos em outros meios', 'Chegará segunda-feira'] }), [{ y: 2164, t: 'Frete', d: 'Frete grátis a partir de R$ 249.0' }]);
+  assert.deepEqual(resumo(ps), [['Amaciante Bom 2 litros', 36.9, 49.9, 0, null], ['Sabão em Pó Bom 4kg', 41.5, null, null, 'no Pix']]);
+});
 
 /**
  * Loja de mentira: cada página é uma lista de `n` produtos que anda 3 a cada gesto. O link (ou a aba, na Shopee) troca de página.
@@ -90,6 +96,18 @@ test('Amazon: no fim da lista, "Ver mais ofertas" traz o resto', async () => {
   const r = await c.apps.promocoesDaLoja('amazon');
   assert.deepEqual(r.paginas.map((p) => [p.lidas, p.parou]), Array(4).fill([16, 'fim']));
   assert.equal(c.errado, undefined);
+});
+test('Mercado Livre: se o link não abre a lista, chega pela vitrine; se nem assim, segue para as outras páginas', async () => {
+  const vazia = [{ t: 'Algo deu errado' }];
+  const icones = [{ id: 'mkt_prox_store_picture', d: 'Limpeza', x: 400, y: 600, l: 180, a: 180 }];
+  const dep = [{ t: 'Ofertas', d: 'Ofertas', y: 1100 }, { t: 'Ver mais', d: 'Ver mais', y: 1105, x: 800, l: 200 }];
+  // o link de Limpeza morreu: a primeira visita vem vazia; por toque (visita seguinte) a lista aparece
+  const tela = { vitrine: icones, departamento: dep, Limpeza: vazia, Mercearia: vazia };
+  const c = lojaFalsa('mercadoLivre', { padrao: 6, tela, aoVer: (l) => { if (l.pagina === 'Limpeza' && l.visitas.filter((v) => v === 'Limpeza').length > 1) delete tela.Limpeza; } });
+  const r = await c.apps.promocoesDaLoja('mercadoLivre');
+  assert.deepEqual(paradas(r), { Limpeza: 'fim', 'Higiene e cuidados pessoais': 'fim', Bebês: 'fim' });
+  assert.equal(r.codigo, 'semCaminho');
+  assert.ok(r.parcial && r.motivo && r.produtos.length === 18);
 });
 test('verificação no meio: para a loja ali, sem abrir mais nada, e devolve o que já tinha lido', async () => {
   const c = lojaFalsa('amazon', { padrao: 6, tela: { 'Limpeza e cuidados pessoais': [{ t: 'Digite os caracteres que você vê abaixo' }] } });

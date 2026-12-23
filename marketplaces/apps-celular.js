@@ -31,12 +31,17 @@ const LOJAS_APP = {
  * As páginas de promoção de cada loja (mercado, limpeza, higiene e bebê), medidas no aparelho em 23/12/2026. Cada app é de um jeito:
  * - Amazon: um link por departamento. Colunas com o botão do carrinho nas pontas; o dedo desce no vão entre elas (x=540). A
  *   árvore da tela traz também a linha seguinte, então cada tela anda dois gestos. A lista cresce sozinha até um botão "Ver mais ofertas".
+ * - Mercado Livre: um link por lista de ofertas do Full Super. Se o link mudar, chega-se por toques: `icone` na vitrine e "Ver mais".
  * `telas` é o limite por página: as listas da Amazon passam de cem produtos.
  */
+const ML_OFERTAS = (nome) => `https://lista.mercadolivre.com.br/supermercado/market/_Deal_${nome}_Container_${nome}`;
 const PROMOCOES = {
   amazon: { gesto: 'input swipe 540 1900 540 900 400; sleep 0.5; input swipe 540 1900 540 900 400', espera: 1300, maisOfertas: /^Ver mais ofertas$/,
     paginas: [['Alimentos', 'grocery'], ['Limpeza e cuidados pessoais', 'health-and-personal-care'], ['Bebês', 'baby'], ['Beleza', 'beauty']]
       .map(([nome, id]) => ({ nome, url: `https://www.amazon.com.br/deals?bubble-id=deals-collection-${id}`, telas: 15 })) },
+  mercadoLivre: { gesto: 'input swipe 540 1900 540 700 450', espera: 1500,
+    paginas: [['Mercearia', 'cpg-ofertas-mercearia', 'Mercearia'], ['Limpeza', 'cpg-limpeza-ofertas', 'Limpeza'], ['Higiene e cuidados pessoais', 'cpg-higiene-e-beleza-ofertas-v2', 'Higiene e Cuidados Pessoais'], ['Bebês', 'cpg-ofertas-bebes', 'Bebês e Crianças']]
+      .map(([nome, id, icone]) => ({ nome, url: ML_OFERTAS(id), icone, telas: 20 })) },
 };
 /** Teto de promoções por loja e quantas telas seguidas sem novidade encerram uma página. */
 const MAX_PROMOCOES = 500, PACIENCIA_PROMOCOES = 3;

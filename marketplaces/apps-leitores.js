@@ -244,6 +244,22 @@ function promocoesAmazon(nos) {
   }
   return semRepetir(saida);
 }
+/** Lista de ofertas do Mercado Livre: um `polycard_component` por produto. A vitrine (sem eles) é lida como a busca. */
+function promocoesMercadoLivre(nos) {
+  const cartoes = [];
+  for (const n of nos) { if (n.id === 'polycard_component') cartoes.push([]); else if (cartoes.length) cartoes.at(-1).push(n); }
+  if (!cartoes.length) return buscaMercadoLivre(nos);
+  const reaisDe = (d) => { const m = d.match(/([\d.]+) Reais(?: e (\d+) Centavos)?/i); return m ? Number(m[1].replace(/\./g, '')) + Number(m[2] || 0) / 100 : null; };
+  return semRepetir(cartoes.map((c) => {
+    const i = c.findIndex((n) => n.id === 'current amount');
+    // cartão cortado no alto da tela: tem preço, mas o nome já saiu; ele foi lido na tela anterior
+    const titulo = c.slice(0, Math.max(0, i)).find((n) => !n.id && n.texto.length >= 8 && !/^(OFERTA|MAIS VENDIDO|RECOMENDADO|Patrocinado)|R\$|\d% ?OFF/.test(n.texto));
+    if (!titulo) return null;
+    const antes = c.find((n) => /^Antes: /i.test(n.desc)), depois = c.slice(i + 1).map((n) => n.desc || n.texto);
+    return produto('mercadoLivre', titulo.texto, reaisDe(c[i].desc), { de: antes ? reaisDe(antes.desc) : null,
+      frete: depois.some((t) => /^(?:(?:Frete|Chegará) )?gr[áa]tis(?! a partir)/i.test(t)) ? 0 : null, condicao: depois.some((t) => /^(?:\d+% OFF )?no Pix$/i.test(t)) ? 'no Pix' : null });
+  }));
+}
 function promocoesShopee(nos) {
   const saida = [];
   let titulo = '', de = null;
@@ -260,7 +276,7 @@ function promocoesShopee(nos) {
 }
 function lerPromocoes(loja, nos) {
   if (loja === 'amazon') return promocoesAmazon(nos);
-  if (loja === 'mercadoLivre') return buscaMercadoLivre(nos);
+  if (loja === 'mercadoLivre') return promocoesMercadoLivre(nos);
   if (loja === 'shopee') return promocoesShopee(nos);
   return [];
 }
