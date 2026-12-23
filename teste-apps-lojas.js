@@ -104,6 +104,7 @@ test('tela que pede conta, atualização ou verificação dá o motivo certo e n
     ['amazon', so('Digite os caracteres que você vê abaixo'), 'O app da Amazon pediu uma verificação de segurança'],
     ['fort', so('Informe seu CPF', 'Continuar'), 'O app do Fort pediu para entrar na conta'],
     ['catarinao', so('Atualize o aplicativo para continuar'), 'O app do Catarinão pediu para atualizar'],
+    ['catarinao', so('Olá Carlos!', 'Atualização necessária', 'Atualize o', 'Clube Catarinão Super', 'para continuar utilizando o aplicativo.', 'Atualizar', 'Sair'), 'O app do Catarinão pediu para atualizar'], // tela real de 23/12/2026
     ['brasilAtacadista', so('Fazer login'), 'O app do Brasil Atacadista pediu para entrar na conta'],
   ];
   for (const [loja, nos, frase] of casos) {

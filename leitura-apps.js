@@ -62,7 +62,8 @@ function motivoDoMercado(r, encartes) {
     if (encartes.paginas.total !== null && encartes.paginas.vistas < encartes.paginas.total) return { parou: 'naoCarregou', codigo: 'parouDeCarregar' };
     if (encartes.paginas.esperandoIa > 0) return { parou: 'iaLimite', codigo: null };
   }
-  if (!(r.produtos || []).length && !(encartes && encartes.paginas.vistas)) return { parou: 'semOfertas', codigo: 'semProduto' };
+  // sem nenhuma oferta e sem ter chegado ao fim da lista, foto de encarte não salva: em 23/12 um aviso por cima do app virou 2 "encartes"
+  if (!(r.produtos || []).length && !(encartes && encartes.paginas.vistas && l && l.parou === 'fim')) return { parou: 'semOfertas', codigo: 'semProduto' };
   return { parou: 'terminou', codigo: null };
 }
 /** Campos da medição de um mercado a partir do que o leitor devolveu. */

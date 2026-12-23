@@ -273,7 +273,7 @@ function pedidoDaTela(nos) {
   if (textos.some((t) => t.length < 160 && /n[ãa]o sou um rob[ôo]|verifica[çc][ãa]o de seguran[çc]a|captcha|deslize para (verificar|completar)|digite os caracteres/i.test(t))) return 'verificacao';
   const temPreco = textos.some((t) => RE_VALOR.test(t));
   if (temPreco) return null;
-  if (textos.some((t) => t.length < 200 && /atualiz(e|ar) (o |seu )?(app|aplicativo)|nova vers[ãa]o (est[áa] )?dispon[íi]vel|atualiza[çc][ãa]o obrigat[óo]ria|vers[ãa]o desatualizada/i.test(t))) return 'atualizar';
+  if (textos.some((t) => t.length < 200 && /atualiz(e|ar) (o |seu )?(app|aplicativo)|nova vers[ãa]o (est[áa] )?dispon[íi]vel|atualiza[çc][ãa]o (obrigat[óo]ria|necess[áa]ria)|para continuar (utilizando|usando) o app|vers[ãa]o desatualizada/i.test(t))) return 'atualizar';
   if (textos.some((t) => t.length < 120 && /^(entrar|fazer login|fa[çc]a (o )?(seu )?login|acesse (a )?sua conta|entrar na (sua )?conta|entre ou cadastre-se|entrar ou criar conta|continuar com (o )?google)$|(digite|informe) (o )?(seu|sua) (cpf|e-?mail|senha|telefone)/i.test(t))) return 'login';
   return null;
 }

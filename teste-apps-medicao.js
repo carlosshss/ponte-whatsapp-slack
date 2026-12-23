@@ -99,6 +99,8 @@ test('motivo da parada: o pior vence e a leitura só é completa sem nenhum dele
   assert.equal(parou({}, { esperandoIa: 2 }), 'iaLimite');
   assert.equal(parou({ encartes: { ...base.encartes, parou: 'repetiu' } }), 'terminou', 'no Brasil a imagem que não muda é o rodapé do Jornal');
   assert.equal(parou({ produtos: [], lista: null, encartes: null }), 'semOfertas');
+  const aviso = { produtos: [], lista: null, encartes: { vistos: 2, encartes: 2, paginas: 1, esperando: 1, parou: 'repetiu' } };
+  assert.deepEqual([parou(aviso), LA.criarDiarioDeLeituras().terminar('catarinao', LA.medirMercado(aviso)).situacao], ['semOfertas', 'falhou'], 'aviso por cima do app fotografado como encarte');
 });
 
 function montar({ estado = {}, lerMercado, buscarNaLoja, promocoesDaLoja, listar = () => [], hora = SP(12), ...mais }) {
