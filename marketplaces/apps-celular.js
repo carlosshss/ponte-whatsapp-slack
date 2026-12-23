@@ -20,34 +20,13 @@ const L = require('./apps-leitores');
 const { criarFalhasApps } = require('./falhas-apps');
 
 const LOJAS_APP = {
-  shopee: { pacote: 'com.shopee.br', nome: 'Shopee', busca: (q) => `https://shopee.com.br/search?keyword=${q}&sortBy=price&order=asc`, promocoes: 'https://shopee.com.br/flash_sale' },
-  mercadoLivre: { pacote: 'com.mercadolibre', nome: 'Mercado Livre', busca: (q) => `https://lista.mercadolivre.com.br/${q}_OrderId_PRICE`, promocoes: 'https://www.mercadolivre.com.br/ofertas/supermercado' },
-  amazon: { pacote: 'com.amazon.mShop.android.shopping', nome: 'Amazon', busca: (q) => `https://www.amazon.com.br/s?k=${q}&s=price-asc-rank`, promocoes: 'https://www.amazon.com.br/deals?bubble-id=deals-collection-grocery' },
+  shopee: { pacote: 'com.shopee.br', nome: 'Shopee', busca: (q) => `https://shopee.com.br/search?keyword=${q}&sortBy=price&order=asc` },
+  mercadoLivre: { pacote: 'com.mercadolibre', nome: 'Mercado Livre', busca: (q) => `https://lista.mercadolivre.com.br/${q}_OrderId_PRICE` },
+  amazon: { pacote: 'com.amazon.mShop.android.shopping', nome: 'Amazon', busca: (q) => `https://www.amazon.com.br/s?k=${q}&s=price-asc-rank` },
   brasilAtacadista: { pacote: 'com.valedesconto.clubebrasilatacadista', nome: 'Brasil Atacadista', mercado: true },
   fort: { pacote: 'br.com.clubemaiscomperfort', nome: 'Fort (Clube Mais)', mercado: true, lojaInicial: 'Rio do Sul' },
   catarinao: { pacote: 'br.com.sysmo.b2c.nardelli', nome: 'Catarinão', mercado: true },
 };
-/**
- * As páginas de promoção de cada loja (mercado, limpeza, higiene e bebê), medidas no aparelho em 23/12/2026. Cada app é de um jeito:
- * - Amazon: um link por departamento. Colunas com o botão do carrinho nas pontas; o dedo desce no vão entre elas (x=540). A
- *   árvore da tela traz também a linha seguinte, então cada tela anda dois gestos. A lista cresce sozinha até um botão "Ver mais ofertas".
- * - Mercado Livre: um link por lista de ofertas do Full Super. Se o link mudar, chega-se por toques: `icone` na vitrine e "Ver mais".
- * - Shopee: uma página só (oferta relâmpago), com abas; a do mercado é a `aba` "Mercado e Pets". Não há aba de limpeza.
- * `telas` é o limite por página: as listas da Amazon passam de cem produtos.
- */
-const ML_OFERTAS = (nome) => `https://lista.mercadolivre.com.br/supermercado/market/_Deal_${nome}_Container_${nome}`;
-const PROMOCOES = {
-  amazon: { gesto: 'input swipe 540 1900 540 900 400; sleep 0.5; input swipe 540 1900 540 900 400', espera: 1300, maisOfertas: /^Ver mais ofertas$/,
-    paginas: [['Alimentos', 'grocery'], ['Limpeza e cuidados pessoais', 'health-and-personal-care'], ['Bebês', 'baby'], ['Beleza', 'beauty']]
-      .map(([nome, id]) => ({ nome, url: `https://www.amazon.com.br/deals?bubble-id=deals-collection-${id}`, telas: 15 })) },
-  mercadoLivre: { gesto: 'input swipe 540 1900 540 700 450', espera: 1500,
-    paginas: [['Mercearia', 'cpg-ofertas-mercearia', 'Mercearia'], ['Limpeza', 'cpg-limpeza-ofertas', 'Limpeza'], ['Higiene e cuidados pessoais', 'cpg-higiene-e-beleza-ofertas-v2', 'Higiene e Cuidados Pessoais'], ['Bebês', 'cpg-ofertas-bebes', 'Bebês e Crianças']]
-      .map(([nome, id, icone]) => ({ nome, url: ML_OFERTAS(id), icone, telas: 20 })) },
-  shopee: { gesto: 'input swipe 600 1900 600 900 500', espera: 1500,
-    paginas: ['Mercado e Pets', 'Beleza e Cuidado Pessoal', 'Cuidados para o Bebê'].map((aba) => ({ nome: aba, url: LOJAS_APP.shopee.promocoes, aba, telas: 15 })) },
-};
-/** Teto de promoções por loja e quantas telas seguidas sem novidade encerram uma página. */
-const MAX_PROMOCOES = 500, PACIENCIA_PROMOCOES = 3;
 const MERCADOS = ['fort', 'catarinao', 'brasilAtacadista'];
 const LOJAS = ['amazon', 'mercadoLivre', 'shopee'];
 const RE_PRECO = /^R\$\s*(\d{1,3}(?:\.\d{3})*|\d+),\d{2}$/;
@@ -1055,114 +1034,6 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     if (!l || l.mercado) throw new Error('não é app de loja: ' + loja);
     return paginaDaLoja(loja, l.busca(codificar(termo)), L.lerBusca, 3);
   }
-  /** Promoções do app de uma loja (as páginas estão em PROMOCOES). */
-  function promocoesDaLoja(loja, { ponto = { loja, partes: [] }, ceder = () => false } = {}) {
-    const l = LOJAS_APP[loja];
-    if (!l || l.mercado) throw new Error('não é app de loja: ' + loja);
-    return lerComProva(loja, () => lerPromocoesDaLoja(loja, ponto, ceder));
-  }
-  /**
-   * Todas as páginas de promoção da loja, uma depois da outra. `ponto.partes` tem as que já estão prontas (não são lidas de
-   * novo) e recebe cada uma que termina. Devolve { produtos (com `pagina`), paginas: [{ nome, lidas, telas, segundos, parou }], codigo }.
-   */
-  async function lerPromocoesDaLoja(loja, ponto, ceder) {
-    let codigo = null, evidencia = null, cortada = null;
-    const paginas = PROMOCOES[loja].paginas, pronta = (p) => ponto.partes.some((x) => x.nome === p.nome);
-    for (const [i, pagina] of paginas.entries()) {
-      if (pronta(pagina)) continue;
-      const r = await lerPaginaDePromocoes(loja, pagina);
-      log(`apps: ${loja}: promoções de ${pagina.nome}: ${r.produtos.length} em ${r.telas} telas e ${r.segundos} s, parou: ${r.parou}`);
-      if (PAGINA_LIDA.has(r.parou)) { ponto.partes.push(r); if (pontos) await pontos.salvar(ponto); }
-      else {
-        codigo = r.parou; evidencia = evidencia || await provaDaFalha(loja, r.parou);
-        if (codigo !== 'semCaminho') { cortada = r; break; } // página que não apareceu não impede as outras; o resto (login, tela, celular) impede
-      }
-      if (ceder() && paginas.slice(i + 1).some((p) => !pronta(p))) { codigo = 'cedeu'; break; }
-    }
-    const lidas = [...ponto.partes, ...(cortada ? [cortada] : [])], mapa = new Map();
-    for (const r of lidas) juntar(mapa, r.produtos.map((p) => ({ ...p, pagina: r.nome })));
-    return { loja, produtos: [...mapa.values()].slice(0, MAX_PROMOCOES), paginas: lidas.map(({ nome, produtos, telas, segundos, parou }) => ({ nome, lidas: produtos.length, telas, segundos, parou })),
-      codigo, motivo: codigo && codigo !== 'cedeu' ? L.fraseDoMotivo(loja, codigo) : null, ...(codigo && mapa.size ? { parcial: true } : {}), ...(evidencia ? { evidencia } : {}) };
-  }
-  const PAGINA_LIDA = new Set(['fim', 'semNovidade', 'teto']);
-  /** Uma página: abre, rola e junta. `parou`: fim (a lista não anda mais) | semNovidade | teto | código da falha. Não lança: o que leu volta junto. */
-  async function lerPaginaDePromocoes(loja, pagina) {
-    const c = PROMOCOES[loja], achados = new Map(), inicio = agora();
-    let telas = 0, paradas = 0, vazias = 0, antes = '', parou = 'teto';
-    try {
-      let nos = await abrirPaginaDePromocoes(loja, pagina);
-      while (nos) {
-        telas++;
-        const lidos = L.lerPromocoes(loja, nos);
-        paradas = juntar(achados, lidos) ? 0 : paradas + 1;
-        if (telas >= pagina.telas) break;
-        const mais = c.maisOfertas && nos.find((n) => c.maisOfertas.test(n.desc || n.texto) && n.y2 > n.y1 && n.y2 < 2110);
-        const agoraEsta = nos.filter((n) => n.texto.length >= 12).map((n) => n.texto + n.y1).join('|');
-        if (!lidos.length && ++vazias > 1) {
-          // a rolagem virou toque e abriu outra tela, ou a lista ainda carrega: espera uma vez e só então volta
-          if (vazias > 5) { parou = 'semNovidade'; break; }
-          if (vazias % 2) await sh('input keyevent BACK');
-        } else if (mais) await tocar(mais.x, mais.y);
-        else if (agoraEsta === antes && paradas) { parou = 'fim'; break; }
-        else if (paradas >= PACIENCIA_PROMOCOES) { parou = 'semNovidade'; break; }
-        else if (lidos.length) { vazias = 0; await sh(c.gesto); }
-        antes = mais ? '' : agoraEsta;
-        await esperar(lidos.length ? c.espera : 3000);
-        nos = await telaDaLoja(loja);
-      }
-      if (!achados.size) parou = 'semCaminho';
-    } catch (e) { log(`! apps: ${loja}: promoções de ${pagina.nome}: ${e.message}`); parou = e.codigo || 'celular'; }
-    return { nome: pagina.nome, produtos: [...achados.values()], total: null, telas, segundos: Math.round((agora() - inicio) / 1000), parou };
-  }
-  /** A tela da loja. Sem promoção à vista, confere se o app pede login, atualização ou verificação: aí a leitura da loja para. */
-  async function telaDaLoja(loja) {
-    const v = await olhar(loja);
-    await registrarFechou(loja, v);
-    const codigo = v.codigo || (L.lerPromocoes(loja, v.nos).length ? null : L.pedidoDaTela(v.nos));
-    if (codigo) throw Object.assign(new Error(codigo), { codigo });
-    return v.nos;
-  }
-  /** Abre a página e espera aparecer promoção. Devolve a tela, ou null se ela não apareceu. */
-  async function abrirPaginaDePromocoes(loja, pagina) {
-    const abrir = async (url) => { await sh(`am start -a android.intent.action.VIEW -d '${url}' -p ${LOJAS_APP[loja].pacote}`); await esperar(8000); };
-    const comPromocao = async (vezes) => {
-      for (let i = 0; i < vezes; i++) { const nos = await telaDaLoja(loja); if (L.lerPromocoes(loja, nos).length) return nos; await esperar(2500); }
-      return null;
-    };
-    await abrir(pagina.url);
-    if (pagina.aba) return (await comPromocao(5)) && (await tocarNaAba(loja, pagina.aba)) ? comPromocao(3) : null;
-    const nos = await comPromocao(5);
-    if (nos || !pagina.icone) return nos;
-    log(`! apps: ${loja}: o link das ofertas de ${pagina.nome} não abriu a lista; indo pela vitrine`);
-    await abrir(LOJAS_APP[loja].promocoes);
-    const icone = await acharNaFileira(loja, (n) => n.id === 'mkt_prox_store_picture' && n.desc === pagina.icone, 675);
-    if (!icone) return null;
-    await tocarEm(icone, 6000);
-    const dep = await telaDaLoja(loja), titulo = dep.find((n) => n.desc === 'Ofertas' && n.texto && n.y1 > 420);
-    const verMais = titulo && dep.find((n) => n.desc === 'Ver mais' && Math.abs(n.y - titulo.y) < 60);
-    if (!verMais) return null;
-    await tocarEm(verMais, 6000);
-    return comPromocao(3);
-  }
-  /** Procura numa fileira que anda para o lado (ícones ou abas), rolando até 5 vezes. */
-  async function acharNaFileira(loja, ehEle, y) {
-    for (let i = 0; i < 6; i++) {
-      const n = (await telaDaLoja(loja)).find((x) => ehEle(x) && x.x1 >= 0 && x.x2 <= 1070 && x.x2 > x.x1);
-      if (n) return n;
-      await sh(`input swipe 800 ${y} 250 ${y} 500`); await esperar(1500);
-    }
-    return null;
-  }
-  /** Shopee: a dica "Pesquise aqui…" cobre as abas na primeira vez; "Feito" só a fecha. */
-  async function tocarNaAba(loja, aba) {
-    const feito = (await telaDaLoja(loja)).find((n) => /^FEITO$/i.test(n.texto));
-    if (feito) await tocarEm(feito, 1500);
-    const n = await acharNaFileira(loja, (x) => x.texto === aba && x.y1 > 420 && x.y1 < 640 && x.x2 < 960, 474);
-    if (!n) return false;
-    await tocarEm(n, 5000);
-    return true;
-  }
-
   // Formatos antigos, ainda usados pelas compras (compras-apps.js).
   async function ofertasDoApp(loja) {
     const r = await lerMercado(loja);
@@ -1241,6 +1112,6 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     }
     return itens.slice(0, 20);
   }
-  return { disponivel, aparelho: situacaoDoAparelho, restaurarTela, largarTela, capturarTela, comTela, lerMercado, buscarNaLoja, promocoesDaLoja, ofertasDoApp, pesquisar, pedidos, lerEncarte, marcarLidas, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
+  return { disponivel, aparelho: situacaoDoAparelho, restaurarTela, largarTela, capturarTela, comTela, lerMercado, buscarNaLoja, ofertasDoApp, pesquisar, pedidos, lerEncarte, marcarLidas, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
 }
-module.exports = { criarAppsCelular, indicadorDePagina, digestDaPagina, fotoVazia, LIMITES_ENCARTE, LOJAS_APP, PROMOCOES, MERCADOS, LOJAS, CAMINHOS, codificar, MAX_TELAS_MERCADO };
+module.exports = { criarAppsCelular, indicadorDePagina, digestDaPagina, fotoVazia, LIMITES_ENCARTE, LOJAS_APP, MERCADOS, LOJAS, CAMINHOS, codificar, MAX_TELAS_MERCADO };

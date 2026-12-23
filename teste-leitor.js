@@ -93,9 +93,9 @@ test('leitor: cai num item da lista e continua nele, sem procurar de novo os ant
   assert.equal(procurados.filter((l) => l === 'procurou amazon Arroz').length, 2, 'só o item em curso é refeito');
   semRepetir(procurados.filter((l) => !/Arroz/.test(l)));
   assert.deepEqual(tipos(rs, 'item').map((i) => i.itemChave), ['leite', 'arroz']);
-  assert.equal(tipos(rs, 'promocoes').length, 3);
+  assert.equal(tipos(rs, 'promocoes').length, 0, 'as lojas não leem página de promoção');
   const lote = tipos(rs, 'lote')[0];
-  assert.deepEqual([lote.pedidos, lote.volta.procurados, lote.rs.length], [['pedido-1'], 2, 5]);
+  assert.deepEqual([lote.pedidos, lote.volta.procurados, lote.rs.length], [['pedido-1'], 2, 2]);
   const e = await b.pedir('/estado');
   for (const loja of ['amazon', 'mercadoLivre', 'shopee']) assert.deepEqual([e.leituras[loja].ultima.situacao, e.leituras[loja].ultima.itens.procurados, e.leituras[loja].repetir], ['completa', 2, null], loja);
   assert.equal(tipos(await b.resultados(() => true), 'lote').length, 1);

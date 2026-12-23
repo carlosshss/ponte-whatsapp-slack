@@ -59,37 +59,18 @@ function linhaDoPreco(i, cartao) {
     aoAbrir: () => casaJanela({ titulo: maiuscula(i.nome), corpo: el('div', { class: 'casa-janela-corpo' }, cartao()) }) });
 }
 
-/** Promoções lidas nos apps das lojas online: primeiro as da lista do dono; as outras só quando ele pedir. */
-const FIM_DA_PAGINA = { fim: 'até o fim', semNovidade: 'até não vir mais novidade', teto: 'parou no limite de telas' };
-function promocoesDasLojas(p) {
-  if (!p?.lojas) return null;
-  const lojas = Object.entries(p.lojas), todas = (campo) => lojas.flatMap(([loja, x]) => (x[campo] || []).map((o) => ({ ...o, loja })));
-  const daLista = todas('itens'), outras = todas('outras'), vistas = lojas.reduce((s, [, x]) => s + (x.vistas || 0), 0);
-  const linha = (o) => casaLinha({ nome: maiuscula(o.produto), valor: reais(o.preco), apoio: [nomeLoja(o.loja), o.de > o.preco ? 'antes ' + reais(o.de) : null, o.condicao,
-    o.frete === 0 ? 'frete grátis' : Number.isFinite(o.frete) ? 'frete ' + reais(o.frete) : null].filter(Boolean).join(' · ') });
-  const situacao = ([loja, x]) => el('li', {}, el('strong', {}, nomeLoja(loja)), ': ' + (x.lendo ? 'lendo agora' : x.em ? quantidade(x.vistas, 'promoção vista', 'promoções vistas') + ', ' + quandoLeitura(x.em) : 'ainda não li')
-    + (x.paginas?.length ? '. ' + x.paginas.map((g) => g.nome + ' ' + g.lidas + (FIM_DA_PAGINA[g.parou] ? ' (' + FIM_DA_PAGINA[g.parou] + ')' : '')).join(' · ') : '') + '.'
-    + (x.leitura && !/^(Última leitura boa|Lendo)[^;]*$/.test(x.leitura.frase) ? ' ' + x.leitura.frase : ''));
-  const espaco = el('div', { class: 'casa-promocoes-outras', hidden: true });
-  const abrir = (sim) => {
-    if (sim && !espaco.children.length) espaco.append(...[filtravel('promocoes-lojas', 'Buscar promoção', [['', 'Todas as lojas'], ...lojas.map(([loja]) => [loja, nomeLoja(loja)])],
-      outras.map((o) => ({ termo: o.produto + ' ' + o.pagina, tipo: o.loja, no: () => linha(o) })), 'casa-tudo-linhas', 'Nenhuma outra promoção guardada.', 'Nenhuma promoção corresponde à busca.', 'Filtrar por loja')].flat(Infinity).filter(Boolean));
-    espaco.hidden = !sim;
-    ver.setAttribute('aria-expanded', String(sim));
-    ver.textContent = (sim ? 'Esconder outras promoções' : 'Ver outras promoções') + ' (' + outras.length + ')';
-    rascunhos.set('promocoes-outras', sim ? '1' : '');
-  };
-  const ver = el('button', { type: 'button', class: 'bt', 'data-foco': 'promocoes-outras', onclick: () => abrir(espaco.hidden) });
-  abrir(rascunhos.get('promocoes-outras') === '1');
+/** Ofertas dos itens da lista nas lojas online (Amazon, Mercado Livre, Shopee), achadas pela busca de cada item. Só a lista, nada mais. */
+function ofertasDaListaNasLojas(o, ocupado = false) {
+  if (!o) return null;
+  const itens = o.itens || [];
+  const linha = (x) => casaLinha({ nome: maiuscula(x.produto), valor: reais(x.preco), apoio: [nomeLoja(x.loja), 'antes ' + reais(x.de), x.condicao].filter(Boolean).join(' · ') });
   return el('div', { class: 'casa-promocoes' },
-    el('h3', { class: 'casa-titulo' }, 'Da sua lista (' + daLista.length + ')'),
-    daLista.length ? el('div', { class: 'casa-loja-linhas' }, daLista.map(linha)) : el('p', { class: 'suave' }, vistas ? 'Nenhuma promoção da sua lista agora.' : 'Ainda não li as promoções das lojas.'),
-    outras.length ? el('div', { class: 'botoes' }, ver) : null, espaco,
-    el('ul', { class: 'casa-fontes' }, lojas.map(situacao)),
-    el('div', { class: 'botoes' }, botao('Ler promoções agora', { acao: 'appsAtualizar', alvo: 'promocoes' }, { extra: { disabled: lojas.some(([, x]) => x.lendo || x.naFila) || null } })));
+    itens.length ? el('div', { class: 'casa-loja-linhas' }, itens.map(linha)) : el('p', { class: 'suave' }, 'Nenhum item da sua lista está em oferta nas lojas agora.'),
+    el('p', { class: 'suave' }, o.em ? 'Última busca: ' + quandoLeitura(o.em) + '.' : 'Ainda não procurei nas lojas.'),
+    el('div', { class: 'botoes' }, botao('Procurar de novo', { acao: 'appsAtualizar', alvo: 'lojas' }, { extra: { disabled: ocupado || null } })));
 }
 
-/** Preços e ofertas: um cartão com blocos recolhidos (ofertas, promoções das lojas, preços online, comparar lojas e atualização dos apps). */
+/** Preços e ofertas: um cartão com blocos recolhidos (ofertas, ofertas da lista nas lojas, preços online, comparar lojas e atualização dos apps). */
 function telaOndeComprar(d, { estoque, precos, local, cc, apelido }) {
   const x = d.dia || {}, avisos = avisosDeCasa(d);
   abrirBlocoPeloApelido('casa-bloco-ofertas', ['ofertas'], apelido);
@@ -98,7 +79,7 @@ function telaOndeComprar(d, { estoque, precos, local, cc, apelido }) {
     sugestoesDeNomes(x.sugestoesNomes),
     grupoCasa('Preços e ofertas',
       blocoCasa('casa-bloco-ofertas', 'Ofertas dos mercados', ofertasDaCasa(local, avisos, x.precosDaLista || [], x.appsLojas, cc, 'onde', apelido)),
-      x.appsLojas?.promocoes ? blocoCasa('casa-bloco-promocoes', 'Promoções das lojas online', promocoesDasLojas(x.appsLojas.promocoes)) : null,
+      x.appsLojas?.ofertasLojas ? blocoCasa('casa-bloco-ofertas-lojas', 'Ofertas da sua lista nas lojas online', ofertasDaListaNasLojas(x.appsLojas.ofertasLojas, !!(x.appsLojas.grupos?.lojas?.naFila || x.appsLojas.grupos?.lojas?.lendo))) : null,
       blocoCasa('casa-bloco-precos', 'Preços online dos itens da lista', precosDaCasa(estoque, precos, null, x.precosDaLista || [], cc, 'linhas')),
       blocoCasa('casa-comparar-lojas', 'Comparar lojas nos apps', abaCarrinho('', 'comparar')),
       x.appsLojas ? blocoCasa('casa-bloco-apps', 'Atualizar preços e ofertas', quadroAppsLojas(x.appsLojas)) : null),

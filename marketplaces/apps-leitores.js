@@ -220,69 +220,6 @@ function lerBusca(loja, nos) {
   return [];
 }
 
-// ---------- lojas: página de promoções ----------
-/**
- * Cartão da Amazon: uma descrição só com selo, preço, preço anterior e nome; a entrega vem nos textos depois dela.
- * "Com oferta especial" é o preço de quem assina o Prime. Faixa de preço ("R$ 10,00 - R$ 20,00") não é preço.
- */
-function promocoesAmazon(nos) {
-  const saida = [];
-  let p = null;
-  for (const n of nos) {
-    const m = n.desc.match(/(Preço da Oferta|Com oferta especial):\s*(R\$\s*[\d.]+,\d{2})(?:\s*De:\s*(R\$\s*[\d.]+,\d{2}))?\s*(.+)$/);
-    if (m) {
-      const prime = /especial/.test(m[1]);
-      p = /^(?:[-–]|até|a)\s*R\$/i.test(m[4]) ? null : produto('amazon', m[4], valor(m[2]), { de: m[3] ? valor(m[3]) : null, exclusiva: prime, condicao: prime ? 'só para assinante Prime' : null });
-      saida.push(p);
-      continue;
-    }
-    if (!p) continue;
-    if (/^title-/.test(n.id)) continue;
-    if (/^Entrega GR[ÁA]TIS/i.test(n.texto)) p.frete = 0;
-    else if (/^Entrega R\$/i.test(n.texto)) { const f = n.texto.match(/R\$\s*([\d.]+)(?:,(\d{2}))?/); if (f) p.frete = Number(f[1].replace(/\./g, '') + '.' + (f[2] || 0)); }
-    else if (/primeiro pedido/i.test(n.texto) && p.frete === 0) p.frete = null; // grátis só para quem nunca comprou: para os outros, o frete não aparece
-  }
-  return semRepetir(saida);
-}
-/** Lista de ofertas do Mercado Livre: um `polycard_component` por produto. A vitrine (sem eles) é lida como a busca. */
-function promocoesMercadoLivre(nos) {
-  const cartoes = [];
-  for (const n of nos) { if (n.id === 'polycard_component') cartoes.push([]); else if (cartoes.length) cartoes.at(-1).push(n); }
-  if (!cartoes.length) return buscaMercadoLivre(nos);
-  const reaisDe = (d) => { const m = d.match(/([\d.]+) Reais(?: e (\d+) Centavos)?/i); return m ? Number(m[1].replace(/\./g, '')) + Number(m[2] || 0) / 100 : null; };
-  return semRepetir(cartoes.map((c) => {
-    const i = c.findIndex((n) => n.id === 'current amount');
-    // cartão cortado no alto da tela: tem preço, mas o nome já saiu; ele foi lido na tela anterior
-    const titulo = c.slice(0, Math.max(0, i)).find((n) => !n.id && n.texto.length >= 8 && !/^(OFERTA|MAIS VENDIDO|RECOMENDADO|Patrocinado)|R\$|\d% ?OFF/.test(n.texto));
-    if (!titulo) return null;
-    const antes = c.find((n) => /^Antes: /i.test(n.desc)), depois = c.slice(i + 1).map((n) => n.desc || n.texto);
-    return produto('mercadoLivre', titulo.texto, reaisDe(c[i].desc), { de: antes ? reaisDe(antes.desc) : null,
-      frete: depois.some((t) => /^(?:(?:Frete|Chegará) )?gr[áa]tis(?! a partir)/i.test(t)) ? 0 : null, condicao: depois.some((t) => /^(?:\d+% OFF )?no Pix$/i.test(t)) ? 'no Pix' : null });
-  }));
-}
-function promocoesShopee(nos) {
-  const saida = [];
-  let titulo = '', de = null, ultimo = null;
-  for (const n of nos) {
-    if (n.id === 'labelOriginalPrice') { de = valor(n.texto); continue; }
-    if (n.id === 'labelActualPrice') {
-      const preco = valor('R$ ' + n.texto);
-      const p = titulo ? produto('shopee', titulo, preco, { de }) : null;
-      saida.push(p); ultimo = p;
-      titulo = ''; de = null; continue;
-    }
-    if (ultimo && /^(no Pix|com cupom)$/i.test(n.texto)) { ultimo.condicao = n.texto.toLowerCase().replace('pix', 'Pix'); continue; }
-    if (!n.id && n.texto.length >= 25 && !/R\$|Pesquise aqui/.test(n.texto)) { titulo = n.texto.replace(/^[0!\s]+(?=\D)/, '').replace(/^\s*\[Ad\]\s*/i, ''); ultimo = null; }
-  }
-  return semRepetir(saida);
-}
-function lerPromocoes(loja, nos) {
-  if (loja === 'amazon') return promocoesAmazon(nos);
-  if (loja === 'mercadoLivre') return promocoesMercadoLivre(nos);
-  if (loja === 'shopee') return promocoesShopee(nos);
-  return [];
-}
-
 // ---------- quando o app não deixa ler ----------
 const MOTIVOS = {
   login: (app) => `O app ${app.de} pediu para entrar na conta`,
@@ -311,4 +248,4 @@ function pedidoDaTela(nos) {
   return null;
 }
 
-module.exports = { NOMES, nosDoXml, lerOfertas, lerBusca, lerPromocoes, pedidoDaTela, fraseDoMotivo };
+module.exports = { NOMES, nosDoXml, lerOfertas, lerBusca, pedidoDaTela, fraseDoMotivo };
