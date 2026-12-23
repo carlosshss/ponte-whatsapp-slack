@@ -45,11 +45,12 @@ test('f11-0: Falta pagar conta só as contas em aberto dos próximos 30 dias, po
   assert.equal(cent(t.faltaPagar.contas.reduce((s, c) => s + c.valor, 0)), cent(t.faltaPagar.total));
 });
 
-test('f11-0: Pode gastar agora = saldo em conta - Falta pagar; sem saldo lido não vira zero', () => {
+test('f11-0: Pode gastar agora = saldo em conta - contas - cartões, sem salário previsto na janela; sem saldo lido não vira zero', () => {
   const t = calcularTotais(estadoFixo(), new Date(AGORA));
   assert.equal(t.podeGastar.saldo, 1000);
   assert.equal(t.podeGastar.valor, 650);
-  assert.equal(cent(t.podeGastar.valor), cent(t.podeGastar.saldo - t.faltaPagar.total));
+  assert.equal(cent(t.podeGastar.valor), cent(t.podeGastar.saldo - t.totalAPagar.total));
+  assert.equal(t.podeGastar.salario, null, 'o salário deste mês já caiu');
   const sem = estadoFixo(); delete sem.banco;
   const s = calcularTotais(sem, new Date(AGORA));
   assert.equal(s.podeGastar.saldo, null);
@@ -162,21 +163,22 @@ test('WhatsApp: "contas a pagar" sem período lista TODAS as contas do Falta pag
   assert.equal(rDez.faltaPagar, undefined);
 });
 
-test('WhatsApp: a fonte contas sem período separa e nomeia o que fica fora do Falta pagar (casa e cartões, cada um com o seu valor)', async () => {
+test('WhatsApp: a fonte contas sem período traz a casa dentro do Falta pagar, os cartões à parte e a soma pronta', async () => {
   // painel fictício com os campos que contas.doPainel() já calcula; a fonte só repassa, não recalcula
-  const painel = { mes: '2026-12', hoje: '2026-12-21', aPagar: [{ n: 1, nome: 'Luz', valor: 100, data: '2026-12-28' }], aReceber: [], atrasadas: [],
-    totais: { contasProximos30: { valor: 100, quantidade: 1, ate: '2027-01-20', casaForaDaLista: 2116.48 } },
-    cartoes: { totalDevido: 1230.87, lista: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], casa: { valor: 2116.48 } } };
+  const painel = { mes: '2026-12', hoje: '2026-12-21', aPagar: [{ n: 1, nome: 'Luz', valor: 100, data: '2026-12-28' }, { n: 2, nome: 'Casa', valor: 2116.48, data: '2027-01-10' }], aReceber: [], atrasadas: [],
+    totais: { contasProximos30: { valor: 2216.48, quantidade: 2, ate: '2027-01-20' } },
+    cartoes: { totalDevido: 1230.87, lista: [{ nome: 'a', valorPagar: 0.87 }, { nome: 'b', valorPagar: 230 }, { nome: 'c', valorPagar: 1000 }], casa: { n: 2, valor: 2116.48 } } };
   const fontes = require('./fontes-balcao').criarFontes({ estado: {}, contas: () => ({ doPainel: () => painel }), agora: () => AGORA });
   const r = await fontes.contas({ periodo: null, filtros: {} });
-  assert.equal(r.casaForaDaLista.valor, 2116.48);
-  assert.match(r.casaForaDaLista.descricao, /prestação do financiamento da casa/);
+  assert.equal(r.casaForaDaLista, undefined);
   assert.equal(r.faturasCartao.total, 1230.87);
   assert.equal(r.faturasCartao.quantidade, 3);
-  assert.notEqual(r.casaForaDaLista.valor, r.faturasCartao.total, 'dois valores separados, nunca somados');
-  assert.match(r.foco, /nunca some os dois numa frase só/);
-  assert.equal(r.faltaPagar.total, 100);
+  assert.match(r.foco, /prestação da casa já está dentro desse total, não some de novo/);
+  assert.match(r.foco, /nunca some por conta própria/);
+  assert.equal(r.faltaPagar.total, 2216.48);
+  assert.equal(r.totalAPagar.total, 3447.35, 'contas + cartões, uma vez cada');
   // sem leitura dos cartões: ausência não é zero
   const sem = await require('./fontes-balcao').criarFontes({ estado: {}, contas: () => ({ doPainel: () => ({ ...painel, cartoes: null }) }), agora: () => AGORA }).contas({ periodo: null, filtros: {} });
   assert.equal(sem.faturasCartao, null);
+  assert.deepEqual([sem.totalAPagar.incompleto, sem.totalAPagar.motivos], [true, ['faturas dos cartões sem leitura']]);
 });

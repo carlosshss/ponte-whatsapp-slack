@@ -124,15 +124,13 @@ function criarFontes({ estado, ferramentasCasa = null, contas = () => null, extr
           // Decisão-do-dono (21/12/2026, "Próximos 30 dias"): sem período, "o que falta pagar" é o Falta pagar do painel
           // (totais-painel.faltaPagar: TODAS as contas dos próximos 30 dias, total, quantidade e "até DD/MM"). O painel inteiro
           // (calendário, cartões, etc.) estourava o orçamento da IA e só 3 contas chegavam.
-          const fp = require('./totais-painel').calcularTotais({}, new Date(agora()), { contasPainel: p, livre: null }).faltaPagar;
-          return { mes: p.mes, faltaPagar: fp, aPagar: p.aPagar || [], aReceber: p.aReceber || [], atrasadasDeMesesAnteriores: (p.atrasadas || []).length,
-            // o que fica FORA do Falta pagar, cada coisa com o seu valor (mesmos números do painel; nada recalculado aqui)
-            casaForaDaLista: p.totais && p.totais.contasProximos30 && p.totais.contasProximos30.casaForaDaLista != null
-              ? { valor: p.totais.contasProximos30.casaForaDaLista, descricao: 'prestação do financiamento da casa (o painel a mostra junto das parceladas, não nas contas)' } : null,
+          const T = require('./totais-painel').calcularTotais({}, new Date(agora()), { contasPainel: p, livre: null }), fp = T.faltaPagar;
+          return { mes: p.mes, faltaPagar: fp, totalAPagar: { ...T.totalAPagar, faturasForaDaJanela: T.cartoes.foraDaJanela }, aPagar: p.aPagar || [], aReceber: p.aReceber || [], atrasadasDeMesesAnteriores: (p.atrasadas || []).length,
+            // o que fica FORA do Falta pagar (mesmos números do painel; nada recalculado aqui). A prestação da casa está dentro dele, como as outras contas
             faturasCartao: p.cartoes && Number.isFinite(Number(p.cartoes.totalDevido))
               ? { total: p.cartoes.totalDevido, quantidade: (p.cartoes.lista || []).length, descricao: 'faturas de cartão (total devido do painel, parcelas incluídas)' } : null,
             totais: totaisContas(p.aPagar, p.aReceber),
-            foco: `"Falta pagar" = faltaPagar (${fp.quantidade} conta(s), ${fp.total === null ? 'total indisponível' : 'total ' + fp.total}, ${fp.rotulo}): use esse total e liste TODAS as contas de faltaPagar.contas; a prestação da casa (casaForaDaLista) e as faturas de cartão (faturasCartao) ficam fora desse total, cada uma com o seu valor; nunca some os dois numa frase só.` };
+            foco: `"Falta pagar" = faltaPagar (${fp.quantidade} conta(s), ${fp.total === null ? 'total indisponível' : 'total ' + fp.total}, ${fp.rotulo}): use esse total e liste TODAS as contas de faltaPagar.contas; a prestação da casa já está dentro desse total, não some de novo; as faturas de cartão (faturasCartao, já com as parcelas) ficam fora dele. A soma de contas e cartões já vem pronta em totalAPagar.total${T.totalAPagar.incompleto ? ' (incompleta: ' + T.totalAPagar.motivos.join('; ') + '; diga isso)' : ''}: nunca some por conta própria.` };
         }
         const lista = [...(p.aPagar || []), ...(vencido ? p.atrasadas || [] : [])].filter(aceita);
         const aPagar = [...new Map(lista.map((x) => [chave(x), x])).values()];

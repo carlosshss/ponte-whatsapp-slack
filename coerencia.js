@@ -14,6 +14,7 @@
  */
 const HSP = require('./hora-sp');
 const { calcularSaldo } = require('./saldo-livre');
+const { calcularTotais } = require('./totais-painel');
 
 const HORA_INICIO = 7, HORA_FIM = 12; // "de manhã": das 7h às 12h (São Paulo)
 const cent = (n) => (n === null || n === undefined || !Number.isFinite(Number(n)) ? null : Math.round(Number(n) * 100 + (Number(n) < 0 ? -1e-9 : 1e-9)));
@@ -60,17 +61,26 @@ function criarCoerencia({ estado, salvarEstado = () => {}, agora = Date.now, env
     comparar('saldo livre (disponível agora)', { payload: cent(v.disponivelAgora), 'saldo-livre.js': recalculado, whatsapp: m ? centavosDoTexto(m[1]) : null });
   }
 
-  function contasDosTrintaDias(hoje, p) {
+  function contasDosTrintaDias(hoje, p, v) {
     const t = p.totais;
     if (!t) { naoConferidos.push('totais de contas (payload sem totais)'); return; }
     const janela = somaCent(contas.contasDaJanela(hoje));
-    const doPayload = t.contasProximos30.valor === null || t.contasProximos30.casaForaDaLista === null ? null : cent(t.contasProximos30.valor) + cent(t.contasProximos30.casaForaDaLista);
     const texto = contas.aPagar(hoje);
     const m = /^Total: (R\$ [^\s(]+)/m.exec(texto);
     const doTexto = /Nenhuma conta em aberto/.test(texto) ? 0 : m ? centavosDoTexto(m[1]) : null;
-    // a janela inclui a prestação da casa; o "Falta pagar" (painel e WhatsApp) a deixa à parte. Cada recorte só se compara com o seu igual
-    comparar('contas dos próximos 30 dias (com a casa)', { payload: doPayload, 'contas.contasDaJanela': janela });
-    comparar('contas dos próximos 30 dias', { payload: cent(t.contasProximos30.valor), whatsapp: doTexto });
+    // um número só, com a prestação da casa: payload, janela, "Falta pagar" único do painel e WhatsApp
+    const T = calcularTotais(estado, hoje, { contasPainel: p, livre: v }), tp = T.totalAPagar, pg = T.podeGastar;
+    comparar('contas dos próximos 30 dias', { payload: cent(t.contasProximos30.valor), 'contas.contasDaJanela': janela, 'totais-painel.faltaPagar': cent(T.faltaPagar.total), whatsapp: doTexto });
+    // Total a pagar = contas + cartões; Pode gastar = saldo + próximo salário - Total a pagar (refeito aqui a partir das partes)
+    if (T.cartoes.lidos) {
+      const devido = somaCent((p.cartoes.lista || []).filter((c) => !c.aConferir), (c) => c.valorPagar);
+      const fechadaAConferir = somaCent((p.cartoes.lista || []).filter((c) => c.aConferir), (c) => (c.fechada ? Number(c.fechada.falta) || 0 : 0));
+      if (devido !== null) comparar('cartões a pagar', { 'fatura de cada cartão': devido + fechadaAConferir, 'totais-painel (na janela + fora dela)': somaCent([...T.cartoes.itens, ...T.cartoes.foraDaJanela]) });
+      if (tp.incompleto) naoConferidos.push(`total a pagar (${tp.motivos.join('; ')})`);
+      const m2 = /^🧮 Contas \+ cartões [^:]*: (R\$ [^\s(]+)/m.exec(texto);
+      if (tp.total !== null) comparar('total a pagar (contas + cartões)', { 'totais-painel': cent(tp.total), 'contas + cartões': cent(t.contasProximos30.valor) + somaCent(T.cartoes.itens), ...(/💳 Faturas/.test(texto) ? { whatsapp: m2 ? centavosDoTexto(m2[1]) : null } : {}) }); // sem cartões no texto do WhatsApp não há soma a conferir lá
+    }
+    if (pg.valor !== null) comparar('pode gastar agora', { 'totais-painel': cent(pg.valor), 'saldo + salário - contas - cartões': cent(v.conta) + (p.proximoSalario ? cent(p.proximoSalario.valor) : 0) - cent(t.contasProximos30.valor) - somaCent(T.cartoes.itens) });
     const partes = somaCent(p.aPagar.filter((x) => String(x.data).slice(0, 7) === p.mes));
     comparar('contas deste mês', { payload: cent(t.contasMes.valor), 'soma das contas do mês': partes });
     const soDaLista = somaCent(p.aPagar);
@@ -80,7 +90,9 @@ function criarCoerencia({ estado, salvarEstado = () => {}, agora = Date.now, env
   function compromissos(p, v) {
     if (!v) return;
     const d = v.detalheCompromissos;
-    const casa = p.cartoes && p.cartoes.casa && !p.cartoes.casa.paga ? cent(p.cartoes.casa.valor) || 0 : 0;
+    // a casa conta uma vez só: na lista de contas ou, sem lançamento, como item à parte; nunca nos dois
+    const daCasa = p.cartoes && p.cartoes.casa && !p.cartoes.casa.paga ? p.cartoes.casa : null, naLista = !!daCasa && p.aPagar.some((x) => x.n === daCasa.n);
+    const casa = daCasa && !naLista ? cent(daCasa.valor) || 0 : 0;
     if (p.totais) comparar('contas em aberto do mês (livre)', { 'livre.abertas': cent(v.abertas) - casa, 'totais.contasMes': cent(p.totais.contasMes.valor) });
     if (d) {
       comparar('compromissos do mês = soma dos itens', { total: cent(d.total), 'soma dos itens': cent(d.somaItens) });
@@ -130,7 +142,7 @@ function criarCoerencia({ estado, salvarEstado = () => {}, agora = Date.now, env
     etapa('contas', () => { p = contas.doPainel(hoje); v = contas.livre(p); });
     if (p) {
       etapa('saldo livre', () => saldoLivre(hoje, p, v));
-      etapa('contas dos 30 dias', () => contasDosTrintaDias(hoje, p));
+      etapa('contas dos 30 dias', () => contasDosTrintaDias(hoje, p, v));
       etapa('compromissos', () => compromissos(p, v));
       etapa('faturas', () => faturas(p));
     }

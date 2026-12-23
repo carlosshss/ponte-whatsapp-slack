@@ -408,18 +408,28 @@ const diaMesDeIso = (iso) => /^\d{4}-\d{2}-\d{2}/.test(String(iso || '')) ? Stri
 /** Os três números de Hoje. Vêm só de `dados.totais` (f11-0: um cálculo no servidor, igual em Dinheiro e Casa); sem ele ficam "Não disponível". */
 function totaisDeHoje(d) {
   const t = d.totais || {}, num = (v) => numeroDisponivel(v) ? v : null;
-  return { pode: num(t.podeGastar?.valor), saldo: num(t.podeGastar?.saldo), falta: num(t.faltaPagar?.total), qtd: numeroDisponivel(t.faltaPagar?.quantidade) ? t.faltaPagar.quantidade : null,
+  return { saldo: num(t.podeGastar?.saldo), falta: num(t.faltaPagar?.total), qtd: numeroDisponivel(t.faltaPagar?.quantidade) ? t.faltaPagar.quantidade : null,
     periodo: t.faltaPagar?.rotulo || 'próximos 30 dias', mesNome: t.mes?.rotulo ? String(t.mes.rotulo).split(' de ')[0] : '', saiu: num(t.mes?.saiu), sobra: num(t.mes?.sobra) };
+}
+/** "Pode gastar agora" pronto para a tela: valor, apoio e aviso. Com conta ou cartão sem valor comprovado diz "Incompleto" e por quê, nunca um número como se fosse certo. */
+function podeGastarNaTela(t) {
+  const p = (t && t.podeGastar) || {}, temNumero = numeroDisponivel(p.valor);
+  if (p.incompleto) return { valor: 'Incompleto', certo: false, apoio: 'Falta: ' + (p.motivos || []).join('; ') + (temNumero ? '. Com o que já se sabe, daria ' + reais(p.valor) : ''), aviso: '' };
+  if (!temNumero) return { valor: 'Não disponível', certo: false, apoio: 'precisa do saldo e das contas', aviso: '' };
+  const salario = p.salario ? 'já conta o salário de ' + reais(p.salario.valor) + ' previsto para ' + diaMesDeIso(p.salario.data)
+    : p.salario === null ? 'sem salário previsto ' + ((t.faltaPagar && t.faltaPagar.rotulo) || 'nos próximos 30 dias') : 'saldo menos contas e cartões';
+  return { valor: reais(p.valor), certo: true, apoio: (p.valor < 0 ? 'faltam ' + reais(-p.valor) + '; ' : '') + salario,
+    aviso: p.antesDoSalario ? 'O dinheiro não cobre até o salário cair em ' + diaMesDeIso(p.antesDoSalario.data) + ': faltam ' + reais(p.antesDoSalario.falta) + '.' : '' };
 }
 /** Os 3 cartões de números: Pode gastar agora com o Saldo atual ao lado (destaque), Falta pagar e Saiu no mês. Valor ausente mostra "Não disponível", nunca zero. */
 function indicadoresHoje(d) {
-  const n = totaisDeHoje(d);
-  const cartao = (destino, rotulo, v, apoio, hero = false, lado = null) => atalho(destino, cartaoResumo({ rotulo, valor: v === null ? 'Não disponível' : reais(v), apoio, destaque: v !== null, lado }),
-    'cartao-resumo-link' + (hero ? ' cartao-hero' : '') + (v === null ? ' sem-dado' : ''));
+  const n = totaisDeHoje(d), pg = podeGastarNaTela(d.totais), soma = d.totais && d.totais.totalAPagar;
+  const cartao = (destino, rotulo, v, apoio) => atalho(destino, cartaoResumo({ rotulo, valor: v === null ? 'Não disponível' : reais(v), apoio, destaque: v !== null }),
+    'cartao-resumo-link' + (v === null ? ' sem-dado' : ''));
   return el('div', { class: 'cartoes-resumo', 'aria-label': 'Números de hoje' },
-    cartao('dinheiro/mes', 'Pode gastar agora', n.pode, n.pode !== null ? 'saldo menos o que falta pagar' : 'precisa do saldo e das contas', true,
-      n.saldo === null ? null : { rotulo: 'Saldo atual', valor: reais(n.saldo), apoio: 'em conta no banco' }),
-    cartao('dinheiro/contas', 'Falta pagar · ' + n.periodo, n.falta, n.qtd === null ? 'sem leitura das contas' : quantidade(n.qtd, 'conta', 'contas')),
+    atalho('dinheiro/mes', cartaoResumo({ rotulo: 'Pode gastar agora', valor: pg.valor, apoio: pg.apoio + (pg.aviso ? '. ' + pg.aviso : ''), destaque: pg.certo,
+      lado: n.saldo === null ? null : { rotulo: 'Saldo atual', valor: reais(n.saldo), apoio: 'em conta no banco' } }), 'cartao-resumo-link cartao-hero' + (pg.certo ? '' : ' sem-dado')),
+    cartao('dinheiro/contas', 'Falta pagar · ' + n.periodo, n.falta, (n.qtd === null ? 'sem leitura das contas' : quantidade(n.qtd, 'conta', 'contas')) + (soma && numeroDisponivel(soma.total) && numeroDisponivel(soma.cartoes) ? ' · com os cartões, ' + reais(soma.total) + (soma.incompleto ? ' (incompleto)' : '') : '')),
     cartao('dinheiro/mes', n.mesNome ? 'Saiu em ' + n.mesNome : 'Saiu no mês', n.saiu, n.sobra === null ? '' : (n.sobra >= 0 ? 'sobra prevista: ' : 'falta prevista: ') + reais(Math.abs(n.sobra))));
 }
 

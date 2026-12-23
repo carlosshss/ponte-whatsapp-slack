@@ -1,8 +1,13 @@
 'use strict';
 // f11-0: cada total de dinheiro do painel é calculado UMA vez aqui e usado igual em Hoje, Dinheiro e Casa.
 // Reaproveita as contas que já existem (contas.js para "falta pagar", entradas e saldo; extras.gastos para o mês).
-//  - Falta pagar: contas em aberto que vencem nos PRÓXIMOS 30 DIAS (a mesma janela do WhatsApp e de "Hoje").
-//  - Pode gastar agora: saldo em conta corrente (sem reservas) menos o "Falta pagar".
+//  - Falta pagar: contas em aberto que vencem nos PRÓXIMOS 30 DIAS, com a prestação da casa (a mesma janela do WhatsApp e de "Hoje").
+//  - Cartões: o que se paga em cada fatura (compras + parcelas do ciclo + fechada em aberto) que vence na janela ou já venceu.
+//    Fatura que vence depois fica em foraDaJanela, para a tela dizer. Valor sem prova fica em aConferir, nunca vira zero.
+//  - Total a pagar: Falta pagar + Cartões.
+//  - Pode gastar agora: saldo em conta corrente (sem reservas) + próximo salário previsto na janela - Total a pagar.
+//    Decisão-do-dono (23/12/2026): conta o próximo salário (um só, sem VR nem bonificação). Recebido, já está no saldo e sai da previsão.
+//    Com conta ou cartão sem valor comprovado: incompleto, com os motivos; o número não é certo.
 //  - Mês: Entrou (entradas do controle de contas), Saiu (gastos do mês, mesma base de "gastos por categoria"), Sobra = Entrou - Saiu.
 //    mes.entradas: cada entrada que compõe o Entrou (soma = Entrou); null quando não dá para detalhar.
 //  - Categorias: os mesmos gastos do mês; categorias + sem categoria = Saiu. Gasto da casa = a categoria "casa".
@@ -67,6 +72,35 @@ function entradasDoMes(c, entrou) {
   return itens.sort((a, b) => b.valor - a.valor);
 }
 
+const temValor = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+/** As faturas que entram na janela (ou já venceram), as que ficam fora e as que ainda não têm valor comprovado. */
+function cartoesDaJanela(k, ate) {
+  if (!k || !Array.isArray(k.lista)) return { lidos: false, total: null, itens: [], foraDaJanela: [], aConferir: [] };
+  const itens = [], foraDaJanela = [], aConferir = [];
+  const por = (x) => (x.vence && x.vence > ate ? foraDaJanela : itens).push(x); // sem vencimento lido: entra, para não esconder dívida
+  for (const c of k.lista) {
+    const devido = temValor(c.valorPagar) ? cent(Number(c.valorPagar)) : null, fechada = c.fechada ? cent(Number(c.fechada.falta) || 0) : 0;
+    if (fechada > 0) por({ nome: c.nome, valor: fechada, vence: c.fechada.vence || c.vence || null, tipo: 'fechada' });
+    if (c.aConferir || devido === null) { aConferir.push(c.nome); continue; }
+    const ciclo = cent(devido - fechada);
+    if (ciclo > 0) por({ nome: c.nome, valor: ciclo, vence: c.vence || null, tipo: 'aberta' });
+  }
+  const soma = cent(itens.reduce((s, x) => s + x.valor, 0));
+  return { lidos: true, total: aConferir.length && !itens.length ? null : soma, itens, foraDaJanela, aConferir };
+}
+
+const brl = (n) => (n < 0 ? '-' : '') + 'R$ ' + Math.abs(Number(n)).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+/** "Quanto posso gastar?" em uma frase, com a conta inteira. Vazio quando não há número a dizer. */
+function frasePodeGastar(t, leitura = '') {
+  const pg = t && t.podeGastar;
+  if (!pg || !temValor(pg.valor) || !temValor(pg.saldo)) return '';
+  const s = pg.salario, ate = ateBR(t.faltaPagar.ate), q = t.faltaPagar.quantidade;
+  const conta = `saldo em conta de ${brl(pg.saldo)}${leitura}${s ? ` + salário de ${brl(s.valor)} previsto para ${ateBR(s.data)}` : ''} − contas até ${ate} (${brl(pg.contas)}, ${q} conta${q === 1 ? '' : 's'}) − cartões (${pg.cartoes === null ? 'sem valor' : brl(pg.cartoes)})`;
+  const inicio = pg.incompleto ? `Ainda não dá para dizer um número certo de quanto pode gastar: ${pg.motivos.join('; ')}. Com o que já é conhecido, daria *${brl(pg.valor)}*`
+    : pg.valor < 0 ? `Não sobra para gastar agora: faltam *${brl(-pg.valor)}*` : `Você pode gastar agora *${brl(pg.valor)}*`;
+  return `${inicio}: ${conta}.${s ? '' : ' Não há salário previsto até lá.'}${pg.antesDoSalario ? ` ⚠️ O dinheiro não cobre até o salário cair em ${ateBR(pg.antesDoSalario.data)}: faltam ${brl(pg.antesDoSalario.falta)}.` : ''} As reservas não entram.`;
+}
+
 /**
  * Totais únicos do painel. `agora`: Date ou ms. Sem opcoes, calcula tudo numa cópia do estado (não grava nada).
  * opcoes.contasPainel / opcoes.livre: resultados de contas.doPainel() e contas.livre() já calculados no mesmo pedido
@@ -88,7 +122,27 @@ function calcularTotais(estado, agora = new Date(), opcoes = {}) {
   const faltaPagar = { total, quantidade: lista.length, ate: t30.ate || HSP.somarDias(HSP.dia(quando), 30), contas: lista };
   faltaPagar.rotulo = 'até ' + ateBR(faltaPagar.ate);
   const saldo = livre && livre.conta !== undefined && livre.conta !== null ? cent(livre.conta) : null;
-  const podeGastar = { valor: saldo === null || total === null ? null : cent(saldo - total), saldo };
+  // Os grupos da tela Contas, cada um com o seu total (null quando há conta sem valor)
+  const h = HSP.dia(quando), ate10 = HSP.somarDias(h, 10), grupoDe = (x) => (x.vence < h ? 'atrasadas' : x.vence <= ate10 ? 'logo' : 'depois');
+  faltaPagar.grupos = [['atrasadas', 'Atrasadas'], ['logo', 'Vence até ' + ateBR(ate10)], ['depois', 'Depois, ' + faltaPagar.rotulo]].map(([chave, titulo]) => {
+    const l = lista.filter((x) => grupoDe(x) === chave);
+    return { chave, titulo, quantidade: l.length, total: l.every((x) => temValor(x.valor)) ? cent(l.reduce((s, x) => s + Number(x.valor), 0)) : null, contas: l.map((x) => x.n) };
+  }).filter((g) => g.quantidade);
+  const cartoes = cartoesDaJanela(c.cartoes, faltaPagar.ate), noCartao = cartoes.total || 0;
+  const motivos = [
+    ...lista.filter((x) => !temValor(x.valor)).map((x) => `${x.nome} sem valor`),
+    ...(total === null && lista.every((x) => temValor(x.valor)) ? ['contas sem leitura'] : []),
+    ...(cartoes.lidos ? cartoes.aConferir.map((n) => `fatura ${n} a conferir`) : ['faturas dos cartões sem leitura']),
+  ];
+  const totalAPagar = { contas: total, cartoes: cartoes.total, total: total === null ? null : cent(total + noCartao), ate: faltaPagar.ate, rotulo: faltaPagar.rotulo, incompleto: motivos.length > 0, motivos };
+  const salario = c.proximoSalario && c.proximoSalario.valor > 0 ? { nome: c.proximoSalario.nome, valor: cent(c.proximoSalario.valor), data: c.proximoSalario.data } : null;
+  // o que vence antes do dia do salário tem de caber no saldo de hoje
+  const vemAntes = (x) => !x.vence || (salario && x.vence < salario.data), somaAntes = (l) => l.filter(vemAntes).reduce((s, x) => s + (Number(x.valor) || 0), 0);
+  const ateSalario = saldo === null || !salario ? null : cent(saldo - somaAntes(lista) - somaAntes(cartoes.itens));
+  const podeGastar = {
+    valor: saldo === null || total === null ? null : cent(saldo + (salario ? salario.valor : 0) - totalAPagar.total), saldo, salario, contas: total, cartoes: cartoes.total,
+    incompleto: totalAPagar.incompleto, motivos, antesDoSalario: ateSalario !== null && ateSalario < 0 ? { falta: cent(-ateSalario), data: salario.data } : null,
+  };
 
   const mesAtual = HSP.dia(quando).slice(0, 7);
   const g = gastosDoMes(estado || {}, mesAtual);
@@ -97,6 +151,8 @@ function calcularTotais(estado, agora = new Date(), opcoes = {}) {
   return {
     atualizadoEm: quando.getTime(),
     faltaPagar,
+    cartoes,
+    totalAPagar,
     podeGastar,
     mes: { mes: mesAtual, rotulo: rotuloDoMes(mesAtual), entrou, saiu: g.saiu, sobra: entrou === null ? null : cent(entrou - g.saiu), gastosSemValor: g.semValor, entradas: entradasDoMes(c, entrou) },
     categorias: g.categorias,
@@ -105,4 +161,4 @@ function calcularTotais(estado, agora = new Date(), opcoes = {}) {
   };
 }
 
-module.exports = { calcularTotais, categoriaNormalizada, valorGasto };
+module.exports = { calcularTotais, frasePodeGastar, categoriaNormalizada, valorGasto };

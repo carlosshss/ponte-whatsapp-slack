@@ -29,7 +29,7 @@ test('f11-2 b) Mês: Pode gastar agora no topo, Entrou/Saiu/Sobra e Falta pagar 
   const { tela } = montar('#dinheiro/mes');
   const t = texto(tela('mes'));
   assert.match(t, /Pode gastar agora[\s\S]*12\.083,62/);
-  assert.match(t, /Saldo atual − R\$\s*2\.822,34 que falta pagar até 20\/01[\s\S]*Saldo atual[\s\S]*14\.905,96/);
+  assert.match(t, /saldo menos contas e cartões[\s\S]*Saldo atual[\s\S]*14\.905,96/);
   assert.match(t, /Entrou[\s\S]*15\.980,09[\s\S]*Saiu[\s\S]*8\.579,46[\s\S]*Sobra prevista[\s\S]*7\.400,63/);
   assert.match(t, /Falta pagar · até 20\/01[\s\S]*2\.822,34[\s\S]*Ver as 7/);
   const linhas = comClasse(tela('mes'), 'item-linha').filter((n) => /Conta \d/.test(n.textContent));
@@ -83,7 +83,7 @@ test('f11-2 d) Contas: A pagar com total do mesmo número, janela Nova conta e �
   const nos = tela('mes', 'contas');
   const t = texto(nos);
   assert.match(t, /A pagar · 7[\s\S]*Pagas · 1[\s\S]*Meses anteriores/);
-  assert.match(t, /Total a pagar até 20\/01: [\s\S]*2\.822,34/);
+  assert.match(t, /Contas até 20\/01\s*7 contas\s*R\$\s*2\.822,34/);
   assert.equal(comClasse(nos, 'din-linha-conta').length, 7);
   clicar(doTipo(nos, 'button').find((b) => b.textContent === '+ Nova conta'));
   assert.match(texto(app.ctx.document.body), /Nova conta/);
@@ -244,7 +244,7 @@ test('Mês: Gastos da casa em um bloco, mês por nome, com e sem orçamento', ()
 test('Contas e Longo prazo: Paguei é a ação de cada linha; cartões, contrato e fontes abrem em janela', () => {
   const { app, tela } = montar('#dinheiro/contas'), nos = tela('contas');
   assert.equal(doTipo(nos, 'button').filter((b) => b.textContent === 'Paguei').length, 7);
-  assert.match(texto(nos), /Total a pagar até 20\/01: R\$\s*2\.822,34/);
+  assert.match(texto(nos), /Contas até 20\/01\s*7 contas\s*R\$\s*2\.822,34/);
   assert.equal(doTipo(nos, 'details').length, 0);
   clicar(doTipo(nos, 'button').find((b) => /Faturas, compras e parcelas/.test(b.attrs['aria-label'] || b.textContent)));
   assert.match(texto(app.ctx.document.body), /Cartões e faturas[\s\S]*Jim\.com/);
